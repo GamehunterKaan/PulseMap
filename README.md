@@ -4,6 +4,9 @@ Visualizes IP packet flows in real time as animated dots on a D3.js force-direct
 Supports `.pcap` replay and live capture. Includes connection analytics, anomaly detection,
 TCP stream viewer, GeoIP map, and more.
 
+![PulseMap](/screenshots/pulsemap-default.png)
+
+
 ## Requirements
 
 - Python 3.9+
