@@ -1,0 +1,1869 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Pulsemap</title>
+<link rel="icon" href="/favicon.ico" type="image/x-icon">
+<link rel="shortcut icon" href="/favicon.ico" type="image/x-icon">
+<style>
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+  :root {
+    --bg: #0a1018; --surface: #111827; --border: #1e2d3d;
+    --text: #e2e8f0; --muted: #64748b; --accent: #38bdf8;
+    --tcp: #22d3ee; --udp: #fb923c; --icmp: #ef4444; --other: #94a3b8;
+  }
+
+  body {
+    background: var(--bg); color: var(--text);
+    font-family: 'Inter', ui-sans-serif, system-ui, sans-serif;
+    font-size: 13px; height: 100vh;
+    display: grid; grid-template-rows: auto 1fr auto; overflow: hidden;
+  }
+
+  /* ── Toolbar ── */
+  #toolbar {
+    background: var(--surface); border-bottom: 1px solid var(--border);
+    padding: 8px 14px; display: flex; flex-wrap: wrap; gap: 8px; align-items: center;
+  }
+  #toolbar .group { display: flex; align-items: center; gap: 6px; }
+  #toolbar .sep { width: 1px; height: 22px; background: var(--border); flex-shrink: 0; }
+  label { color: var(--muted); white-space: nowrap; }
+
+  input[type="text"] {
+    background: var(--bg); border: 1px solid var(--border); border-radius: 5px;
+    color: var(--text); padding: 4px 8px; font-size: 12px; min-width: 200px; outline: none;
+  }
+  input[type="text"]:focus { border-color: var(--accent); }
+
+  button, label.as-btn {
+    background: #1e2d3d; border: 1px solid var(--border); border-radius: 5px; color: var(--text);
+    cursor: pointer; padding: 4px 10px; font-size: 12px; white-space: nowrap;
+    transition: background 0.15s, border-color 0.15s;
+    display: inline-flex; align-items: center; gap: 4px;
+  }
+  button:hover, label.as-btn:hover { background: #273d52; border-color: #38bdf844; }
+  button.primary, label.as-btn.primary { background: #0c4a6e; border-color: #0369a1; }
+  button.primary:hover, label.as-btn.primary:hover { background: #075985; }
+  button.danger  { background: #450a0a; border-color: #7f1d1d; }
+  button.danger:hover  { background: #7f1d1d; }
+  button:disabled, label.as-btn.disabled { opacity: 0.35; cursor: not-allowed; pointer-events: none; }
+  #play-btn { min-width: 36px; font-size: 15px; justify-content: center; }
+
+  input[type="range"] {
+    -webkit-appearance: none; height: 4px; border-radius: 2px;
+    background: var(--border); cursor: pointer; width: 90px;
+  }
+  input[type="range"]::-webkit-slider-thumb {
+    -webkit-appearance: none; width: 12px; height: 12px;
+    border-radius: 50%; background: var(--accent); cursor: pointer;
+  }
+  select {
+    background: var(--bg); border: 1px solid var(--border); color: var(--text);
+    border-radius: 5px; padding: 4px 8px; font-size: 12px; outline: none;
+  }
+
+  #status { margin-left: auto; color: var(--muted); font-size: 11px; white-space: nowrap; }
+  #status.ok  { color: #4ade80; }
+  #status.err { color: #f87171; }
+
+  .legend { display: flex; gap: 10px; align-items: center; }
+  .legend-dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
+
+  /* ── Graph canvas ── */
+  #graph { position: relative; overflow: hidden; }
+  #graph svg {
+    width: 100%; height: 100%;
+    background: radial-gradient(ellipse at 50% 40%, #0d1f35 0%, #080e18 70%, #050810 100%);
+  }
+
+  #graph.drag-over::after {
+    content: 'Drop .pcap file here'; position: absolute; inset: 0;
+    display: flex; align-items: center; justify-content: center;
+    background: rgba(56,189,248,0.08); border: 2px dashed var(--accent);
+    color: var(--accent); font-size: 22px; font-weight: 600;
+    pointer-events: none; z-index: 50;
+  }
+
+  /* ── Links ── */
+  .link {
+    stroke: #1a3050; stroke-width: 1.2;
+    fill: none; stroke-linecap: round;
+  }
+  .link.highlighted { stroke: #4a7fa0; }
+
+  @keyframes flowDash {
+    from { stroke-dashoffset: 24; }
+    to   { stroke-dashoffset: 0; }
+  }
+  .link.flowing {
+    stroke-dasharray: 7 5;
+    animation: flowDash 0.7s linear infinite;
+  }
+
+  /* ── Nodes ── */
+  .node { cursor: pointer; }
+  .node circle {
+    stroke-width: 1.8;
+    transition: stroke-width 0.2s, filter 0.2s;
+  }
+  .node circle:active { cursor: grabbing; }
+  .node.selected circle { stroke-width: 3; }
+  .node.faded { opacity: 0.15; }
+  .node.alerted circle { stroke: #ef4444 !important; }
+  .node.pinned .pin-icon { display: block; }
+  .pin-icon { display: none; pointer-events: none; fill: #fbbf24; }
+  .node text {
+    fill: var(--text); font-size: 10px;
+    pointer-events: none; text-anchor: middle; dominant-baseline: central;
+  }
+  .node text.label { fill: var(--muted); font-size: 9px; dominant-baseline: auto; }
+
+  /* Floating zoom controls */
+  #zoom-controls {
+    position: absolute; top: 12px; right: 12px; z-index: 15;
+    display: flex; flex-direction: column; align-items: center; gap: 6px;
+  }
+  #zoom-fit {
+    background: rgba(17,24,39,0.88); border: 1px solid var(--border);
+    color: var(--muted); border-radius: 7px; cursor: pointer;
+    padding: 6px 10px; font-size: 13px; backdrop-filter: blur(4px);
+    transition: background 0.15s, color 0.15s;
+    display: flex; align-items: center; gap: 5px; font-family: inherit;
+  }
+  #zoom-fit:hover { background: #1e2d3d; color: var(--accent); border-color: #38bdf844; }
+  #zoom-slider-wrap {
+    background: rgba(17,24,39,0.88); border: 1px solid var(--border);
+    border-radius: 7px; backdrop-filter: blur(4px);
+    display: flex; flex-direction: column; align-items: center;
+    padding: 8px 6px; gap: 4px;
+  }
+  #zoom-slider-wrap span { font-size: 13px; color: var(--muted); line-height: 1; user-select: none; }
+  #zoom-slider {
+    -webkit-appearance: none; appearance: none;
+    width: 90px; height: 4px; cursor: pointer;
+    background: var(--border); border-radius: 2px;
+    transform: rotate(-90deg);
+    margin: 40px -38px; /* compensate for rotation so the container stays compact */
+  }
+  #zoom-slider::-webkit-slider-thumb {
+    -webkit-appearance: none; width: 12px; height: 12px;
+    border-radius: 50%; background: var(--accent); cursor: pointer;
+  }
+
+  /* ── Stats overlay ── */
+  #stats-overlay {
+    position: absolute; bottom: 14px; left: 14px;
+    background: rgba(8,14,24,0.92); border: 1px solid var(--border);
+    border-radius: 10px; padding: 12px 14px; min-width: 220px;
+    z-index: 20; backdrop-filter: blur(8px); display: none; font-size: 12px;
+  }
+  #stats-overlay.visible { display: block; }
+  .stats-title { color: var(--accent); font-size: 10px; font-weight: 700; letter-spacing:.1em; text-transform: uppercase; margin-bottom: 8px; }
+  .stats-kv { display: flex; gap: 16px; margin-bottom: 8px; }
+  .stats-kv > div { display: flex; flex-direction: column; gap: 2px; }
+  .stats-kv .k { color: var(--muted); font-size: 10px; }
+  .stats-kv .v { color: var(--text); font-weight: 700; font-size: 13px; }
+  .stats-section { margin-top: 8px; }
+  .stats-section-lbl { color: var(--muted); font-size: 10px; margin-bottom: 4px; text-transform: uppercase; letter-spacing: .06em; }
+  .talker-row { display: flex; justify-content: space-between; gap: 8px; line-height: 1.9; }
+  .talker-ip  { color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 130px; }
+  .talker-stat { color: var(--muted); font-size: 11px; white-space: nowrap; }
+  .proto-bar-track { display: flex; height: 6px; border-radius: 3px; overflow: hidden; margin-bottom: 4px; }
+  .proto-bar-legend { display: flex; gap: 8px; font-size: 10px; flex-wrap: wrap; }
+
+  /* ── Inspector ── */
+  #inspector {
+    position: absolute; top: 0; right: 0; width: 300px; height: 100%;
+    background: rgba(8,14,24,0.97); border-left: 1px solid var(--border);
+    transform: translateX(100%); transition: transform 0.22s ease;
+    z-index: 30; display: flex; flex-direction: column; backdrop-filter: blur(10px);
+  }
+  #inspector.open { transform: translateX(0); }
+  #insp-header { display: flex; justify-content: space-between; align-items: flex-start; padding: 14px; border-bottom: 1px solid var(--border); flex-shrink: 0; }
+  #insp-ip { font-size: 14px; font-weight: 700; color: var(--text); font-family: monospace; }
+  #insp-hostname { font-size: 11px; color: var(--muted); margin-top: 2px; }
+  #insp-geo { font-size: 10px; color: #4a7fa0; margin-top: 2px; }
+  #insp-close { background: none; border: none; color: var(--muted); cursor: pointer; font-size: 18px; line-height: 1; padding: 2px 4px; }
+  #insp-close:hover { color: var(--text); background: none; border-color: transparent; }
+  #insp-pin { background: none; border: none; color: var(--muted); cursor: pointer; font-size: 14px; line-height: 1; padding: 2px 4px; opacity: 0.4; transition: opacity 0.15s, color 0.15s; }
+  #insp-pin:hover { opacity: 1; }
+  #insp-pin.pinned { opacity: 1; color: #fbbf24; }
+  #insp-summary { display: flex; border-bottom: 1px solid var(--border); flex-shrink: 0; }
+  .insp-stat { flex: 1; padding: 10px 12px; text-align: center; border-right: 1px solid var(--border); }
+  .insp-stat:last-child { border-right: none; }
+  .insp-stat .sv { font-size: 16px; font-weight: 700; color: var(--text); display: block; }
+  .insp-stat .sk { font-size: 10px; color: var(--muted); display: block; margin-top: 1px; }
+  #insp-proto-bar { display: flex; height: 4px; overflow: hidden; flex-shrink: 0; }
+  #insp-proto-bar > div { transition: flex 0.3s; }
+  #insp-protos { padding: 6px 14px; border-bottom: 1px solid var(--border); display: flex; gap: 6px; flex-wrap: wrap; flex-shrink: 0; min-height: 32px; align-items: center; }
+  .proto-badge { font-size: 10px; padding: 2px 7px; border-radius: 20px; font-weight: 600; letter-spacing: .04em; }
+  #insp-pkt-label { padding: 8px 14px 4px; font-size: 10px; color: var(--muted); text-transform: uppercase; letter-spacing: .06em; flex-shrink: 0; }
+  #insp-packets { flex: 1; overflow-y: auto; }
+  .insp-row { display: flex; gap: 8px; padding: 6px 14px; border-bottom: 1px solid #0f172a; }
+  .insp-row:hover { background: #111827; }
+  .insp-dir { font-size: 14px; font-weight: 700; flex-shrink: 0; width: 16px; }
+  .insp-row-body { flex: 1; min-width: 0; }
+  .insp-row-top { display: flex; gap: 5px; align-items: center; flex-wrap: wrap; }
+  .insp-peer { font-family: monospace; font-size: 11px; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 110px; }
+  .proto-badge-sm { font-size: 9px; padding: 1px 5px; border-radius: 20px; font-weight: 600; }
+  .insp-ports { font-family: monospace; font-size: 10px; color: var(--muted); }
+  .insp-size  { font-size: 10px; color: var(--muted); margin-left: auto; }
+  .insp-row-bot { font-family: monospace; font-size: 10px; color: #334155; margin-top: 2px; display: flex; gap: 6px; flex-wrap: wrap; }
+  .insp-flags { color: #fbbf24; }
+  .insp-hex   { color: #2d4a6a; max-width: 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+  /* ── Modal shared ── */
+  .modal-overlay {
+    position: fixed; inset: 0; z-index: 100;
+    background: rgba(0,0,0,0.75); backdrop-filter: blur(6px);
+    display: flex; align-items: center; justify-content: center;
+  }
+  .modal-overlay.hidden { display: none; }
+  .modal-box {
+    background: var(--surface); border: 1px solid var(--border);
+    border-radius: 12px; width: min(880px, 95vw); max-height: 80vh;
+    display: flex; flex-direction: column; overflow: hidden;
+    box-shadow: 0 24px 60px rgba(0,0,0,0.7);
+  }
+  .modal-header { display: flex; justify-content: space-between; align-items: center; padding: 14px 18px; border-bottom: 1px solid var(--border); flex-shrink: 0; gap: 10px; }
+  .modal-header h2 { font-size: 14px; font-weight: 600; color: var(--text); flex: 1; }
+  .modal-header button { background: none; border: none; color: var(--muted); font-size: 20px; cursor: pointer; line-height: 1; }
+  .modal-header button:hover { color: var(--text); }
+
+  /* ── Files modal ── */
+  #files-grid { overflow-y: auto; padding: 16px 18px; display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px; }
+  .file-card { background: var(--bg); border: 1px solid var(--border); border-radius: 8px; padding: 10px; display: flex; flex-direction: column; gap: 6px; overflow: hidden; transition: border-color 0.15s; }
+  .file-card:hover { border-color: var(--accent); }
+  .file-thumb { width: 100%; height: 80px; border-radius: 4px; background: #050810; display: flex; align-items: center; justify-content: center; font-size: 34px; overflow: hidden; }
+  .file-thumb img { max-width: 100%; max-height: 80px; object-fit: contain; display: block; border-radius: 4px; }
+  .file-name { font-size: 11px; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+  .file-meta { font-size: 10px; color: var(--muted); }
+  .file-flow { font-size: 9px; color: #334155; font-family: monospace; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .file-dl { display: block; text-align: center; background: #0c4a6e; color: #e2e8f0; border-radius: 4px; padding: 4px; font-size: 11px; text-decoration: none; transition: background 0.15s; margin-top: auto; }
+  .file-dl:hover { background: #075985; }
+  #files-empty { padding: 40px; text-align: center; color: var(--muted); font-size: 13px; }
+
+  /* ── Connection table modal ── */
+  #conn-table-wrap { overflow-y: auto; flex: 1; }
+  #conn-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+  #conn-table th { position: sticky; top: 0; background: var(--surface); padding: 8px 14px; text-align: left; color: var(--muted); font-size: 10px; text-transform: uppercase; letter-spacing: .06em; cursor: pointer; white-space: nowrap; border-bottom: 1px solid var(--border); user-select: none; }
+  #conn-table th:hover { color: var(--text); }
+  #conn-table th.sorted { color: var(--accent); }
+  #conn-table td { padding: 6px 14px; border-bottom: 1px solid #0a1420; vertical-align: middle; white-space: nowrap; }
+  #conn-table tr:hover td { background: #111827; cursor: pointer; }
+  .conn-ip { font-family: monospace; font-size: 11px; }
+  .conn-protos { display: flex; gap: 3px; }
+
+  /* ── TCP Stream viewer modal ── */
+  #tcp-stream-modal .modal-box { width: min(960px, 95vw); max-height: 85vh; }
+  #tcp-stream-controls { display: flex; gap: 8px; align-items: center; padding: 10px 18px; border-bottom: 1px solid var(--border); flex-wrap: wrap; flex-shrink: 0; }
+  #tcp-stream-controls label { color: var(--muted); }
+  #tcp-stream-meta { font-size: 11px; color: var(--muted); margin-left: auto; }
+  #tcp-stream-body { flex: 1; overflow-y: auto; padding: 12px 18px; }
+  #tcp-stream-pre { font-family: 'Cascadia Code', 'Fira Mono', monospace; font-size: 11px; white-space: pre-wrap; word-break: break-all; color: #94a3b8; line-height: 1.6; }
+  #tcp-stream-load-more { display: block; margin: 10px auto; background: #1e2d3d; border: 1px solid var(--border); color: var(--muted); border-radius: 5px; padding: 6px 18px; cursor: pointer; font-size: 12px; }
+  #tcp-stream-load-more:hover { background: #273d52; }
+
+  /* ── Alerts panel ── */
+  #alerts-panel {
+    position: absolute; top: 0; left: 0; width: 320px; height: 100%;
+    background: rgba(8,14,24,0.97); border-right: 1px solid var(--border);
+    transform: translateX(-100%); transition: transform 0.22s ease;
+    z-index: 30; display: flex; flex-direction: column; backdrop-filter: blur(10px);
+  }
+  #alerts-panel.open { transform: translateX(0); }
+  #alerts-header { display: flex; justify-content: space-between; align-items: center; padding: 14px; border-bottom: 1px solid var(--border); flex-shrink: 0; }
+  #alerts-title { font-size: 13px; font-weight: 600; color: #ef4444; }
+  #alerts-clear { background: none; border: none; color: var(--muted); font-size: 11px; cursor: pointer; }
+  #alerts-clear:hover { color: var(--text); }
+  #alerts-close { background: none; border: none; color: var(--muted); cursor: pointer; font-size: 18px; line-height: 1; padding: 2px 4px; }
+  #alerts-close:hover { color: var(--text); }
+  #alerts-list { flex: 1; overflow-y: auto; }
+  .alert-row { display: flex; gap: 8px; padding: 8px 14px; border-bottom: 1px solid #0a1420; cursor: pointer; align-items: flex-start; }
+  .alert-row:hover { background: #111827; }
+  .alert-type { font-size: 9px; padding: 2px 6px; border-radius: 20px; font-weight: 700; white-space: nowrap; flex-shrink: 0; margin-top: 2px; }
+  .alert-type.port-scan { background: #7f1d1d22; color: #f87171; border: 1px solid #7f1d1d44; }
+  .alert-type.syn-flood { background: #92400e22; color: #fb923c; border: 1px solid #92400e44; }
+  .alert-type.pps-spike { background: #1e3a5f22; color: #38bdf8; border: 1px solid #1e3a5f44; }
+  .alert-type.icmp-burst { background: #3b0764 22; color: #a78bfa; border: 1px solid #3b076444; }
+  .alert-body { flex: 1; min-width: 0; }
+  .alert-ip { font-family: monospace; font-size: 11px; color: var(--text); }
+  .alert-detail { font-size: 10px; color: var(--muted); margin-top: 2px; }
+  .alert-time { font-size: 10px; color: #334155; white-space: nowrap; flex-shrink: 0; }
+
+  /* ── Geo panel ── */
+  #geo-panel {
+    position: absolute; top: 12px; left: 12px;
+    background: rgba(8,14,24,0.95); border: 1px solid var(--border);
+    border-radius: 10px; z-index: 20; backdrop-filter: blur(8px);
+    display: none; flex-direction: column; overflow: hidden;
+    box-shadow: 0 8px 32px rgba(0,0,0,0.6);
+  }
+  #geo-panel.visible { display: flex; }
+  #geo-panel-header { display: flex; justify-content: space-between; align-items: center; padding: 8px 12px; border-bottom: 1px solid var(--border); }
+  #geo-panel-header span { font-size: 11px; font-weight: 600; color: var(--accent); text-transform: uppercase; letter-spacing: .08em; }
+  #geo-panel-close { background: none; border: none; color: var(--muted); cursor: pointer; font-size: 14px; line-height: 1; padding: 0 2px; }
+  #geo-map-svg { display: block; }
+
+  /* ── Keyboard help overlay ── */
+  #kbd-help {
+    position: fixed; inset: 0; z-index: 200;
+    background: rgba(0,0,0,0.85); backdrop-filter: blur(8px);
+    display: flex; align-items: center; justify-content: center;
+  }
+  #kbd-help.hidden { display: none; }
+  #kbd-help-box {
+    background: var(--surface); border: 1px solid var(--border);
+    border-radius: 12px; padding: 24px 28px; min-width: 380px;
+    box-shadow: 0 24px 60px rgba(0,0,0,0.7);
+  }
+  #kbd-help-box h3 { color: var(--accent); font-size: 13px; font-weight: 700; margin-bottom: 16px; letter-spacing: .08em; text-transform: uppercase; }
+  .kbd-row { display: flex; justify-content: space-between; gap: 24px; padding: 5px 0; border-bottom: 1px solid #0f172a; font-size: 12px; }
+  .kbd-row:last-child { border-bottom: none; }
+  .kbd-key { font-family: monospace; background: #1e2d3d; border: 1px solid var(--border); border-radius: 4px; padding: 1px 8px; color: var(--accent); font-size: 11px; white-space: nowrap; }
+  .kbd-desc { color: var(--muted); }
+  #kbd-help-close { margin-top: 16px; display: block; width: 100%; text-align: center; background: #1e2d3d; border: 1px solid var(--border); color: var(--muted); border-radius: 6px; padding: 7px; cursor: pointer; font-size: 12px; }
+  #kbd-help-close:hover { background: #273d52; color: var(--text); }
+
+  /* ── Sparkline ── */
+  #sparkline-wrap {
+    background: var(--surface); border-top: 1px solid var(--border);
+    padding: 4px 16px 0; display: none; position: relative;
+  }
+  #sparkline-wrap.visible { display: block; }
+  #sparkline-svg { display: block; width: 100%; height: 40px; }
+  #sparkline-cursor { position: absolute; top: 4px; bottom: 0; width: 1px; background: var(--accent); opacity: 0.7; pointer-events: none; left: 16px; }
+
+  /* ── Timeline ── */
+  #timeline { background: var(--surface); border-top: 1px solid var(--border); padding: 8px 16px 10px; display: flex; align-items: center; gap: 10px; }
+  #timeline.hidden { display: none; }
+  #timeline label { color: var(--muted); white-space: nowrap; }
+  #scrubber { flex: 1; -webkit-appearance: none; height: 4px; border-radius: 2px; background: var(--border); cursor: pointer; }
+  #scrubber::-webkit-slider-thumb { -webkit-appearance: none; width: 14px; height: 14px; border-radius: 50%; background: var(--accent); cursor: pointer; border: 2px solid var(--bg); }
+  #ts-display { color: var(--muted); font-size: 11px; white-space: nowrap; min-width: 160px; }
+</style>
+</head>
+<body>
+
+<!-- ── Toolbar ── -->
+<div id="toolbar">
+  <div class="group">
+    <label>PCAP</label>
+    <input type="text" id="pcap-path" placeholder="C:\path\to\capture.pcap" />
+    <label class="as-btn primary" for="file-picker">Browse…</label>
+    <input type="file" id="file-picker" accept=".pcap,.pcapng" style="display:none" />
+    <button class="primary" id="load-btn">Load</button>
+  </div>
+
+  <div class="sep"></div>
+
+  <div class="group">
+    <label>Live</label>
+    <select id="iface-input" style="min-width:140px;max-width:220px">
+      <option value="">Loading…</option>
+    </select>
+    <button class="primary" id="live-btn">Sniff</button>
+    <button class="danger"  id="stop-live-btn" disabled>Stop</button>
+  </div>
+
+  <div class="sep"></div>
+
+  <div class="group">
+    <button id="play-btn" disabled>▶</button>
+    <label>Speed</label>
+    <input type="range" id="speed-slider" min="0.5" max="10" step="0.5" value="1" />
+    <span id="speed-label" style="color:var(--muted);min-width:28px">1×</span>
+  </div>
+
+  <div class="sep"></div>
+
+  <div class="group">
+    <label>Filter</label>
+    <input type="text" id="filter-ip" placeholder="IP fragment…" style="min-width:130px" />
+    <select id="filter-proto">
+      <option value="all">All protos</option>
+      <option value="TCP">TCP</option>
+      <option value="UDP">UDP</option>
+      <option value="ICMP">ICMP</option>
+      <option value="OTHER">OTHER</option>
+    </select>
+  </div>
+
+  <div class="sep"></div>
+
+  <div class="legend">
+    <span class="legend-dot" style="background:var(--tcp)"></span><span style="color:var(--muted)">TCP</span>
+    <span class="legend-dot" style="background:var(--udp)"></span><span style="color:var(--muted)">UDP</span>
+    <span class="legend-dot" style="background:var(--icmp)"></span><span style="color:var(--muted)">ICMP</span>
+    <span class="legend-dot" style="background:var(--other)"></span><span style="color:var(--muted)">OTHER</span>
+  </div>
+
+  <div class="sep" id="files-sep" style="display:none"></div>
+  <button id="files-btn" style="display:none">📦 Files <span id="files-count-badge">0</span></button>
+  <button id="conn-btn">⇄ Flows</button>
+  <button id="alerts-btn">🔔 Alerts <span id="alerts-badge" style="display:none;background:#ef4444;color:#fff;border-radius:10px;padding:0 5px;font-size:10px;margin-left:2px">0</span></button>
+  <button id="geo-btn">🌍 Geo</button>
+  <button id="kbd-btn" title="Keyboard shortcuts">⌨ ?</button>
+
+  <span id="status">Connecting…</span>
+</div>
+
+<!-- ── Graph ── -->
+<div id="graph">
+  <svg id="svg">
+    <defs>
+      <marker id="arrow" markerWidth="6" markerHeight="6" refX="5" refY="3" orient="auto">
+        <path d="M0,0 L0,6 L6,3 z" fill="#334155" />
+      </marker>
+      <filter id="glow-dot" x="-80%" y="-80%" width="260%" height="260%">
+        <feGaussianBlur in="SourceGraphic" stdDeviation="3.5" result="blur"/>
+        <feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge>
+      </filter>
+      <filter id="glow-node" x="-60%" y="-60%" width="220%" height="220%">
+        <feGaussianBlur in="SourceGraphic" stdDeviation="5" result="blur"/>
+        <feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge>
+      </filter>
+      <filter id="alert-glow" x="-80%" y="-80%" width="260%" height="260%">
+        <feGaussianBlur in="SourceGraphic" stdDeviation="4" result="blur"/>
+        <feColorMatrix in="blur" type="matrix" values="3 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 1 0" result="red"/>
+        <feMerge><feMergeNode in="red"/><feMergeNode in="SourceGraphic"/></feMerge>
+      </filter>
+      <radialGradient id="grad-local" cx="38%" cy="32%" r="68%" gradientUnits="objectBoundingBox">
+        <stop offset="0%"   stop-color="#4a9fd4"/>
+        <stop offset="100%" stop-color="#0a2040"/>
+      </radialGradient>
+      <radialGradient id="grad-external" cx="38%" cy="32%" r="68%" gradientUnits="objectBoundingBox">
+        <stop offset="0%"   stop-color="#d4824a"/>
+        <stop offset="100%" stop-color="#2a0e04"/>
+      </radialGradient>
+      <radialGradient id="grad-loopback" cx="38%" cy="32%" r="68%" gradientUnits="objectBoundingBox">
+        <stop offset="0%"   stop-color="#4ad490"/>
+        <stop offset="100%" stop-color="#042a16"/>
+      </radialGradient>
+      <radialGradient id="grad-multicast" cx="38%" cy="32%" r="68%" gradientUnits="objectBoundingBox">
+        <stop offset="0%"   stop-color="#9b70d4"/>
+        <stop offset="100%" stop-color="#1a0a36"/>
+      </radialGradient>
+      <!-- Pin icon symbol -->
+      <symbol id="sym-pin" viewBox="0 0 12 12">
+        <path d="M6 0 L8 4 L12 4 L9 7 L10 12 L6 9 L2 12 L3 7 L0 4 L4 4 Z" />
+      </symbol>
+    </defs>
+    <g id="zoom-root">
+      <g id="links"></g>
+      <g id="nodes"></g>
+      <g id="packets"></g>
+    </g>
+  </svg>
+
+  <div id="zoom-controls">
+    <button id="zoom-fit">⊡ Fit</button>
+    <div id="zoom-slider-wrap">
+      <span>+</span>
+      <input type="range" id="zoom-slider" min="-2.5" max="3.5" step="0.05" value="0" orient="vertical" />
+      <span>−</span>
+    </div>
+  </div>
+
+  <!-- Stats overlay -->
+  <div id="stats-overlay">
+    <div class="stats-title">Traffic Stats</div>
+    <div class="stats-kv">
+      <div><span class="k">PPS</span><span class="v" id="stat-pps">0</span></div>
+      <div><span class="k">BPS</span><span class="v" id="stat-bps">0 B/s</span></div>
+      <div><span class="k">Total</span><span class="v" id="stat-total">0</span></div>
+    </div>
+    <div class="stats-section">
+      <div class="stats-section-lbl">Protocols</div>
+      <div id="stat-proto-bar"></div>
+    </div>
+    <div class="stats-section">
+      <div class="stats-section-lbl">Top talkers</div>
+      <div id="stat-talkers"></div>
+    </div>
+  </div>
+
+  <!-- Inspector panel -->
+  <div id="inspector">
+    <div id="insp-header">
+      <div>
+        <div id="insp-ip">—</div>
+        <div id="insp-hostname"></div>
+        <div id="insp-geo"></div>
+      </div>
+      <div style="display:flex;gap:2px;align-items:flex-start">
+        <button id="insp-pin" title="Pin node in place">📌</button>
+        <button id="insp-close">✕</button>
+      </div>
+    </div>
+    <div id="insp-summary">
+      <div class="insp-stat"><span class="sv" id="insp-sent">0</span><span class="sk">Sent</span></div>
+      <div class="insp-stat"><span class="sv" id="insp-recv">0</span><span class="sk">Recv</span></div>
+      <div class="insp-stat"><span class="sv" id="insp-bytes">0B</span><span class="sk">Bytes</span></div>
+    </div>
+    <div id="insp-proto-bar"></div>
+    <div id="insp-protos"></div>
+    <div id="insp-pkt-label">Recent Packets</div>
+    <div id="insp-packets"></div>
+  </div>
+
+  <!-- Alerts panel (slides in from left) -->
+  <div id="alerts-panel">
+    <div id="alerts-header">
+      <span id="alerts-title">🔔 Alerts</span>
+      <button id="alerts-clear" onclick="alerts.length=0;document.getElementById('alerts-list').innerHTML='';updateAlertsBadge()">Clear</button>
+      <button id="alerts-close">✕</button>
+    </div>
+    <div id="alerts-list"></div>
+  </div>
+
+  <!-- Geo panel -->
+  <div id="geo-panel">
+    <div id="geo-panel-header">
+      <span>🌍 GeoIP Map</span>
+      <button id="geo-panel-close">✕</button>
+    </div>
+    <div style="position:relative">
+      <svg id="geo-map-svg" width="480" height="220"></svg>
+      <div id="geo-empty-msg" style="position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);color:var(--muted);font-size:11px;text-align:center;pointer-events:none;line-height:1.6">
+        No external IP locations detected yet.<br>Blue dots will appear as traffic is seen.
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ── Files modal ── -->
+<div id="files-modal" class="modal-overlay hidden">
+  <div class="modal-box">
+    <div class="modal-header">
+      <h2>Extracted Files (<span id="files-modal-count">0</span>)</h2>
+      <button id="files-modal-close">✕</button>
+    </div>
+    <div id="files-grid"></div>
+  </div>
+</div>
+
+<!-- ── Connection table modal ── -->
+<div id="conn-modal" class="modal-overlay hidden">
+  <div class="modal-box" style="width:min(1000px,95vw)">
+    <div class="modal-header">
+      <h2>Connections (<span id="conn-count">0</span>)</h2>
+      <button id="conn-export-btn" class="primary" style="font-size:11px;padding:4px 10px">↓ Export PCAP</button>
+      <button id="conn-modal-close">✕</button>
+    </div>
+    <div id="conn-table-wrap">
+      <table id="conn-table">
+        <thead>
+          <tr>
+            <th data-col="source">Source ↕</th>
+            <th data-col="target">Dest ↕</th>
+            <th data-col="protos">Protos</th>
+            <th data-col="count">Packets ↕</th>
+            <th data-col="bytes">Bytes ↕</th>
+            <th data-col="firstSeen">First Seen ↕</th>
+            <th data-col="lastActive">Last Seen ↕</th>
+            <th data-col="dur">Duration ↕</th>
+            <th>Stream</th>
+          </tr>
+        </thead>
+        <tbody id="conn-tbody"></tbody>
+      </table>
+    </div>
+  </div>
+</div>
+
+<!-- ── TCP Stream modal ── -->
+<div id="tcp-stream-modal" class="modal-overlay hidden">
+  <div class="modal-box" style="width:min(960px,95vw);max-height:85vh">
+    <div class="modal-header">
+      <h2 id="tcp-stream-title">TCP Stream</h2>
+      <button id="tcp-stream-modal-close">✕</button>
+    </div>
+    <div id="tcp-stream-controls">
+      <label>Direction:</label>
+      <button class="tcp-dir-btn primary" data-dir="ab">A→B</button>
+      <button class="tcp-dir-btn" data-dir="ba">B→A</button>
+      <button class="tcp-dir-btn" data-dir="both">Both</button>
+      <label style="margin-left:12px">Format:</label>
+      <button class="tcp-fmt-btn primary" data-fmt="text">Text</button>
+      <button class="tcp-fmt-btn" data-fmt="hex">Hex</button>
+      <span id="tcp-stream-meta"></span>
+    </div>
+    <div id="tcp-stream-body">
+      <pre id="tcp-stream-pre"></pre>
+      <button id="tcp-stream-load-more" style="display:none">Load more…</button>
+    </div>
+  </div>
+</div>
+
+<!-- ── Keyboard help overlay ── -->
+<div id="kbd-help" class="hidden">
+  <div id="kbd-help-box">
+    <h3>Keyboard Shortcuts</h3>
+    <div class="kbd-row"><span class="kbd-key">Space</span><span class="kbd-desc">Play / Pause</span></div>
+    <div class="kbd-row"><span class="kbd-key">← →</span><span class="kbd-desc">Step one packet</span></div>
+    <div class="kbd-row"><span class="kbd-key">+ −</span><span class="kbd-desc">Speed up / down</span></div>
+    <div class="kbd-row"><span class="kbd-key">F</span><span class="kbd-desc">Fit graph to screen</span></div>
+    <div class="kbd-row"><span class="kbd-key">Esc</span><span class="kbd-desc">Close inspector / clear filter</span></div>
+    <div class="kbd-row"><span class="kbd-key">/</span><span class="kbd-desc">Focus IP filter</span></div>
+    <div class="kbd-row"><span class="kbd-key">?</span><span class="kbd-desc">Toggle this help</span></div>
+    <div class="kbd-row"><span style="color:var(--muted);font-size:10px">📌 button in inspector to pin/unpin node</span><span></span></div>
+    <button id="kbd-help-close">Close</button>
+  </div>
+</div>
+
+<!-- ── Sparkline ── -->
+<div id="sparkline-wrap">
+  <svg id="sparkline-svg"></svg>
+  <div id="sparkline-cursor"></div>
+</div>
+
+<!-- ── Timeline ── -->
+<div id="timeline" class="hidden">
+  <label>Timeline</label>
+  <input type="range" id="scrubber" min="0" max="1" step="any" value="0" />
+  <span id="ts-display">—</span>
+</div>
+
+<script src="https://cdn.socket.io/4.7.5/socket.io.min.js"></script>
+<script src="https://d3js.org/d3.v7.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/topojson-client@3/dist/topojson-client.min.js"></script>
+<script>
+// ── Constants ──────────────────────────────────────────────────────────────
+const PROTO_COLOR  = { TCP: '#22d3ee', UDP: '#fb923c', ICMP: '#ef4444', OTHER: '#94a3b8' };
+const ROLE_STROKE  = { local: '#38bdf8', external: '#fb923c', loopback: '#4ade80', multicast: '#a78bfa' };
+const FILE_ICON    = { 'image': '🖼', 'application/pdf': '📄', 'application/zip': '🗜', 'application/gzip': '🗜', 'text/html': '🌐', 'text/plain': '📝', 'application/json': '{ }', 'audio': '🎵', 'video': '🎬', 'default': '📦' };
+const MAX_NODES    = 300;
+const BUFFER_SIZE  = 1000;
+const ROLLING_MS   = 3000;
+const TAIL_FRAC    = 0.28;
+
+const sizeScale = d3.scaleLog().domain([40, 1500]).range([2.5, 9]).clamp(true);
+const MAX_ANIMS = 60;
+let   activeAnims = 0;
+const lastAnimated = new Map(); // `${src}|${dst}` → timestamp of last comet start
+
+// ── Graph state ────────────────────────────────────────────────────────────
+let nodes    = new Map();
+let links    = new Map();
+let nodeSeq  = 0;
+let filter   = { ip: '', proto: 'all' };
+let pcapMeta = null;
+let scrubberDragging = false;
+let _pendingAnalysis = 0;  // counts background tasks still running
+let isPlaying = false;
+let speed     = 1.0;
+
+// ── Stats state ────────────────────────────────────────────────────────────
+let packetBuffer = [];
+let statsWindow  = [];
+let talkers      = new Map();
+let protoCounts  = { TCP: 0, UDP: 0, ICMP: 0, OTHER: 0 };
+let totalPackets = 0;
+let totalBytes   = 0;
+const dnsCache   = {};
+const geoCache   = {};   // ip → {country, country_code, city, lat, lon}
+const lastPulse  = new Map();
+let inspectorIP  = null;
+
+// ── TCP stream state ────────────────────────────────────────────────────────
+let tcpStreams    = [];   // array of stream meta from server
+// current stream viewer state
+let tcpViewState = { id: null, dir: 'ab', fmt: 'text', offset: 0, total: 0 };
+const TCP_CHUNK  = 65536;
+
+// ── Anomaly detection state ─────────────────────────────────────────────────
+let alerts = [];
+const MAX_ALERTS = 200;
+const anomalyLastFired = new Map();  // `rule:ip` → wallTs
+
+// Rolling windows for anomaly rules — keyed by IP
+const portscanTrack = new Map();   // src → { dstPorts: Set, expires: ts }
+const synFloodTrack = new Map();   // src → { count, expires: ts }
+const ppsTrack      = new Map();   // `src|dst` → { count, expires: ts }
+const icmpTrack     = new Map();   // src → { count, expires: ts }
+
+// ── Connection table sort state ─────────────────────────────────────────────
+let connSortCol = 'bytes';
+let connSortAsc = false;
+
+// ── Helpers ────────────────────────────────────────────────────────────────
+function ipRole(ip) {
+  if (!ip) return 'local';
+  if (/^127\./.test(ip)) return 'loopback';
+  const oct0 = parseInt(ip.split('.')[0], 10);
+  if (oct0 >= 224 && oct0 <= 239) return 'multicast';
+  if (/^10\./.test(ip) || /^172\.(1[6-9]|2\d|3[01])\./.test(ip) || /^192\.168\./.test(ip)) return 'local';
+  return 'external';
+}
+
+function getNodeRadius(d) {
+  const t = talkers.get(d.id) || { sent: 0, recv: 0 };
+  return Math.min(28, 12 + Math.log1p(t.sent + t.recv) * 2.2);
+}
+
+function getSubnet(ip) {
+  const p = ip.split('.');
+  if (p.length !== 4) return '_other';
+  const o = parseInt(p[0], 10);
+  if (o === 10 || (o === 172 && parseInt(p[1],10)>=16 && parseInt(p[1],10)<=31) || (o === 192 && p[1]==='168'))
+    return `priv_${p[0]}.${p[1]}.${p[2]}`;
+  return `pub_${p[0]}.${p[1]}`;
+}
+
+function fmtBytes(b) {
+  if (b < 1024)    return `${b}B`;
+  if (b < 1048576) return `${(b/1024).toFixed(1)}KB`;
+  return `${(b/1048576).toFixed(1)}MB`;
+}
+
+function fmtTime(ts) {
+  if (!ts) return '—';
+  const d = new Date(ts);
+  return d.toTimeString().slice(0,8);
+}
+
+// ── D3 / force sim ─────────────────────────────────────────────────────────
+const svg      = d3.select('#svg');
+const zoomRoot = svg.select('#zoom-root');
+const linkG    = zoomRoot.select('#links');
+const nodeG    = zoomRoot.select('#nodes');
+const packetG  = zoomRoot.select('#packets');
+
+const zoom = d3.zoom().scaleExtent([0.05, 12]).on('zoom', e => {
+  zoomRoot.attr('transform', e.transform);
+  // Sync slider with current scale (log2 maps 1→0, 8→3, 0.125→-3)
+  const sliderEl = document.getElementById('zoom-slider');
+  if (sliderEl && !sliderEl._dragging) sliderEl.value = Math.log2(e.transform.k);
+});
+svg.call(zoom);
+
+function forceCluster(strength = 0.06) {
+  let nodeArr;
+  function force(alpha) {
+    const centroids = new Map();
+    for (const n of nodeArr) {
+      const s = getSubnet(n.id);
+      if (!centroids.has(s)) centroids.set(s, { x: 0, y: 0, n: 0 });
+      const c = centroids.get(s); c.x += n.x; c.y += n.y; c.n++;
+    }
+    for (const c of centroids.values()) { c.x /= c.n; c.y /= c.n; }
+    for (const n of nodeArr) {
+      const c = centroids.get(getSubnet(n.id));
+      if (c && c.n > 1) {
+        n.vx += (c.x - n.x) * strength * alpha;
+        n.vy += (c.y - n.y) * strength * alpha;
+      }
+    }
+  }
+  force.initialize = arr => { nodeArr = arr; };
+  return force;
+}
+
+const graphEl = document.getElementById('graph');
+const simW = () => graphEl.clientWidth || window.innerWidth;
+const simH = () => graphEl.clientHeight || window.innerHeight;
+
+const simulation = d3.forceSimulation()
+  .force('link',    d3.forceLink().id(d => d.id).distance(150).strength(0.35))
+  .force('charge',  d3.forceManyBody().strength(-320).distanceMax(500))
+  .force('center',  d3.forceCenter(simW()/2, simH()/2))
+  .force('collide', d3.forceCollide(d => getNodeRadius(d) + 10))
+  .force('cluster', forceCluster(0.06))
+  .alphaDecay(0.025)
+  .on('tick', ticked);
+
+new ResizeObserver(() => {
+  simulation.force('center', d3.forceCenter(simW()/2, simH()/2));
+}).observe(graphEl);
+
+svg.on('click', () => closeInspector());
+
+// ── Graph rendering ────────────────────────────────────────────────────────
+function ticked() {
+  linkG.selectAll('.link')
+    .attr('x1', d => d.source.x).attr('y1', d => d.source.y)
+    .attr('x2', d => d.target.x).attr('y2', d => d.target.y);
+  nodeG.selectAll('.node').attr('transform', d => `translate(${d.x},${d.y})`);
+}
+
+function applyFilter() {
+  const ip   = filter.ip;
+  const hasF = ip || filter.proto !== 'all';
+  nodeG.selectAll('.node')
+    .classed('faded', d => hasF && ip && !d.id.includes(ip) && !d.label.toLowerCase().includes(ip));
+  linkG.selectAll('.link')
+    .classed('highlighted', d => {
+      if (!hasF || !ip) return false;
+      return (d.source.id||d.source).includes(ip) || (d.target.id||d.target).includes(ip);
+    });
+}
+
+function updateNodeVisuals() {
+  nodeG.selectAll('.node circle')
+    .attr('r',      d => getNodeRadius(d))
+    .attr('fill',   d => `url(#grad-${ipRole(d.id)})`)
+    .attr('stroke', d => ROLE_STROKE[ipRole(d.id)] || ROLE_STROKE.local);
+  nodeG.selectAll('.node text.label')
+    .attr('dy', d => getNodeRadius(d) + 11);
+}
+
+function upsertNode(ip) {
+  if (nodes.has(ip)) { nodes.get(ip).seen = nodeSeq++; return false; }
+  if (nodes.size >= MAX_NODES) evictOldestNode();
+  let cx = simW() / 2, cy = simH() / 2;
+  if (nodes.size > 0) {
+    let sx = 0, sy = 0, cnt = 0;
+    for (const n of nodes.values()) {
+      if (n.x !== undefined) { sx += n.x; sy += n.y; cnt++; }
+    }
+    if (cnt) { cx = sx / cnt; cy = sy / cnt; }
+  }
+  nodes.set(ip, {
+    id: ip, label: dnsCache[ip] || ip, seen: nodeSeq++,
+    x: cx + (Math.random() - 0.5) * 60,
+    y: cy + (Math.random() - 0.5) * 60,
+  });
+  return true;
+}
+
+function evictOldestNode() {
+  let oldest = null, os = Infinity;
+  for (const [ip, n] of nodes) if (n.seen < os) { os = n.seen; oldest = ip; }
+  if (!oldest) return;
+  nodes.delete(oldest);
+  for (const k of links.keys()) { const [s, d] = k.split('|'); if (s===oldest||d===oldest) links.delete(k); }
+}
+
+function upsertLink(src, dst, rec) {
+  const key = `${src}|${dst}`;
+  if (links.has(key)) {
+    const lk = links.get(key);
+    lk.count++;
+    lk.bytes += rec.size;
+    lk.lastActive = Date.now();
+    lk.protos[rec.proto] = (lk.protos[rec.proto] || 0) + rec.size;
+    return false;
+  }
+  links.set(key, {
+    source: src, target: dst, count: 1,
+    bytes: rec.size, firstSeen: Date.now(), lastActive: Date.now(),
+    protos: { TCP: 0, UDP: 0, ICMP: 0, OTHER: 0, [rec.proto]: rec.size },
+  });
+  return true;
+}
+
+function redraw() {
+  const nodeData = Array.from(nodes.values());
+  const linkData = Array.from(links.values());
+
+  const lSel = linkG.selectAll('.link').data(linkData, d => `${d.source.id||d.source}|${d.target.id||d.target}`);
+  lSel.enter().append('line').attr('class', 'link').merge(lSel);
+  lSel.exit().remove();
+
+  const nSel    = nodeG.selectAll('.node').data(nodeData, d => d.id);
+  const entered = nSel.enter().append('g').attr('class', 'node')
+    .call(d3.drag()
+      .on('start', (ev, d) => { if (!ev.active) simulation.alphaTarget(0.3).restart(); d.fx = d.x; d.fy = d.y; })
+      .on('drag',  (ev, d) => { d.fx = ev.x; d.fy = ev.y; })
+      .on('end',   (ev, d) => { if (!ev.active) simulation.alphaTarget(0); if (!d.pinned) { d.fx = null; d.fy = null; } })
+    )
+    .on('click', (ev, d) => { ev.stopPropagation(); openInspector(d.id); });
+
+  entered.append('circle')
+    .attr('r', 12)
+    .attr('fill',   d => `url(#grad-${ipRole(d.id)})`)
+    .attr('stroke', d => ROLE_STROKE[ipRole(d.id)] || ROLE_STROKE.local)
+    .attr('filter', 'url(#glow-node)');
+  entered.append('text').attr('class', 'label').attr('dy', 23).text(d => d.label);
+  // Pin icon (hidden until pinned)
+  entered.append('use')
+    .attr('href', '#sym-pin')
+    .attr('class', 'pin-icon')
+    .attr('width', 10).attr('height', 10)
+    .attr('x', d => getNodeRadius(d)).attr('y', d => -getNodeRadius(d) - 10);
+
+  nSel.exit().remove();
+
+  updateNodeVisuals();
+  nodeG.selectAll('.node text.label').text(d => d.label);
+  nodeG.selectAll('.node').classed('selected', d => d.id === inspectorIP);
+  // Update pin icon positions
+  nodeG.selectAll('.node use.pin-icon')
+    .attr('x', d => getNodeRadius(d))
+    .attr('y', d => -getNodeRadius(d) - 10);
+
+  // Wire TCP stream click on links
+  linkG.selectAll('.link').on('click', (ev, d) => {
+    ev.stopPropagation();
+    const src = d.source.id || d.source;
+    const dst = d.target.id || d.target;
+    const stream = tcpStreams.find(s =>
+      (s.src === src && s.dst === dst) || (s.src === dst && s.dst === src)
+    );
+    if (stream) openTcpStream(stream.id);
+  });
+
+  simulation.nodes(nodeData);
+  simulation.force('link').links(linkData);
+  simulation.alpha(0.35).restart();
+  applyFilter();
+}
+
+// ── Node pinning ─────────────────────────────────────────────────────────
+function togglePin(d) {
+  d.pinned = !d.pinned;
+  if (d.pinned) {
+    d.fx = d.x; d.fy = d.y;
+  } else {
+    d.fx = null; d.fy = null;
+  }
+  nodeG.selectAll('.node').filter(nd => nd.id === d.id)
+    .classed('pinned', d.pinned);
+}
+
+// ── Packet animation — comet tail ───────────────────────────────────────────
+function animatePacket(rec) {
+  const srcNode = nodes.get(rec.src), dstNode = nodes.get(rec.dst);
+  if (!srcNode || !dstNode) return;
+
+  const color   = PROTO_COLOR[rec.proto] || PROTO_COLOR.OTHER;
+  const dur     = Math.max(120, 800 / speed);
+  const linkKey = `${rec.src}|${rec.dst}`;
+  const now     = Date.now();
+  const lastA   = lastAnimated.get(linkKey) || 0;
+
+  // Skip comet if this link already has one in flight or pool is full.
+  if (activeAnims >= MAX_ANIMS || now - lastA < dur) {
+    pulseNode(rec.src, color); pulseNode(rec.dst, color);
+    return;
+  }
+  lastAnimated.set(linkKey, now);
+  activeAnims++;
+
+  const r = sizeScale(rec.size);
+  const ip      = filter.ip;
+  const visible = (filter.proto === 'all' || filter.proto === rec.proto)
+               && (!ip || rec.src.includes(ip) || rec.dst.includes(ip));
+
+  const initSx = srcNode.x || 0, initSy = srcNode.y || 0;
+
+  const grp = packetG.append('g')
+    .datum(rec)
+    .style('opacity', visible ? 1 : 0.1)
+    .on('click', (ev, d) => { ev.stopPropagation(); openInspector(d.src); });
+
+  const tail = grp.append('line')
+    .attr('stroke', color)
+    .attr('stroke-width', r * 1.5)
+    .attr('stroke-linecap', 'round')
+    .attr('x1', initSx).attr('y1', initSy)
+    .attr('x2', initSx).attr('y2', initSy);
+
+  const dot = grp.append('circle')
+    .attr('r', r)
+    .attr('fill', color)
+    .attr('filter', 'url(#glow-dot)')
+    .attr('cx', initSx).attr('cy', initSy);
+
+  grp.transition().duration(dur).ease(d3.easeCubicInOut)
+    .tween('comet', () => {
+      return t => {
+        const sx = srcNode.x || 0, sy = srcNode.y || 0;
+        const dx = dstNode.x || 0, dy = dstNode.y || 0;
+        const cx = sx + (dx - sx) * t;
+        const cy = sy + (dy - sy) * t;
+        const tailT = Math.max(0, t - TAIL_FRAC);
+        const tx = sx + (dx - sx) * tailT;
+        const ty = sy + (dy - sy) * tailT;
+        const fade  = 1 - t;
+        dot.attr('cx', cx).attr('cy', cy).attr('opacity', 0.9 - t * 0.5);
+        tail.attr('x1', tx).attr('y1', ty)
+            .attr('x2', cx).attr('y2', cy)
+            .attr('opacity', 0.55 * fade)
+            .attr('stroke-width', r * 1.5 * (1 - t * 0.6));
+      };
+    })
+    .on('end', () => { grp.remove(); activeAnims--; });
+
+  pulseNode(rec.src, color);
+  pulseNode(rec.dst, color);
+
+  const lk = links.get(`${rec.src}|${rec.dst}`) || links.get(`${rec.dst}|${rec.src}`);
+  if (lk) lk.lastActive = Date.now();
+}
+
+function pulseNode(ip, color) {
+  const now = Date.now();
+  if (now - (lastPulse.get(ip) || 0) < 100) return;
+  lastPulse.set(ip, now);
+  nodeG.selectAll('.node').filter(d => d.id === ip)
+    .each(function(d) {
+      const r = getNodeRadius(d);
+      d3.select(this).append('circle')
+        .attr('r', r + 1)
+        .attr('fill', 'none')
+        .attr('stroke', color)
+        .attr('stroke-width', 1.8)
+        .attr('opacity', 0.85)
+        .attr('pointer-events', 'none')
+        .transition().duration(550).ease(d3.easeQuadOut)
+        .attr('r', r + 18)
+        .attr('stroke-width', 0.2)
+        .attr('opacity', 0)
+        .remove();
+    });
+}
+
+// ── Anomaly detection ─────────────────────────────────────────────────────
+function checkAnomalies(rec) {
+  const now = Date.now();
+
+  function shouldFire(rule, ip, cooldownMs = 5000) {
+    const key = `${rule}:${ip}`;
+    if (now - (anomalyLastFired.get(key) || 0) < cooldownMs) return false;
+    anomalyLastFired.set(key, now);
+    return true;
+  }
+
+  function fireAlert(rule, ip, detail, typeClass) {
+    if (!shouldFire(rule, ip)) return;
+    const entry = { rule, ip, detail, typeClass, ts: now };
+    alerts.unshift(entry);
+    if (alerts.length > MAX_ALERTS) alerts.pop();
+    updateAlertsBadge();
+    pulseNode(ip, '#ef4444');
+    nodeG.selectAll('.node').filter(d => d.id === ip).classed('alerted', true);
+    renderAlertsPanel(entry);
+  }
+
+  // Port scan: 1 src → ≥15 distinct dst:port within 5s
+  if (rec.proto === 'TCP' || rec.proto === 'UDP') {
+    const WIN = 5000;
+    let ps = portscanTrack.get(rec.src);
+    if (!ps || now > ps.expires) { ps = { dstPorts: new Set(), expires: now + WIN }; portscanTrack.set(rec.src, ps); }
+    ps.dstPorts.add(`${rec.dst}:${rec.dport}`);
+    if (ps.dstPorts.size >= 15) fireAlert('port-scan', rec.src, `${ps.dstPorts.size} dst:ports in 5s`, 'port-scan');
+  }
+
+  // SYN flood: ≥100 SYN (no ACK) from same src in 1s
+  if (rec.proto === 'TCP' && rec.flags && rec.flags.includes('S') && !rec.flags.includes('A')) {
+    const WIN = 1000;
+    let sf = synFloodTrack.get(rec.src);
+    if (!sf || now > sf.expires) { sf = { count: 0, expires: now + WIN }; synFloodTrack.set(rec.src, sf); }
+    sf.count++;
+    if (sf.count >= 100) fireAlert('syn-flood', rec.src, `${sf.count} SYN/s`, 'syn-flood');
+  }
+
+  // PPS spike: src→dst pair ≥500 pps in 1s
+  {
+    const WIN = 1000;
+    const pkey = `${rec.src}|${rec.dst}`;
+    let pp = ppsTrack.get(pkey);
+    if (!pp || now > pp.expires) { pp = { count: 0, expires: now + WIN }; ppsTrack.set(pkey, pp); }
+    pp.count++;
+    if (pp.count >= 500) fireAlert('pps-spike', rec.src, `${pp.count} pps → ${rec.dst}`, 'pps-spike');
+  }
+
+  // ICMP burst: ≥50 ICMP from same src in 1s
+  if (rec.proto === 'ICMP') {
+    const WIN = 1000;
+    let ic = icmpTrack.get(rec.src);
+    if (!ic || now > ic.expires) { ic = { count: 0, expires: now + WIN }; icmpTrack.set(rec.src, ic); }
+    ic.count++;
+    if (ic.count >= 50) fireAlert('icmp-burst', rec.src, `${ic.count} ICMP/s`, 'icmp-burst');
+  }
+}
+
+function updateAlertsBadge() {
+  const badge = document.getElementById('alerts-badge');
+  if (alerts.length > 0) {
+    badge.textContent = alerts.length > 99 ? '99+' : alerts.length;
+    badge.style.display = '';
+  } else {
+    badge.style.display = 'none';
+  }
+}
+
+function renderAlertsPanel(entry) {
+  const row = document.createElement('div');
+  row.className = 'alert-row';
+  row.innerHTML = `
+    <span class="alert-type ${entry.typeClass}">${entry.rule}</span>
+    <div class="alert-body">
+      <div class="alert-ip">${entry.ip}</div>
+      <div class="alert-detail">${entry.detail}</div>
+    </div>
+    <span class="alert-time">${new Date(entry.ts).toTimeString().slice(0,8)}</span>`;
+  row.addEventListener('click', () => { openInspector(entry.ip); filter.ip = entry.ip; document.getElementById('filter-ip').value = entry.ip; applyFilter(); });
+  const list = document.getElementById('alerts-list');
+  list.insertBefore(row, list.firstChild);
+}
+
+// ── Stats ────────────────────────────────────────────────────────────────────
+function trackPacket(rec) {
+  packetBuffer.push(rec);
+  if (packetBuffer.length > BUFFER_SIZE) packetBuffer.shift();
+  statsWindow.push({ wallTs: Date.now(), size: rec.size });
+  if (!talkers.has(rec.src)) talkers.set(rec.src, { sent: 0, recv: 0, bytes: 0, protos: { TCP:0, UDP:0, ICMP:0, OTHER:0 } });
+  if (!talkers.has(rec.dst)) talkers.set(rec.dst, { sent: 0, recv: 0, bytes: 0, protos: { TCP:0, UDP:0, ICMP:0, OTHER:0 } });
+  const s = talkers.get(rec.src), d = talkers.get(rec.dst);
+  s.sent++; s.bytes += rec.size; s.protos[rec.proto] = (s.protos[rec.proto] || 0) + rec.size;
+  d.recv++; d.bytes += rec.size; d.protos[rec.proto] = (d.protos[rec.proto] || 0) + rec.size;
+  protoCounts[rec.proto] = (protoCounts[rec.proto] || 0) + 1;
+  totalPackets++; totalBytes += rec.size;
+  document.getElementById('stats-overlay').classList.add('visible');
+  checkAnomalies(rec);
+}
+
+function resetStats() {
+  packetBuffer.length = 0; statsWindow.length = 0; talkers.clear();
+  protoCounts = { TCP: 0, UDP: 0, ICMP: 0, OTHER: 0 };
+  totalPackets = 0; totalBytes = 0;
+  document.getElementById('stats-overlay').classList.remove('visible');
+  document.getElementById('stat-proto-bar').innerHTML = '';
+  document.getElementById('stat-talkers').innerHTML   = '';
+  if (inspectorIP) renderInspector();
+}
+
+function resetState() {
+  nodes.clear(); links.clear(); nodeSeq = 0;
+  activeAnims = 0; lastAnimated.clear();
+  _pendingAnalysis = 0;
+  resetStats(); closeInspector(); redraw();
+  document.getElementById('files-btn').style.display = 'none';
+  document.getElementById('files-sep').style.display = 'none';
+  document.getElementById('sparkline-wrap').classList.remove('visible');
+  pcapMeta = null;
+}
+
+// Stats update: PPS/BPS + proto bar + talkers + edge weights
+setInterval(() => {
+  const now    = Date.now();
+  const cutoff = now - ROLLING_MS;
+  while (statsWindow.length && statsWindow[0].wallTs < cutoff) statsWindow.shift();
+  if (!totalPackets) return;
+
+  const wMs  = statsWindow.length ? Math.max(1, now - statsWindow[0].wallTs) : ROLLING_MS;
+  const pps  = statsWindow.length ? (statsWindow.length / wMs * 1000).toFixed(1) : 0;
+  const bps  = statsWindow.length ? statsWindow.reduce((s,e)=>s+e.size,0)/wMs*1000 : 0;
+  document.getElementById('stat-pps').textContent   = pps;
+  document.getElementById('stat-bps').textContent   = fmtBytes(Math.round(bps)) + '/s';
+  document.getElementById('stat-total').textContent = totalPackets.toLocaleString();
+
+  const tot  = Object.values(protoCounts).reduce((s,v)=>s+v,0)||1;
+  const bars = Object.entries(protoCounts).filter(([,v])=>v>0)
+    .map(([p,v])=>`<div style="flex:0 0 ${(v/tot*100).toFixed(1)}%;background:${PROTO_COLOR[p]};height:6px"></div>`).join('');
+  const lgnd = Object.entries(protoCounts).filter(([,v])=>v>0)
+    .map(([p,v])=>`<span style="color:${PROTO_COLOR[p]}">${p} ${(v/tot*100).toFixed(0)}%</span>`).join(' ');
+  document.getElementById('stat-proto-bar').innerHTML =
+    `<div class="proto-bar-track">${bars}</div><div class="proto-bar-legend">${lgnd}</div>`;
+
+  const sorted = Array.from(talkers.entries())
+    .sort(([,a],[,b])=>(b.sent+b.recv)-(a.sent+a.recv)).slice(0,5);
+  document.getElementById('stat-talkers').innerHTML = sorted.map(([ip,t])=>{
+    const lbl = (dnsCache[ip]&&dnsCache[ip]!==ip)?dnsCache[ip]:ip;
+    const short = lbl.length>18?lbl.slice(0,16)+'…':lbl;
+    return `<div class="talker-row"><span class="talker-ip">${short}</span><span class="talker-stat">↑${t.sent} ↓${t.recv} ${fmtBytes(t.bytes)}</span></div>`;
+  }).join('');
+
+  // Byte-weighted edge strokes
+  const allLinks = Array.from(links.values());
+  const maxBytes = allLinks.reduce((m, l) => Math.max(m, l.bytes || 0), 1);
+  const activeThresh = 1600;
+  linkG.selectAll('.link')
+    .classed('flowing', d => d.lastActive && (now - d.lastActive) < activeThresh)
+    .attr('stroke-width', d => {
+      const base = Math.max(1.5, Math.sqrt((d.bytes||0) / maxBytes) * 8);
+      return Math.min(base, 7);
+    })
+    .attr('stroke-opacity', d => 0.25 + 0.65 * Math.min(1, (d.bytes||0) / maxBytes));
+
+  // Update connection table if open
+  if (!document.getElementById('conn-modal').classList.contains('hidden')) renderConnTable();
+
+  // Prune stale animation/pulse entries to prevent unbounded growth in long captures
+  if (lastAnimated.size > 2000) {
+    const pruneTs = now - 60000;
+    for (const [k, v] of lastAnimated) { if (v < pruneTs) lastAnimated.delete(k); }
+  }
+  if (lastPulse.size > 2000) {
+    const pruneTs = now - 60000;
+    for (const [k, v] of lastPulse) { if (v < pruneTs) lastPulse.delete(k); }
+  }
+}, 400);
+
+// ── Inspector ─────────────────────────────────────────────────────────────
+function openInspector(ip) {
+  inspectorIP = ip;
+  document.getElementById('inspector').classList.add('open');
+  nodeG.selectAll('.node').classed('selected', d => d.id === ip);
+  renderInspector();
+}
+
+function closeInspector() {
+  inspectorIP = null;
+  document.getElementById('inspector').classList.remove('open');
+  nodeG.selectAll('.node').classed('selected', false);
+}
+
+function renderInspector() {
+  const ip = inspectorIP;
+  if (!ip) return;
+  const pinBtn = document.getElementById('insp-pin');
+  const nd = nodes.get(ip);
+  if (pinBtn) {
+    pinBtn.classList.toggle('pinned', !!(nd && nd.pinned));
+    pinBtn.title = (nd && nd.pinned) ? 'Unpin node' : 'Pin node in place';
+  }
+  document.getElementById('insp-ip').textContent       = ip;
+  document.getElementById('insp-hostname').textContent = (dnsCache[ip]&&dnsCache[ip]!==ip)?dnsCache[ip]:'';
+  const geo = geoCache[ip];
+  document.getElementById('insp-geo').textContent = geo
+    ? [geo.city, geo.country].filter(Boolean).join(', ')
+    : '';
+  const t = talkers.get(ip)||{sent:0,recv:0,bytes:0,protos:{TCP:0,UDP:0,ICMP:0,OTHER:0}};
+  document.getElementById('insp-sent').textContent  = t.sent.toLocaleString();
+  document.getElementById('insp-recv').textContent  = t.recv.toLocaleString();
+  document.getElementById('insp-bytes').textContent = fmtBytes(t.bytes);
+
+  // Protocol color bar (compact, replaces the donut)
+  const protoBytes = t.protos || {};
+  const protoTotal = Object.values(protoBytes).reduce((s,v)=>s+v,0);
+  document.getElementById('insp-proto-bar').innerHTML = protoTotal > 0
+    ? Object.entries(protoBytes).filter(([,v])=>v>0)
+        .map(([p,v])=>`<div style="flex:${v};background:${PROTO_COLOR[p]||PROTO_COLOR.OTHER}" title="${p}: ${fmtBytes(v)} (${(v/protoTotal*100).toFixed(0)}%)"></div>`)
+        .join('')
+    : '';
+
+  const myP = {};
+  for (const rec of packetBuffer) if (rec.src===ip||rec.dst===ip) myP[rec.proto]=(myP[rec.proto]||0)+1;
+  document.getElementById('insp-protos').innerHTML = Object.entries(myP)
+    .map(([p,v])=>`<span class="proto-badge" style="background:${PROTO_COLOR[p]}22;color:${PROTO_COLOR[p]};border:1px solid ${PROTO_COLOR[p]}44">${p} <b>${v}</b></span>`)
+    .join('');
+  const related = packetBuffer.filter(r=>r.src===ip||r.dst===ip).slice(-50).reverse();
+  document.getElementById('insp-packets').innerHTML = related.length
+    ? related.map(rec=>{
+        const isSrc=rec.src===ip, peer=isSrc?rec.dst:rec.src;
+        const lbl=(dnsCache[peer]&&dnsCache[peer]!==peer)?dnsCache[peer]:peer;
+        const short=lbl.length>18?lbl.slice(0,16)+'…':lbl;
+        const portStr=(rec.sport!=null&&rec.dport!=null)?`<span class="insp-ports">${isSrc?rec.sport+'→'+rec.dport:rec.dport+'←'+rec.sport}</span>`:'';
+        const flagStr=rec.flags?`<span class="insp-flags">[${rec.flags}]</span>`:'';
+        const hexStr=rec.payload_hex?`<span class="insp-hex">${rec.payload_hex.slice(0,20)}…</span>`:'';
+        return `<div class="insp-row">
+          <span class="insp-dir" style="color:${PROTO_COLOR[rec.proto]}">${isSrc?'→':'←'}</span>
+          <div class="insp-row-body">
+            <div class="insp-row-top"><span class="insp-peer">${short}</span>
+              <span class="proto-badge-sm" style="background:${PROTO_COLOR[rec.proto]}22;color:${PROTO_COLOR[rec.proto]}">${rec.proto}</span>
+              ${portStr}<span class="insp-size">${fmtBytes(rec.size)}</span></div>
+            <div class="insp-row-bot">TTL:${rec.ttl} ${flagStr}${hexStr}</div>
+          </div></div>`;
+      }).join('')
+    : '<div style="color:var(--muted);padding:12px 14px;font-size:11px">No packets in buffer for this IP yet.</div>';
+}
+
+// ── Connection table ────────────────────────────────────────────────────────
+function renderConnTable() {
+  const data = Array.from(links.values());
+  document.getElementById('conn-count').textContent = data.length;
+
+  data.sort((a, b) => {
+    let av = a[connSortCol], bv = b[connSortCol];
+    if (connSortCol === 'source') { av = a.source.id||a.source; bv = b.source.id||b.source; }
+    if (connSortCol === 'target') { av = a.target.id||a.target; bv = b.target.id||b.target; }
+    if (connSortCol === 'dur') { av = (a.lastActive||0)-(a.firstSeen||0); bv = (b.lastActive||0)-(b.firstSeen||0); }
+    if (typeof av === 'string') return connSortAsc ? av.localeCompare(bv) : bv.localeCompare(av);
+    return connSortAsc ? av - bv : bv - av;
+  });
+
+  document.getElementById('conn-tbody').innerHTML = data.slice(0, 500).map(lk => {
+    const src = lk.source.id || lk.source;
+    const dst = lk.target.id || lk.target;
+    const dur = ((lk.lastActive||0) - (lk.firstSeen||0));
+    const durStr = dur > 0 ? `${(dur/1000).toFixed(1)}s` : '—';
+    const badges = Object.entries(lk.protos||{}).filter(([,v])=>v>0)
+      .map(([p])=>`<span class="proto-badge-sm" style="background:${PROTO_COLOR[p]}22;color:${PROTO_COLOR[p]}">${p}</span>`).join('');
+    const stream = tcpStreams.find(s => (s.src===src&&s.dst===dst)||(s.src===dst&&s.dst===src));
+    const streamBtn = stream
+      ? `<button onclick="openTcpStream('${stream.id}')" style="font-size:10px;padding:2px 7px">View</button>`
+      : '—';
+    return `<tr onclick="focusFlow('${src}','${dst}')">
+      <td class="conn-ip">${src}</td>
+      <td class="conn-ip">${dst}</td>
+      <td><div class="conn-protos">${badges}</div></td>
+      <td>${lk.count.toLocaleString()}</td>
+      <td>${fmtBytes(lk.bytes||0)}</td>
+      <td>${fmtTime(lk.firstSeen)}</td>
+      <td>${fmtTime(lk.lastActive)}</td>
+      <td>${durStr}</td>
+      <td>${streamBtn}</td>
+    </tr>`;
+  }).join('');
+
+  // Update sorted-header highlight
+  document.querySelectorAll('#conn-table th').forEach(th => {
+    th.classList.toggle('sorted', th.dataset.col === connSortCol);
+  });
+}
+
+function focusFlow(src, dst) {
+  openInspector(src);
+}
+
+document.querySelectorAll('#conn-table th[data-col]').forEach(th => {
+  th.addEventListener('click', () => {
+    if (connSortCol === th.dataset.col) connSortAsc = !connSortAsc;
+    else { connSortCol = th.dataset.col; connSortAsc = false; }
+    renderConnTable();
+  });
+});
+
+// ── TCP stream viewer ────────────────────────────────────────────────────────
+function openTcpStream(streamId) {
+  tcpViewState = { id: streamId, dir: 'ab', fmt: 'text', offset: 0, total: 0 };
+  document.getElementById('tcp-stream-modal').classList.remove('hidden');
+  // Reset button states
+  document.querySelectorAll('.tcp-dir-btn').forEach(b => b.classList.toggle('primary', b.dataset.dir === 'ab'));
+  document.querySelectorAll('.tcp-fmt-btn').forEach(b => b.classList.toggle('primary', b.dataset.fmt === 'text'));
+  document.getElementById('tcp-stream-pre').textContent = 'Loading…';
+  document.getElementById('tcp-stream-load-more').style.display = 'none';
+  loadTcpChunk(true);
+}
+
+async function loadTcpChunk(reset) {
+  const { id, dir, fmt, offset } = tcpViewState;
+  if (!id) return;
+  try {
+    let url, body;
+    if (dir === 'both') {
+      // Interleaved: load both directions and merge
+      const [ra, rb] = await Promise.all([
+        fetch(`/tcp_stream/${id}?dir=ab&fmt=${fmt}&offset=${offset}&limit=${TCP_CHUNK}`).then(r=>r.json()),
+        fetch(`/tcp_stream/${id}?dir=ba&fmt=${fmt}&offset=${offset}&limit=${TCP_CHUNK}`).then(r=>r.json()),
+      ]);
+      body = `══ A→B (${ra.src}:${ra.sport} → ${ra.dst}:${ra.dport}) ══\n${ra.body}\n\n══ B→A ══\n${rb.body}`;
+      const s = tcpStreams.find(x => x.id === id);
+      if (s) document.getElementById('tcp-stream-title').textContent = `${s.src}:${s.sport} ⇄ ${s.dst}:${s.dport}`;
+      document.getElementById('tcp-stream-meta').textContent = `${fmtBytes(ra.total + rb.total)} total`;
+      tcpViewState.total = ra.total;
+    } else {
+      const r = await fetch(`/tcp_stream/${id}?dir=${dir}&fmt=${fmt}&offset=${offset}&limit=${TCP_CHUNK}`).then(x=>x.json());
+      if (r.error) { document.getElementById('tcp-stream-pre').textContent = r.error; return; }
+      body = r.body;
+      document.getElementById('tcp-stream-title').textContent = dir === 'ab'
+        ? `${r.src}:${r.sport} → ${r.dst}:${r.dport}`
+        : `${r.dst}:${r.dport} → ${r.src}:${r.sport}`;
+      document.getElementById('tcp-stream-meta').textContent = `${fmtBytes(r.total)} total`;
+      tcpViewState.total = r.total;
+    }
+
+    const pre = document.getElementById('tcp-stream-pre');
+    if (reset) pre.textContent = body;
+    else pre.textContent += body;
+
+    tcpViewState.offset = offset + TCP_CHUNK;
+    const hasMore = tcpViewState.offset < tcpViewState.total;
+    document.getElementById('tcp-stream-load-more').style.display = hasMore ? 'block' : 'none';
+  } catch (e) {
+    document.getElementById('tcp-stream-pre').textContent = `Error: ${e.message}`;
+  }
+}
+
+document.querySelectorAll('.tcp-dir-btn').forEach(b => b.addEventListener('click', () => {
+  tcpViewState.dir = b.dataset.dir; tcpViewState.offset = 0;
+  document.querySelectorAll('.tcp-dir-btn').forEach(x => x.classList.toggle('primary', x === b));
+  loadTcpChunk(true);
+}));
+document.querySelectorAll('.tcp-fmt-btn').forEach(b => b.addEventListener('click', () => {
+  tcpViewState.fmt = b.dataset.fmt; tcpViewState.offset = 0;
+  document.querySelectorAll('.tcp-fmt-btn').forEach(x => x.classList.toggle('primary', x === b));
+  loadTcpChunk(true);
+}));
+document.getElementById('tcp-stream-load-more').addEventListener('click', () => loadTcpChunk(false));
+document.getElementById('tcp-stream-modal-close').addEventListener('click', () => document.getElementById('tcp-stream-modal').classList.add('hidden'));
+document.getElementById('tcp-stream-modal').addEventListener('click', e => { if (e.target === document.getElementById('tcp-stream-modal')) document.getElementById('tcp-stream-modal').classList.add('hidden'); });
+
+// ── Sparkline ────────────────────────────────────────────────────────────────
+let sparklineBuckets = [];
+let sparklineT0 = 0, sparklineT1 = 1;
+
+function drawSparkline(buckets, t0, t1) {
+  sparklineBuckets = buckets; sparklineT0 = t0; sparklineT1 = t1;
+  const wrap = document.getElementById('sparkline-wrap');
+  wrap.classList.add('visible');
+  const svgEl = document.getElementById('sparkline-svg');
+  const W = svgEl.parentElement.clientWidth, H = 40;
+  svgEl.setAttribute('viewBox', `0 0 ${W} ${H}`);
+  const x = d3.scaleLinear().domain([0, buckets.length - 1]).range([0, W]);
+  const y = d3.scaleLinear().domain([0, d3.max(buckets) || 1]).range([H - 2, 2]);
+  const area = d3.area().x((d,i) => x(i)).y0(H).y1(d => y(d)).curve(d3.curveBasis);
+  d3.select(svgEl).selectAll('*').remove();
+  d3.select(svgEl).append('path')
+    .datum(buckets)
+    .attr('fill', '#38bdf822')
+    .attr('stroke', '#38bdf8')
+    .attr('stroke-width', 1)
+    .attr('d', area);
+}
+
+function updateSparklineCursor(ts) {
+  if (!sparklineBuckets.length || sparklineT1 <= sparklineT0) return;
+  const wrap = document.getElementById('sparkline-wrap');
+  const W = wrap.clientWidth;
+  const frac = (ts - sparklineT0) / (sparklineT1 - sparklineT0);
+  const px = Math.max(16, Math.min(W - 1, 16 + frac * (W - 32)));
+  document.getElementById('sparkline-cursor').style.left = px + 'px';
+}
+
+// ── GeoIP panel ──────────────────────────────────────────────────────────────
+let geoProjection = null, geoPathFn = null;
+
+function initGeoMap() {
+  const svgEl = document.getElementById('geo-map-svg');
+  const W = 480, H = 220;
+  geoProjection = d3.geoNaturalEarth1().scale(66).translate([W/2, H/2]);
+  geoPathFn = d3.geoPath().projection(geoProjection);
+  const geoSvg = d3.select(svgEl);
+  geoSvg.append('rect').attr('width', W).attr('height', H).attr('fill', '#060d1a');
+
+  fetch('https://cdn.jsdelivr.net/npm/world-atlas@2/countries-110m.json')
+    .then(r => r.json())
+    .then(world => {
+      const countries = topojson.feature(world, world.objects.countries);
+      geoSvg.selectAll('.country').data(countries.features)
+        .join('path').attr('class','country')
+        .attr('d', geoPathFn)
+        .attr('fill', '#0e2540').attr('stroke','#1e4060').attr('stroke-width',0.5);
+    })
+    .catch(() => {});
+}
+initGeoMap();
+
+function plotGeoIP(ip, geo) {
+  if (!geoProjection) return;
+  const panel = document.getElementById('geo-panel');
+  if (!panel.classList.contains('visible')) return;
+  const [px, py] = geoProjection([geo.lon, geo.lat]);
+  const geoSvg = d3.select('#geo-map-svg');
+  const existing = geoSvg.select(`[data-ip="${CSS.escape(ip)}"]`);
+  if (!existing.empty()) return;
+  document.getElementById('geo-empty-msg').style.display = 'none';
+  const g = geoSvg.append('g').attr('data-ip', ip);
+  g.append('circle').attr('cx', px).attr('cy', py).attr('r', 4)
+    .attr('fill', '#38bdf8').attr('opacity', 0.8)
+    .append('title').text(`${ip}\n${geo.city ? geo.city+', ': ''}${geo.country}`);
+  g.append('circle').attr('cx', px).attr('cy', py).attr('r', 4)
+    .attr('fill', 'none').attr('stroke','#38bdf8').attr('stroke-width',1).attr('opacity', 0.4)
+    .transition().duration(1000).attr('r', 12).attr('opacity', 0).remove();
+}
+
+function redrawAllGeoPoints() {
+  d3.select('#geo-map-svg').selectAll('[data-ip]').remove();
+  const hasData = Object.values(geoCache).some(g => g);
+  document.getElementById('geo-empty-msg').style.display = hasData ? 'none' : '';
+  for (const [ip, geo] of Object.entries(geoCache)) {
+    if (geo) plotGeoIP(ip, geo);
+  }
+}
+
+// ── Zoom-to-fit ───────────────────────────────────────────────────────────
+function zoomToFit() {
+  const nd = Array.from(nodes.values()).filter(n => n.x !== undefined && n.y !== undefined);
+  if (!nd.length) return;
+  svg.node().__zoom = d3.zoomIdentity;
+  zoomRoot.attr('transform', '');
+  const zoomSliderEl = document.getElementById('zoom-slider');
+  if (zoomSliderEl) zoomSliderEl.value = 0;
+  const cx = graphEl.clientWidth  / 2;
+  const cy = graphEl.clientHeight / 2;
+  const r  = Math.max(80, Math.min(cx, cy) - 80);
+  const n  = nd.length;
+  nd.forEach((node, i) => {
+    if (n === 1) { node.x = cx; node.y = cy; }
+    else {
+      const angle = (i / n) * 2 * Math.PI - Math.PI / 2;
+      node.x = cx + r * Math.cos(angle);
+      node.y = cy + r * Math.sin(angle);
+    }
+    node.vx = 0; node.vy = 0;
+  });
+  simulation.force('center', d3.forceCenter(cx, cy));
+  simulation.alpha(0.6).restart();
+  ticked();
+}
+document.getElementById('zoom-fit').addEventListener('click', zoomToFit);
+
+// Zoom slider — drives D3 zoom; scale = 2^value
+const zoomSliderEl = document.getElementById('zoom-slider');
+zoomSliderEl.addEventListener('mousedown', () => { zoomSliderEl._dragging = true; });
+zoomSliderEl.addEventListener('touchstart', () => { zoomSliderEl._dragging = true; }, { passive: true });
+zoomSliderEl.addEventListener('mouseup',   () => { zoomSliderEl._dragging = false; });
+zoomSliderEl.addEventListener('touchend',  () => { zoomSliderEl._dragging = false; });
+zoomSliderEl.addEventListener('input', function() {
+  const k = Math.pow(2, parseFloat(this.value));
+  const t = d3.zoomTransform(svg.node());
+  svg.call(zoom.scaleTo, k, [simW() / 2, simH() / 2]);
+});
+
+// ── Keyboard shortcuts ────────────────────────────────────────────────────────
+document.addEventListener('keydown', e => {
+  if (e.target.matches('input, select, textarea')) return;
+  if (e.key === '?') { document.getElementById('kbd-help').classList.toggle('hidden'); return; }
+  if (!document.getElementById('kbd-help').classList.contains('hidden')) {
+    if (e.key === 'Escape') document.getElementById('kbd-help').classList.add('hidden');
+    return;
+  }
+  switch (e.key) {
+    case ' ':
+      e.preventDefault();
+      socket.emit(isPlaying ? 'pause' : 'play');
+      break;
+    case 'ArrowLeft':
+      e.preventDefault();
+      socket.emit('step', { delta: -1 });
+      break;
+    case 'ArrowRight':
+      e.preventDefault();
+      socket.emit('step', { delta: 1 });
+      break;
+    case '+': case '=':
+      { const s = Math.min(10, speed + 0.5); document.getElementById('speed-slider').value = s; socket.emit('set_speed', { speed: s }); break; }
+    case '-': case '_':
+      { const s = Math.max(0.5, speed - 0.5); document.getElementById('speed-slider').value = s; socket.emit('set_speed', { speed: s }); break; }
+    case 'f': case 'F':
+      zoomToFit();
+      break;
+    case 'Escape':
+      closeInspector();
+      document.getElementById('filter-ip').value = '';
+      filter.ip = ''; applyFilter();
+      break;
+    case '/':
+      e.preventDefault();
+      document.getElementById('filter-ip').focus();
+      break;
+  }
+});
+document.getElementById('kbd-btn').addEventListener('click', () => document.getElementById('kbd-help').classList.toggle('hidden'));
+document.getElementById('kbd-help-close').addEventListener('click', () => document.getElementById('kbd-help').classList.add('hidden'));
+document.getElementById('kbd-help').addEventListener('click', e => { if (e.target === document.getElementById('kbd-help')) document.getElementById('kbd-help').classList.add('hidden'); });
+
+// ── Extracted files ──────────────────────────────────────────────────────────
+function fileIcon(mime) {
+  if (mime.startsWith('image/')) return FILE_ICON.image;
+  if (mime.startsWith('audio/')) return FILE_ICON.audio;
+  if (mime.startsWith('video/')) return FILE_ICON.video;
+  return FILE_ICON[mime] || FILE_ICON.default;
+}
+function renderFilesModal(files) {
+  document.getElementById('files-modal-count').textContent = files.length;
+  if (!files.length) {
+    document.getElementById('files-grid').innerHTML =
+      '<div id="files-empty">No HTTP file objects found.<br>Try a pcap with unencrypted HTTP (port 80) traffic.</div>';
+    return;
+  }
+  document.getElementById('files-grid').innerHTML = files.map(f => {
+    const isImg = f.mime.startsWith('image/');
+    const thumb = isImg
+      ? `<div class="file-thumb"><img src="/extracted/${f.id}" alt="${f.name}" loading="lazy"></div>`
+      : `<div class="file-thumb">${fileIcon(f.mime)}</div>`;
+    return `<div class="file-card">
+      ${thumb}
+      <div class="file-name" title="${f.name}">${f.name}</div>
+      <div class="file-meta">${fmtBytes(f.size)} · ${f.mime.split('/')[1]||f.mime}</div>
+      <div class="file-flow">${f.src} → ${f.dst}</div>
+      <a class="file-dl" href="/extracted/${f.id}" ${isImg?'':'download="'+f.name+'"'} target="_blank">↓ Download</a>
+    </div>`;
+  }).join('');
+}
+document.getElementById('files-btn').addEventListener('click', () => document.getElementById('files-modal').classList.remove('hidden'));
+document.getElementById('files-modal-close').addEventListener('click', () => document.getElementById('files-modal').classList.add('hidden'));
+document.getElementById('files-modal').addEventListener('click', e => { if (e.target===document.getElementById('files-modal')) document.getElementById('files-modal').classList.add('hidden'); });
+
+// ── Connection modal ─────────────────────────────────────────────────────────
+document.getElementById('conn-btn').addEventListener('click', () => {
+  renderConnTable();
+  document.getElementById('conn-modal').classList.remove('hidden');
+});
+document.getElementById('conn-modal-close').addEventListener('click', () => document.getElementById('conn-modal').classList.add('hidden'));
+document.getElementById('conn-modal').addEventListener('click', e => { if (e.target===document.getElementById('conn-modal')) document.getElementById('conn-modal').classList.add('hidden'); });
+
+// ── PCAP export ──────────────────────────────────────────────────────────────
+document.getElementById('conn-export-btn').addEventListener('click', async () => {
+  const btn = document.getElementById('conn-export-btn');
+  btn.disabled = true; btn.textContent = 'Exporting…';
+  try {
+    const sc = document.getElementById('scrubber');
+    const body = {
+      ip: filter.ip || '',
+      proto: filter.proto === 'all' ? '' : filter.proto,
+      ts_min: pcapMeta ? parseFloat(sc.min) : null,
+      ts_max: pcapMeta ? parseFloat(sc.value) < parseFloat(sc.max) ? parseFloat(sc.max) : null : null,
+    };
+    const resp = await fetch('/export_pcap', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(body) });
+    if (!resp.ok) { const e = await resp.json(); throw new Error(e.error||resp.statusText); }
+    const blob = await resp.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a'); a.href = url; a.download = 'export.pcap'; a.click();
+    URL.revokeObjectURL(url);
+  } catch (err) {
+    alert(`Export failed: ${err.message}`);
+  } finally {
+    btn.disabled = false; btn.textContent = '↓ Export PCAP';
+  }
+});
+
+// ── Alerts panel ─────────────────────────────────────────────────────────────
+document.getElementById('alerts-btn').addEventListener('click', () => {
+  document.getElementById('alerts-panel').classList.toggle('open');
+});
+document.getElementById('alerts-close').addEventListener('click', () => document.getElementById('alerts-panel').classList.remove('open'));
+
+// ── Geo panel ────────────────────────────────────────────────────────────────
+document.getElementById('geo-btn').addEventListener('click', () => {
+  const panel = document.getElementById('geo-panel');
+  panel.classList.toggle('visible');
+  if (panel.classList.contains('visible')) redrawAllGeoPoints();
+});
+document.getElementById('geo-panel-close').addEventListener('click', () => document.getElementById('geo-panel').classList.remove('visible'));
+
+// ── Socket.IO ────────────────────────────────────────────────────────────────
+const socket = io();
+socket.on('connect',    () => setStatus('Connected', 'ok'));
+socket.on('disconnect', () => setStatus('Disconnected', 'err'));
+
+socket.on('connected', data => {
+  const sel = document.getElementById('iface-input');
+  const ifaces = data.interfaces || [];
+  sel.innerHTML = ifaces.length
+    ? ifaces.map(i => {
+        const id  = typeof i === 'object' ? i.id    : i;
+        const lbl = typeof i === 'object' ? i.label : i;
+        return `<option value="${id}">${lbl}</option>`;
+      }).join('')
+    : '<option value="">No interfaces found</option>';
+});
+
+socket.on('error', data => setStatus(data.message, 'err'));
+
+socket.on('pcap_loaded', data => {
+  pcapMeta = data;
+  _pendingAnalysis = 2;
+  setStatus(`Loaded ${data.packets.toLocaleString()} pkts · ${data.node_count} IPs · ${data.duration.toFixed(1)}s`, 'ok');
+  document.getElementById('play-btn').disabled = false;
+  const sc = document.getElementById('scrubber');
+  sc.min = data.t0; sc.max = data.t_end; sc.value = data.t0;
+  document.getElementById('timeline').classList.remove('hidden');
+  updateTsDisplay(data.t0);
+  if (data.pps_buckets && data.pps_buckets.length) drawSparkline(data.pps_buckets, data.t0, data.t_end);
+  socket.emit('play');
+});
+
+socket.on('packet', rec => {
+  const newNode = upsertNode(rec.src) | upsertNode(rec.dst);
+  const newLink = upsertLink(rec.src, rec.dst, rec);
+  if (newNode || newLink) redraw();
+  else if (newNode) updateNodeVisuals();
+  animatePacket(rec);
+  trackPacket(rec);
+  if (inspectorIP === rec.src || inspectorIP === rec.dst) renderInspector();
+});
+
+socket.on('dns', data => {
+  dnsCache[data.ip] = data.name;
+  if (nodes.has(data.ip)) {
+    nodes.get(data.ip).label = data.name;
+    nodeG.selectAll('.node text.label').text(d => d.label);
+  }
+  if (inspectorIP === data.ip) renderInspector();
+});
+
+socket.on('geo', data => {
+  geoCache[data.ip] = { country: data.country, country_code: data.country_code, city: data.city, lat: data.lat, lon: data.lon };
+  if (inspectorIP === data.ip) renderInspector();
+  if (document.getElementById('geo-panel').classList.contains('visible')) plotGeoIP(data.ip, geoCache[data.ip]);
+});
+
+socket.on('streams_ready', data => {
+  tcpStreams = data.streams || [];
+  _analysisDone();
+});
+
+socket.on('progress', data => {
+  if (!scrubberDragging && pcapMeta) {
+    document.getElementById('scrubber').value = data.ts;
+    updateTsDisplay(data.ts);
+    updateSparklineCursor(data.ts);
+  }
+});
+
+socket.on('state_changed', data => {
+  if (data.playing !== undefined) {
+    isPlaying = data.playing;
+    document.getElementById('play-btn').textContent = isPlaying ? '⏸' : '▶';
+  }
+  if (data.speed !== undefined) {
+    speed = data.speed;
+    document.getElementById('speed-label').textContent = `${speed}×`;
+    document.getElementById('speed-slider').value = speed;
+  }
+});
+
+socket.on('playback_ended', () => {
+  isPlaying = false;
+  document.getElementById('play-btn').textContent = '▶';
+  setStatus('Replay complete', 'ok');
+});
+
+socket.on('seeked', data => {
+  updateTsDisplay(data.ts);
+  updateSparklineCursor(data.ts);
+  if (pcapMeta) document.getElementById('scrubber').value = data.ts;
+});
+
+socket.on('live_started', data => {
+  setStatus(`Live: ${data.iface}`, 'ok');
+  document.getElementById('stop-live-btn').disabled = false;
+  document.getElementById('live-btn').disabled      = true;
+  document.getElementById('timeline').classList.add('hidden');
+  document.getElementById('sparkline-wrap').classList.remove('visible');
+  document.getElementById('play-btn').disabled      = true;
+  document.getElementById('conn-export-btn').disabled = true;
+});
+
+socket.on('live_stopped', () => {
+  setStatus('Live capture stopped', 'ok');
+  document.getElementById('stop-live-btn').disabled = true;
+  document.getElementById('live-btn').disabled      = false;
+  document.getElementById('conn-export-btn').disabled = false;
+});
+
+socket.on('files_ready', data => {
+  if (data.count > 0) {
+    document.getElementById('files-count-badge').textContent = data.count;
+    document.getElementById('files-btn').style.display = '';
+    document.getElementById('files-sep').style.display = '';
+    renderFilesModal(data.files);
+  }
+  _analysisDone();
+});
+
+// ── UI controls ──────────────────────────────────────────────────────────────
+document.getElementById('load-btn').addEventListener('click', () => {
+  const path = document.getElementById('pcap-path').value.trim();
+  if (!path) return;
+  setStatus('Loading…', '');
+  resetState();
+  socket.emit('load_pcap', { path });
+});
+document.getElementById('pcap-path').addEventListener('keydown', e => {
+  if (e.key === 'Enter') document.getElementById('load-btn').click();
+});
+
+document.getElementById('file-picker').addEventListener('change', e => {
+  const file = e.target.files[0];
+  if (file) uploadPcapFile(file);
+  e.target.value = '';
+});
+
+graphEl.addEventListener('dragenter', e => { e.preventDefault(); graphEl.classList.add('drag-over'); });
+graphEl.addEventListener('dragover',  e => { e.preventDefault(); });
+graphEl.addEventListener('dragleave', e => { if (!graphEl.contains(e.relatedTarget)) graphEl.classList.remove('drag-over'); });
+graphEl.addEventListener('drop', e => {
+  e.preventDefault(); graphEl.classList.remove('drag-over');
+  const file = e.dataTransfer.files[0];
+  if (file) uploadPcapFile(file);
+});
+
+async function uploadPcapFile(file) {
+  setStatus(`Uploading ${file.name}…`, '');
+  resetState();
+  _pendingAnalysis = 2;
+  const fd = new FormData();
+  fd.append('file', file);
+  try {
+    const resp = await fetch('/upload_pcap', { method: 'POST', body: fd });
+    const data = await resp.json();
+    if (data.error) { setStatus(data.error, 'err'); return; }
+    pcapMeta = data;
+    setStatus(`Loaded ${data.packets.toLocaleString()} pkts · ${data.node_count} IPs · ${data.duration.toFixed(1)}s`, 'ok');
+    document.getElementById('play-btn').disabled = false;
+    const sc = document.getElementById('scrubber');
+    sc.min = data.t0; sc.max = data.t_end; sc.value = data.t0;
+    document.getElementById('timeline').classList.remove('hidden');
+    updateTsDisplay(data.t0);
+    if (data.pps_buckets && data.pps_buckets.length) drawSparkline(data.pps_buckets, data.t0, data.t_end);
+    socket.emit('play');
+  } catch (err) {
+    setStatus(`Upload failed: ${err.message}`, 'err');
+  }
+}
+
+document.getElementById('live-btn').addEventListener('click', () => {
+  const iface = document.getElementById('iface-input').value;
+  if (!iface) return;
+  resetState();
+  socket.emit('start_live', { iface });
+});
+document.getElementById('stop-live-btn').addEventListener('click', () => socket.emit('stop_live'));
+document.getElementById('play-btn').addEventListener('click', () => socket.emit(isPlaying ? 'pause' : 'play'));
+
+document.getElementById('speed-slider').addEventListener('input', function() {
+  speed = parseFloat(this.value);
+  document.getElementById('speed-label').textContent = `${speed}×`;
+  socket.emit('set_speed', { speed });
+});
+
+const scrubberEl = document.getElementById('scrubber');
+scrubberEl.addEventListener('mousedown',  () => { scrubberDragging = true; });
+scrubberEl.addEventListener('touchstart', () => { scrubberDragging = true; }, { passive: true });
+scrubberEl.addEventListener('input',  function() { updateTsDisplay(parseFloat(this.value)); updateSparklineCursor(parseFloat(this.value)); });
+scrubberEl.addEventListener('change', function() {
+  scrubberDragging = false;
+  resetStats();
+  socket.emit('seek', { ts: parseFloat(this.value) });
+});
+
+let filterTimer = null;
+function onFilterChange() {
+  clearTimeout(filterTimer);
+  filterTimer = setTimeout(() => {
+    filter.ip    = document.getElementById('filter-ip').value.toLowerCase();
+    filter.proto = document.getElementById('filter-proto').value;
+    applyFilter();
+  }, 150);
+}
+document.getElementById('filter-ip').addEventListener('input', onFilterChange);
+document.getElementById('filter-proto').addEventListener('change', onFilterChange);
+document.getElementById('insp-close').addEventListener('click', closeInspector);
+document.getElementById('insp-pin').addEventListener('click', () => {
+  if (!inspectorIP) return;
+  const nd = nodes.get(inspectorIP);
+  if (nd) { togglePin(nd); renderInspector(); }
+});
+
+let _statusBase = '';
+let _statusCls  = '';
+function setStatus(msg, cls) {
+  _statusBase = msg; _statusCls = cls || '';
+  const el = document.getElementById('status');
+  el.textContent = _pendingAnalysis > 0 ? `${msg}  ⟳` : msg;
+  el.className = cls || '';
+}
+function _analysisDone() {
+  if (--_pendingAnalysis <= 0) {
+    _pendingAnalysis = 0;
+    setStatus(_statusBase, _statusCls);
+  }
+}
+function updateTsDisplay(ts) {
+  if (!pcapMeta) return;
+  const e = ts - pcapMeta.t0, tot = pcapMeta.t_end - pcapMeta.t0;
+  const fmt = s => { const m = Math.floor(s/60); return `${m}:${(s%60).toFixed(1).padStart(4,'0')}`; };
+  document.getElementById('ts-display').textContent = `${fmt(e)} / ${fmt(tot)}`;
+}
+</script>
+</body>
+</html>
