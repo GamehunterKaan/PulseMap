@@ -691,6 +691,7 @@ def _print_banner(port):
 
     rows = [
         "Pulsemap",
+        "  kaangultekin.net",
         "",
         f"  Local:    {local_url}",
     ]
