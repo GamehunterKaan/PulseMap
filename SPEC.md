@@ -46,37 +46,43 @@ Two parts with a written contract between them:
   Reads from the engine only through the contract.
 - **App** (`cmd/pulsemap`): command line, settings, logs, crash handling; wires the two together.
 
-### 2.1 Engine–UI contract (D51)
+### 2.1 Engine–UI contract (D51, D61, D62, D35)
 
-The UI uses only these exported names of package `internal/engine` (code: `capture.go`). Track A
-may change how they are computed (on-disk index, aggregates) but not what they mean; changing a
-signature or meaning is a decision both tracks see.
+The UI uses only these exported names of package `internal/engine`. Track A may change how they
+are computed but not what they mean; changing a signature or meaning is a decision both tracks
+agree through the main session (D58). As landed in M1 (7356a48, c012a67, 3ac9239, c50c6d3).
 
 | Name | Meaning |
 |---|---|
-| `Open(path) (*Capture, error)` | Checks the file is pcap or pcapng (`ErrNotCapture` otherwise) and starts indexing in the background. |
-| `(*Capture).Close()`, `Wait()` | Stop indexing and release the file / block until indexing ends. Data indexed so far stays queryable after `Close`. |
-| `Progress()` | Bytes read of total, `Done`, and `Err` for I/O failures only. Bad data is never an error (D25). |
-| `Stats()` | Frames read; IP, non-IP and malformed counts by kind; `Damaged` if the file ended in a broken record. |
-| `Start()` | Timestamp of the first packet read. All times in the API are `time.Duration` offsets from it. |
-| `Span()` | Window from the earliest to just past the latest packet indexed so far. |
-| `Endpoints()`, `Conversations()` | Copies, indexed by their dense IDs. IDs are stable for the life of the `Capture`; new ones only append. A conversation's `A` has the lower endpoint ID. |
-| `Packets(w, fn)` | Calls `fn` for each packet in `w = [Start, End)` in time order until it returns false. `fn` runs under the read lock: quick, and never calls the `Capture`. A `Packet` holds offset, wire size, conversation, protocol and direction. |
-| `Activity(w, n)` | `w` split into `n` equal buckets of packet and byte counts (Timeline). |
-| `ConversationActivity(w)` | Packets and bytes per conversation active in `w` (Graph edges, Matrix). |
+| `Open(path) (*Capture, error)` | Uncached. Reads only the magic and fixed header (`ErrNotCapture` otherwise) and indexes in the background; never blocks on the rest of the file (D62). |
+| `OpenCache(dir, capBytes) (*Cache, error)`; `(*Cache).Open(path)`, `Clear()` | The per-user index cache (D23, D66): the app passes `%LOCALAPPDATA%\PulseMap\index`. `Open` reuses a valid entry; `Clear` skips entries in use. |
+| `(*Capture).Cancel()` | Stops indexing; what is indexed stays queryable; `Progress().Cancelled` (D24, D41's cancel button). |
+| `(*Capture).Close() error`, `Wait()` | Close stops indexing and releases the file and the index: queries afterwards return empty. Wait blocks until indexing ends. |
+| `(*Capture).Stats()` | Never filtered. `Frames == IP + NonIP + Untracked + MalformedTotal()`; `Untracked` counts packets past a table cap (D34); `Damaged` if the file ended in a broken record. |
+| `(*Capture).Start()` | Timestamp of the first packet read. All times are `time.Duration` offsets from it; earlier packets in an out-of-order capture have negative offsets. |
+| `(*Capture).Filter(f) *View`; `ParseFilter(expr) (*Filter, error)` | A filtered view with the same queries and its own progress (D67). The error is a `*FilterError` with the byte range of the token at fault. `Filter(nil)` is the capture's own view. |
+| `*View` (embedded in `Capture`) | The queries below. Never return errors: a failed read sets `Progress().Err` and returns what could be read. |
+| `Progress()` | Bytes read of total, `Done`, `Cancelled`, `NotKept` (the index exceeds the whole cache and is deleted at Close, D66), `Err` for I/O only (D25). |
+| `Changes() uint64` | Moves whenever any answer may differ; panes ask again only then. |
+| `Span()` | From the earliest to just past the latest packet indexed so far. |
+| `Endpoints()`, `Conversations()`, `Flows()` | Shared read-only views indexed by dense IDs (D34); callers never modify them. IDs only append. A conversation's `A` has the lower endpoint ID; a flow's `A` sent its first packet (D31). |
+| `Packets(w, fn)` | Each packet in `w` in time order until `fn` returns false; `fn` is quick and never calls the capture. A `Packet` holds offset, frame number, wire size, flow, conversation, protocol and direction (D32). For M2's export and Details; no pane calls it per frame. |
+| `Activity(w, n)` | `w` in `n` equal buckets of packets and bytes; exact (D65). |
+| `ProtocolActivity(w)` | Packets and bytes per protocol in `w`; exact (the legend, D72). |
+| `ConversationActivity(w)`, `FlowActivity(w)` | Per conversation / flow active in `w`; exact. Over `Span()` from precomputed totals; over a smaller window they scan it, so not per frame. |
+| `Pulses(width, first, n) PulseSlices` | Packets per conversation, direction and protocol in slices `first … first+n−1` of a fixed grid: slice k holds offsets with ⌊offset / width⌋ = k, negative allowed. A finished slice never changes, so the caller keeps slices and asks only for new ones. `Sample` is 1 when exact, k when one block in k was read past a 65,536-record ceiling (D35). |
 
 Rules:
 - **Concurrency:** every method may be called from any goroutine while indexing runs and returns
-  what is indexed so far (D24). The UI never blocks its frame on anything but these calls.
-- **Order:** packets are in time order once `Done`. While indexing an out-of-order capture,
-  window queries may miss packets that arrive late; they are complete after `Done`.
-- **Cost:** `Packets`, `Activity` and `ConversationActivity` cost time proportional to the packets
-  in the window in M0. M1 track A makes them independent of capture size; the UI should still
-  cache whole-capture results (the Timeline histogram) rather than ask every frame.
-- **M1 additions (D61, D62):** tables as read-only views; flows; precomputed whole-capture
-  totals; `Pulses(w, slices)` replacing per-frame packet walks; `ParseFilter` and a filtered view;
-  a change counter; a caller-supplied cache (`OpenCache`) and an `Open` that never blocks on the
-  file. Signatures are recorded here when track A lands them.
+  what is indexed so far (D24). The UI never blocks its frame on anything but these calls, and
+  calls `Open` off its frame.
+- **Order:** window queries may miss packets that arrive late in an out-of-order capture; they are
+  complete after `Done`. A pane keeping pulse slices treats a slice as final if it ended at or
+  before `Span().End` when fetched, drops them once when `Done` turns true, and starts again on a
+  new width or view.
+- **Cost:** whole-capture queries and `Activity`/`ProtocolActivity` cost about the same at any
+  capture size (S10: `Activity(span, 400)` 8 ms cold at 100M packets); windowed keyed queries and
+  `Pulses` scan the window at about 9M records/s, bounded by the ceiling for `Pulses`.
 - **Not yet in the contract:** selection queries and export (M2).
 
 **Concurrency:** indexing runs on its own goroutines and reports progress; the UI goroutine never

@@ -461,3 +461,27 @@ per flow at peak while indexing).
 256 MiB) was declined. *The price:* a crafted or scan-heavy capture can make PulseMap use about
 0.9 GiB before its tail is counted as untracked.
 
+**D35. Blocks keep totals only; keyed window queries scan the window (provisional (advisor), track A, 2026-12-11).**
+Amends D65's "a summary per block" and its price. Measured: a summary keyed by flow or by
+conversation, direction and protocol holds 0.91–1.0 entries per packet in 1024-record blocks and
+0.32–0.99 in 64K-record chunks (two generated 2M-packet captures), so keyed summaries would grow
+the index by 60–130% (20–65% at chunk level) and make no window query much cheaper. S10 at 100M
+records: scans run at about 9M records/s; `Activity(span, 400)` takes 8 ms cold. *Decision:*
+(1) each 1024-record block keeps its first time offset and packet and byte totals per protocol
+(about 0.3% of the index); `Activity` and per-protocol window counts (⊕ a new
+`ProtocolActivity(w)` for D72's legend) add the totals inside the window and scan the edge
+blocks, exact. (2) Whole-capture `ConversationActivity` and `FlowActivity` come from per-flow,
+per-direction totals (D61.2). (3) Windowed `ConversationActivity` and `FlowActivity` scan the
+records in the window, exact; no pane calls them per frame. (4) `Pulses(width, first, n)` returns
+slices on a fixed grid from `Start`, slice k holding offsets o with floor(o / width) = k (negative
+before `Start` in an out-of-order capture); the engine caches nothing and the Graph pane keeps the slices
+it has, asking only for new ones. (5) When the requested slices hold more than a record ceiling
+(65,536 records, about 7 ms at S10's 9M records/s; known from block totals before scanning), `Pulses` scans one block in k, scales the
+counts and returns k in its result. (6) A filter's pass (D67) builds filtered block totals and
+per-flow totals; windowed keyed queries scan and mask. (7) No keyed summaries in M1. *The price:*
+pulses are sampled, and flagged, after a seek or speed change into dense traffic and continuously
+at high speed and rate (at 128×, from roughly 30K packets/s); ⊕ a filtered view's ceiling counts
+the unfiltered records it must read, so a narrow filter over dense traffic is sampled as often as
+no filter; a keyed query over a very large window (11 s per 100M records) needs a pass off the
+frame, which M2 designs with Lanes and Matrix; `Pulses`' signature changes for track B. The
+key-repeat measurements are of generated captures only.
