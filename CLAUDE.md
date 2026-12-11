@@ -65,5 +65,7 @@ flow, pulse, timeline, playhead, window, pane, layout, selection, filter, index.
   are GitHub milestones ("M0: walking skeleton" … "M3: v1.0 release"); every issue is assigned to
   one (product owner, 2026-12-11).
 - **Standing approvals:** push to master after the gate passes; open, tick, comment on and close
-  issues; run spikes in `spikes/`. Ask before releases, tags and anything outside the repo.
+  issues; run spikes in `spikes/`. Ask before releases, tags and anything outside the repo
+  (issues, comments, PRs or forks on other projects): each as its own question naming the action
+  and showing the text, never as an answer inside a decision round (product owner, 2026-12-11).
 - **Never touch:** the `python-final` tag.
