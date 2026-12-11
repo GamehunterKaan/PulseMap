@@ -7,7 +7,7 @@ re-argues a settled choice without knowing its reason.
 - Decisions are made with the product owner in numbered question rounds. Append the outcome here
   and update SPEC.md in the same commit.
 - To reverse a decision, add an entry naming the one it supersedes; the old one stays.
-- Numbers: D1–D27 the start-project interview; D30–D39 M1 track A (engine); D40–D49 M1 track B
+- Numbers: D1–D27 the start-project interview, D28+ outside the blocks below; D30–D39 M1 track A (engine); D40–D49 M1 track B
   (UI); D50 and up the main session.
 
 **D1. A from-scratch remake in Go; the Python version is tagged and replaced (the product owner, 2026-12-11).**
@@ -171,3 +171,11 @@ both M1 tracks.
 **D27. Milestones are GitHub milestones, not labels (the product owner, 2026-12-11).**
 *Decision:* each roadmap milestone (M0–M3, more as planned) is a GitHub milestone, and every
 issue is assigned to one; there are no `milestone:` labels. *The price:* none material.
+
+**D28. The Python v1.0.0 release is deleted; the Go remake starts at v1.0.0 with the plain module path (the product owner, 2026-12-11).**
+M0 found a v1.0.0 tag and GitHub release (no assets, notes "Initial Release") on the last Python
+commit. Go would need a `/v2` module path for a v2 remake. *Decision:* (1) Delete the v1.0.0
+release and tag. (2) Tag that commit `python-final` (D1). (3) The Go module is
+`github.com/GamehunterKaan/PulseMap`; its first release is v1.0.0 (M3). *The price:* the published
+v1.0.0 is gone; anyone holding a link to it gets a 404, and the Python code is reachable only
+through `python-final`.

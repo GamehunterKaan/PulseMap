@@ -1,0 +1,63 @@
+# The gate: must pass before any push that changes more than docs (CLAUDE.md, D26).
+# Usage: pwsh scripts/gate.ps1 [-Scope all|engine] [-FuzzTime 5s]
+#   all    : everything (Windows)
+#   engine : engine and generator only (Linux CI; the UI needs cgo there, D5)
+param(
+    [ValidateSet('all', 'engine')][string]$Scope = 'all',
+    [string]$FuzzTime = '5s'
+)
+$ErrorActionPreference = 'Stop'
+Set-Location (Split-Path -Parent $PSScriptRoot)
+
+function Invoke-Step([string]$Name, [scriptblock]$Body) {
+    Write-Host "== $Name" -ForegroundColor Cyan
+    $global:LASTEXITCODE = 0
+    & $Body
+    if ($LASTEXITCODE) { throw "gate: $Name failed" }
+}
+
+$pkgs = @(if ($Scope -eq 'engine') { './internal/engine/...', './cmd/pmgen/...' } else { './...' })
+$dirs = @(go list -f '{{.Dir}}' @pkgs 2>$null)
+
+Invoke-Step 'gofmt' {
+    $bad = if ($dirs) { gofmt -l @dirs } else { @() }
+    if ($bad) { $bad | Write-Host; throw 'gate: files need gofmt' }
+}
+
+Invoke-Step 'go vet' { go vet @pkgs }
+
+# -race needs cgo and a C compiler (lessons: "Go tooling"); CI runners have one, this machine may not.
+if (Get-Command gcc -ErrorAction SilentlyContinue) {
+    Invoke-Step 'go test -race' { $env:CGO_ENABLED = '1'; go test -race -count=1 @pkgs; $env:CGO_ENABLED = '0' }
+} else {
+    Write-Host '   (no gcc: running tests without -race; CI runs them with -race)' -ForegroundColor Yellow
+    Invoke-Step 'go test' { go test -count=1 @pkgs }
+}
+$env:CGO_ENABLED = '0'
+
+Invoke-Step "fuzz smoke ($FuzzTime per target)" {
+    foreach ($p in @(go list @pkgs)) {
+        foreach ($f in @(go test -list '^Fuzz' $p | Where-Object { $_ -like 'Fuzz*' })) {
+            go test -run '^$' -fuzz "^$f`$" -fuzztime $FuzzTime $p
+            if ($LASTEXITCODE) { throw "gate: fuzz $f in $p failed" }
+        }
+    }
+}
+
+if ($Scope -eq 'all' -and (Test-Path cmd/pulsemap)) {
+    Invoke-Step 'no gopacket/pcap in the app (D22)' {
+        $deps = go list -deps ./cmd/pulsemap
+        if ($deps -match 'gopacket/pcap$') { throw 'gate: cmd/pulsemap depends on gopacket/pcap' }
+    }
+}
+
+if ($Scope -eq 'all') {
+    foreach ($arch in 'amd64', 'arm64') {
+        Invoke-Step "build windows/$arch" { $env:GOOS = 'windows'; $env:GOARCH = $arch; go build ./... }
+    }
+    Remove-Item Env:GOOS, Env:GOARCH
+} else {
+    Invoke-Step 'build engine' { go build @pkgs }
+}
+
+Write-Host 'gate: pass' -ForegroundColor Green

@@ -1,0 +1,5 @@
+# LF everywhere: gofmt rejects CRLF, and Windows checkouts would otherwise convert.
+* text=auto eol=lf
+*.pcap binary
+*.pcapng binary
+*.png binary

@@ -1,4 +1,0 @@
-scapy>=2.5
-flask>=3.0
-flask-socketio>=5.3
-geoip2fast>=1.2

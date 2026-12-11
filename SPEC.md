@@ -210,7 +210,7 @@ DNS/GeoIP names (opt-in); anomaly alerts; Linux/macOS packages; code signing (Q-
 
 ## 15. Verification (D20)
 
-- Engine, filter and layout logic: `go test -race`.
+- Engine, filter and layout logic: `go test`, with `-race` in CI (this machine has no C compiler, which `-race` needs).
 - Readers, decoders and filter parser: Go fuzz tests, short in CI on every push, longer before a
   release (D25).
 - Test captures come from `cmd/pmgen`, so there are no licence questions.

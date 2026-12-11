@@ -18,7 +18,7 @@ checked by `go list -deps`, not by uninstalling it; everything else runs **LOCAL
 
 | Cadence | Who starts it | What runs | Venue | Time / cost |
 |---|---|---|---|---|
-| **Before every push** | the gate script (M0 creates it, SPEC Q-4) | format, vet, tests with `-race`, a short fuzz smoke per target, builds for windows/amd64, windows/arm64, linux/amd64 (engine) | LOCAL | target under 3 minutes |
+| **Before every push** | the gate script (M0 creates it, SPEC Q-4) | format, vet, tests (with `-race` only where a C compiler exists: not this machine), a short fuzz smoke per target, builds for windows/amd64, windows/arm64, linux/amd64 (engine) | LOCAL | target under 3 minutes |
 | **Every push** | GitHub Actions | the same gate on clean runners: Windows full, Linux engine-only | CI | free (public repo) |
 | **Weekly, while code changes** | the main session | fuzz each target 10 minutes | LOCAL | about 1 hour of machine time |
 | **Before a release** | the main session, then the product owner | everything above; fuzz each target 1 hour; manual visual pass of every pane in both themes | LOCAL, HW | half a day |

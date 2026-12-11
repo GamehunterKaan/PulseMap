@@ -37,13 +37,24 @@ session the same afternoon.
 ### Go tooling
 - **`go get github.com/gopacket/gopacket` leaves `go.sum` without `golang.org/x/sys`**: the
   build then fails with "missing go.sum entry". Run `go mod tidy` after adding it.
+- **`go test -race` needs cgo and a C compiler**, and this machine has none: the gate runs tests
+  without `-race` here and CI runs them with it. Don't install a compiler just for this.
+- **Fuzzing on Windows shows bursts of `0/sec` for several seconds**, mostly right after "new
+  interesting" inputs while they are minimised. It isn't a hang: a hang fails the run.
+
+### PowerShell (the gate)
+- **`$x = if (...) { @('a') } else { @('b') }` gives a string, not an array**: PowerShell unrolls
+  a one-element array, and splatting the string (`go vet @x`) passes it one character at a time.
+  Wrap the whole `if` in `@(...)`.
+- **`$LASTEXITCODE` keeps the last native command's code across steps**: reset it to 0 before
+  each step, or an earlier failing probe (`go list` on no packages) fails the next step.
 
 ### Measuring
 - **A capture you just generated is in the OS file cache.** Spike S4's 0.38 s for 1.33 GB
   (3.3 GB/s) was CPU-bound, not disk-bound. Measure cold-cache reads separately (M0 box).
 
 ### This machine
-- **Don't call `python` from Git Bash here.** A stray `python -` waited forever on stdin (the
+- **Use `python3`, not `python`, from Git Bash here.** A stray `python -` waited forever on stdin (the
   Windows Store alias) and blocked a command for 5 minutes. There is no Python in this project.
 - **The shell is not elevated**, and Npcap on this machine lets ordinary users capture (spike S1):
   a capture that works here may still fail for a user whose Npcap is admin-only.
