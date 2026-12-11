@@ -2,10 +2,11 @@
 
 A native Windows desktop app in Go (Gio UI) that shows how traffic moves in a packet capture:
 who talks to whom, when, how much, and what stands out. For network engineers, security analysts
-and learners; a from-scratch remake of an earlier Python version. M0's first step tags the last
-Python commit `python-final` and removes the Python code; until then it is still on master.
+and learners; a from-scratch remake of an earlier Python version. The Python version is preserved at the
+`python-final` tag (D50).
 
-**Status:** M0 (walking skeleton) not started, 2026-12-11. Update this paragraph when the status
+**Status:** M0 done (D57); M1 (engine and docking) being planned: scope settled (D53), track
+round next, 2026-12-11. Update this paragraph when the status
 changes.
 
 ## Read first

@@ -163,7 +163,8 @@ track A. PulseMap never compiles real BPF and never needs a library to filter.
 ## 10. Trust and security
 
 - **No listener:** nothing on the machine or network can talk to PulseMap (D9).
-- **No elevation:** PulseMap never elevates itself (D9).
+- **No silent elevation:** PulseMap never elevates by itself. Later, live capture may offer an
+  explicit "Run as administrator" that relaunches it through the Windows consent prompt (D55).
 - **No network** except the opt-in update check (D19), and later opt-in DNS/GeoIP lookups.
 - **Hostile captures:** the main threat is a crafted capture file (D25): fuzzing, bounds-checked
   decoding, skip-and-count on malformed data, no unbounded allocation from file-supplied lengths.
@@ -201,22 +202,22 @@ track A. PulseMap never compiles real BPF and never needs a library to filter.
 
 ## 14. Roadmap
 
-### M0: walking skeleton (main session, one track)
-- [ ] Tag `python-final` on the last Python commit; remove the Python code; Go module
+### M0: walking skeleton (main session, one track) — done (D57)
+- [x] Tag `python-final` on the last Python commit; remove the Python code; Go module
       `github.com/GamehunterKaan/PulseMap`; MIT `LICENSE` (D1, D4).
-- [ ] `cmd/pmgen` generates pcap and pcapng captures (IPv4, IPv6, TCP, UDP, ICMP, malformed
+- [x] `cmd/pmgen` generates pcap and pcapng captures (IPv4, IPv6, TCP, UDP, ICMP, malformed
       frames); small ones committed to `testdata/`.
-- [ ] Engine reads pcap and pcapng and decodes Ethernet, IPv4, IPv6, TCP, UDP and ICMP; malformed
+- [x] Engine reads pcap and pcapng and decodes Ethernet, IPv4, IPv6, TCP, UDP and ICMP; malformed
       packets counted, never fatal; first fuzz tests (D25).
-- [ ] Engine–UI contract written into §2 (Q-1).
-- [ ] `pulsemap file.pcapng` opens a Gio window: Graph pane above Timeline pane, one draggable
+- [x] Engine–UI contract written into §2 (Q-1).
+- [x] `pulsemap file.pcapng` opens a Gio window: Graph pane above Timeline pane, one draggable
       splitter between them; play, pause, speed, seek.
-- [ ] Built with `CGO_ENABLED=0`; `go list -deps ./cmd/pulsemap` shows no `gopacket/pcap` (D22).
-- [ ] Two or three visual directions rendered in Gio; the product owner picks one (D16).
-- [ ] Gate script and GitHub Actions passing: Windows full with the headless render check, Linux
+- [x] Built with `CGO_ENABLED=0`; `go list -deps ./cmd/pulsemap` shows no `gopacket/pcap` (D22).
+- [x] Two or three visual directions rendered in Gio; the product owner picks one (D16).
+- [x] Gate script and GitHub Actions passing: Windows full with the headless render check, Linux
       engine-only. If Actions can't render without a GPU, record it and keep the render check
       local (Q-2).
-- [ ] Index speed measured on a generated 2M-packet pcapng, cold and warm cache, asserting the
+- [x] Index speed measured on a generated 2M-packet pcapng, cold and warm cache, asserting the
       decoded protocol counts.
 
 ### M1: engine and docking (two tracks, D21)
@@ -225,7 +226,8 @@ track A. PulseMap never compiles real BPF and never needs a library to filter.
   aggregates, filter language (D13), flow and conversation queries, fuzzing.
 - **Track B, UI** (`internal/ui/...`, `cmd/pulsemap`; decisions D40–D49): docking (D7), layout
   saving and reset (D17), themes and keyboard (D16), the chosen visual direction, the full Graph
-  pane.
+  pane, with a protocol legend and a second cue besides colour (D53), and groups that never talk
+  to each other packed side by side (D53).
 - Landing order: track A's query API lands before track B wires panes to it; until then track B
   works against the M0 contract with in-memory data.
 
@@ -260,7 +262,7 @@ Which tests run where and when: [docs/test-plan.md](docs/test-plan.md).
   render check runs in CI (results log, first CI run).
 - **Q-3. Code signing.** SignPath Foundation's free signing for open source is the candidate; its
   terms are unchecked. The product owner decides at M3.
-- **Q-4. Gate script contents.** It is `scripts/gate.ps1`, run with PowerShell 7 (D26); M0's first
-  code commit adds a minimal version, and M0 decides the full contents (D50+).
+- **Q-4. Gate script contents.** Answered: D56.
 - **Q-5. Live-capture details** (later milestone): how Npcap's absence is explained, and whether
-  ETW deserves a second look after all (it was offered and declined in D22).
+  ETW deserves a second look after all (it was offered and declined in D22). Also how the
+  "Run as administrator" relaunch of D55 is offered and what runs elevated.

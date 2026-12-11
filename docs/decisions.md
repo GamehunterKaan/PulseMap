@@ -200,3 +200,54 @@ halo; labels beside the 20 busiest endpoints; the played part of the timeline br
 colours are Okabe–Ito (TCP sky or blue, UDP orange or vermillion, ICMP reddish purple). *The
 price:* edges and nodes share one hue, so protocol is told only by pulse colour; a legend or a
 second cue is needed before D16's "colour never carries meaning alone" holds.
+
+**D53. M1's scope is SPEC §14 as written, plus two Graph pane fixes for track B (the product owner, 2026-12-11).**
+*Decision:* track A builds the on-disk index and cache, progressive indexing with cancel,
+time-bucket aggregates, the filter language and flow and conversation queries; track B builds
+docking, layout saving and reset, themes following Windows, the keyboard and the full Graph pane.
+Track B also (1) adds a protocol legend and a second cue besides colour, such as pulse shape, so
+D16's "colour never carries meaning alone" holds under D52; and (2) packs groups of endpoints that
+never talk to each other side by side, instead of letting them drift apart. *The price:* more work
+on track B, whose Graph pane was already the larger half.
+
+**D54. The Advisor session starts at M1 planning (the product owner, 2026-12-11).**
+*Decision:* a read-only session on the strongest model, named "Advisor" (D21). Its first job is
+the decisions-ahead list for both M1 tracks, which comes to the product owner as rounds.
+*The price:* one more session's usage, on the costliest model.
+
+**D55. PulseMap may offer an explicit "Run as administrator" for live capture; it never elevates by itself (the product owner, 2026-12-11).**
+Supersedes D9's point (2), "never self-elevate".
+*Decision:* PulseMap never elevates at start or behind the user's back. When live capture comes
+(D22) and needs it, PulseMap may offer a command that relaunches it elevated, through the
+Windows consent prompt, only when the user chooses it. Everything else runs unelevated.
+*The price:* an elevated process decodes hostile packets with administrator rights, so a decoder
+bug costs more (D25's fuzzing matters more); an elevated window can't receive drag and drop from
+an unelevated Explorer. The details are SPEC Q-5.
+
+**D56. The gate's contents (the product owner, 2026-12-11).**
+Answers SPEC Q-4.
+*Decision:* `scripts/gate.ps1` runs, in order: gofmt; `go vet`; `go test` (with `-race` where a C
+compiler exists); a 5-second fuzz smoke per fuzz target; the check that `cmd/pulsemap` doesn't
+depend on `gopacket/pcap` (D22); `CGO_ENABLED=0` builds for windows/amd64 and windows/arm64 and a
+linux/amd64 build of the engine. `-Scope engine` runs the engine's subset. Later milestones add
+their own steps in the commit that needs them. *The price:* about 1.5 minutes before every push
+on this machine.
+
+**D57. M0 is done (2026-12-11).** Every acceptance box in #1 holds.
+*What M0 covered:* the Python version tagged `python-final` and replaced (D50); `cmd/pmgen` and
+three committed test captures; the engine reading pcap and pcapng with a zero-allocation decoder
+and skip-and-count (D25); the engine–UI contract (D51); `pulsemap file.pcapng` opening a Gio
+window with the Graph pane above the Timeline pane, a splitter, play, pause, speed and seek; the
+Observatory look in dark and light (D52); the gate (D56) and GitHub Actions.
+*Where it was checked:* LOCAL: the gate on every push, fuzzing (FuzzDecode 60 s, FuzzOpen 60 s
+after the review fixes), the 2M-packet index timing (0.69–0.77 s, counts matching). CI: Windows
+full gate with `-race` and the headless render check, Linux engine gate (SPEC Q-2 answered). HW:
+the product owner chose the look in two rounds and checked the window by hand.
+*Reviews:* untrusted-input handling, by a separate reviewer: four bugs fixed with regression tests
+in 254c91e (timeline overflow panic, out-of-range timestamps, silently dropped mixed-link-type
+packets, indexing stopping at one damaged pcapng block); six deferred to M1 track A in #2. The
+test-plan audit fixed three rows that promised more than ran (f9ae78b).
+*Left out, with where it went:* the six review findings → #2 (M1); themes following Windows,
+keyboard beyond playback, the protocol legend and packing of unconnected groups → M1 track B
+(D53); the on-disk index → M1 track A (D15).
+
