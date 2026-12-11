@@ -3,6 +3,7 @@ package ui
 import (
 	"image"
 	"path/filepath"
+	"sync/atomic"
 	"time"
 
 	"gioui.org/layout"
@@ -113,6 +114,11 @@ type View struct {
 	wake     func()
 	owner    uintptr // the window handle, for the file dialog's owner
 
+	// The Windows app theme, read by a registry watcher (D73): 0 unknown (not following, as
+	// in tests), 1 light, 2 dark.
+	system   atomic.Int32
+	titleBar int // the title bar's state as last set, same coding
+
 	graph    Graph
 	timeline Timeline
 }
@@ -206,6 +212,55 @@ func (v *View) Title() string {
 	return v.name + " — PulseMap"
 }
 
+// followSystem starts following the Windows app theme: the window calls it once.
+func (v *View) followSystem() {
+	read := func() {
+		if systemDark() {
+			v.system.Store(2)
+		} else {
+			v.system.Store(1)
+		}
+	}
+	read()
+	watchSystemTheme(func() { read(); v.redraw() })
+}
+
+// applyTheme picks the palette the setting asks for (D73) and keeps the title bar in step.
+func (v *View) applyTheme() {
+	want := v.th.dark()
+	switch v.prefs.settings.Theme {
+	case "dark":
+		want = true
+	case "light":
+		want = false
+	default:
+		if s := v.system.Load(); s != 0 {
+			want = s == 2
+		}
+	}
+	if want != v.th.dark() {
+		p := LightPalette
+		if want {
+			p = DarkPalette
+		}
+		v.th = v.th.with(p)
+	}
+	bar := 1
+	if want {
+		bar = 2
+	}
+	if bar != v.titleBar && v.owner != 0 {
+		setTitleBarDark(v.owner, want)
+		v.titleBar = bar
+	}
+}
+
+// setTheme changes the theme setting and saves it.
+func (v *View) setTheme(t string) {
+	v.prefs.settings.Theme = t
+	v.prefs.saveSettings()
+}
+
 // Frame handles input, advances the playhead and draws the window.
 func (v *View) Frame(gtx layout.Context) layout.Dimensions {
 	v.receive()
@@ -214,6 +269,7 @@ func (v *View) Frame(gtx layout.Context) layout.Dimensions {
 		v.shortcuts(gtx)
 	}
 	v.advance(gtx.Now)
+	v.applyTheme()
 	defer v.prefs.tick(gtx.Now, v.dock)
 	size := gtx.Constraints.Max
 	fillRect(gtx.Ops, image.Rectangle{Max: size}, v.th.Background)

@@ -62,6 +62,18 @@ var LightPalette = Palette{
 func NewTheme(p Palette) *Theme {
 	m := material.NewTheme()
 	m.Shaper = text.NewShaper(text.NoSystemFonts(), text.WithCollection(gofont.Collection()))
+	return themeWith(m, p)
+}
+
+// with returns th in palette p, sharing its text shaper, which is costly to build.
+func (th *Theme) with(p Palette) *Theme {
+	m := *th.M
+	return themeWith(&m, p)
+}
+
+func (th *Theme) dark() bool { return th.Name == DarkPalette.Name }
+
+func themeWith(m *material.Theme, p Palette) *Theme {
 	m.Palette.Fg = p.Text
 	m.Palette.Bg = p.Background
 	m.Palette.ContrastBg = p.Divider

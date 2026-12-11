@@ -65,6 +65,9 @@ func (v *View) buildCommands() []command {
 		command{title: "Grow pane", run: func() { v.resizeFocused(+1) }, ok: anyPane},
 		command{title: "Shrink pane", run: func() { v.resizeFocused(-1) }, ok: anyPane},
 		command{title: "Reset layout", run: func() { v.dock.Reset() }},
+		command{title: "Theme: follow Windows", run: func() { v.setTheme("follow") }, ok: func() bool { return v.prefs.settings.Theme != "follow" }},
+		command{title: "Theme: dark", run: func() { v.setTheme("dark") }, ok: func() bool { return v.prefs.settings.Theme != "dark" }},
+		command{title: "Theme: light", run: func() { v.setTheme("light") }, ok: func() bool { return v.prefs.settings.Theme != "light" }},
 	)
 	return cmds
 }

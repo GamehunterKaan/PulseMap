@@ -23,6 +23,7 @@ func Run(v *View, capture string) error {
 	}
 	var pxPerDp float32 // unknown until the first frame; a size seen before it is not kept
 	v.wake = w.Invalidate
+	v.followSystem()
 	if capture != "" {
 		v.openAsync(capture)
 	}
