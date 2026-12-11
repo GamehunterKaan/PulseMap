@@ -263,3 +263,22 @@ func TestGraphReadable(t *testing.T) {
 	}
 	check()
 }
+
+// Only the few edges with the most packets in the pulse window are bright, busiest first (D82).
+func TestGraphBrightEdges(t *testing.T) {
+	defer func(n int) { look.brightMost = n }(look.brightMost)
+	look.brightMost = 3
+	h := newHarness(t, DarkPalette, "../../testdata/small.pcap", image.Pt(1000, 640), 0.5)
+	g := &h.v.graph
+	if len(g.busy) <= 3 {
+		t.Fatalf("%d edges carry pulses, want more than the bright few", len(g.busy))
+	}
+	if len(g.segActive) != 2*3 {
+		t.Fatalf("%d bright edges, want 3", len(g.segActive)/2)
+	}
+	for _, e := range g.busy[3:] {
+		if g.edgePk[e] > g.edgePk[g.busy[2]] {
+			t.Fatalf("an edge with %d packets is dim while one with %d is bright", g.edgePk[e], g.edgePk[g.busy[2]])
+		}
+	}
+}

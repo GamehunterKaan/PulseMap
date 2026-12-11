@@ -24,9 +24,13 @@ type layoutWorker struct {
 }
 
 type layoutGraph struct {
-	nodes []int32
-	edges [][2]int32
-	sep   float32 // the least distance between two nodes (forceLayout.sep)
+	nodes  []int32
+	edges  [][2]int32
+	weight []float32 // by index in nodes: a node's room, as a multiple of sep (nil: all 1)
+	group  []int32   // by index in nodes: its subnet, numbered from 0 (nil: none)
+	sep    float32   // the least distance between two nodes of weight 1 (forceLayout.sep)
+	pull   float32   // how strongly a subnet's nodes are pulled together (forceLayout.pull)
+	soften float32   // how much weaker a hub's edges pull (forceLayout.soften)
 }
 
 // layoutSnap is one published picture: the world position of each of nodes, which are the
@@ -93,8 +97,7 @@ func (w *layoutWorker) run() {
 			changed = true
 		}
 		if g != nil {
-			l.sep = g.sep
-			l.setGraph(g.nodes, g.edges)
+			l.apply(*g)
 			nodes = g.nodes
 			changed = true
 		}

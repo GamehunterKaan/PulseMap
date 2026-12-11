@@ -258,3 +258,78 @@ func TestLayoutSeparation(t *testing.T) {
 		t.Fatalf("two nodes %.3f apart, want at least about 1", closest)
 	}
 }
+
+// Heavier nodes keep more room: two nodes end at least sep×(wa+wb)/2 apart (D83, keeping D78).
+func TestLayoutWeights(t *testing.T) {
+	nodes, edges := testGraph(40, 25, 5, 4)
+	g := layoutGraph{nodes: nodes, edges: edges, sep: 1}
+	for i := range nodes {
+		g.weight = append(g.weight, 1+3*float32(i%5)/4)
+	}
+	l := &forceLayout{aspect: 1.6}
+	l.apply(g)
+	l.run(3000)
+	if !l.settled() {
+		t.Fatal("not settled")
+	}
+	for i, a := range nodes {
+		for _, b := range nodes[i+1:] {
+			d := l.at(a).Sub(l.at(b))
+			need := (l.w(a) + l.w(b)) / 2
+			if dist := float32(math.Hypot(float64(d.X), float64(d.Y))); dist < 0.95*need {
+				t.Fatalf("nodes %d and %d %.2f apart, want %.2f", a, b, dist, need)
+			}
+		}
+	}
+}
+
+// The subnet pull separates groups that the shared hubs would mix: four subnets of clients, each
+// with its own server and all talking to two shared servers, end with their centres further apart
+// than their spread, and much further than without the pull (D83).
+func TestLayoutSubnetPull(t *testing.T) {
+	var nodes []int32
+	var edges [][2]int32
+	var group []int32
+	shared := []int32{0, 1}
+	nodes, group = append(nodes, 0, 1), append(group, 4, 4)
+	id := int32(2)
+	for grp := int32(0); grp < 4; grp++ {
+		own := id
+		nodes, group = append(nodes, own), append(group, 4)
+		id++
+		for range 15 {
+			nodes, group = append(nodes, id), append(group, grp)
+			edges = append(edges, [2]int32{id, own}, [2]int32{id, shared[0]}, [2]int32{id, shared[1]})
+			id++
+		}
+	}
+	ratio := func(pull, soften float32) float64 {
+		l := &forceLayout{aspect: 1.6}
+		l.apply(layoutGraph{nodes: nodes, edges: edges, group: group, sep: 1, pull: pull, soften: soften})
+		l.run(3000)
+		var ctr [4]f32.Point
+		for i, n := range nodes {
+			if group[i] < 4 {
+				ctr[group[i]] = ctr[group[i]].Add(l.at(n).Mul(1.0 / 15))
+			}
+		}
+		var spread, apart float64
+		for i, n := range nodes {
+			if g := group[i]; g < 4 {
+				d := l.at(n).Sub(ctr[g])
+				spread += math.Hypot(float64(d.X), float64(d.Y)) / 60
+			}
+		}
+		for a := range 4 {
+			for b := a + 1; b < 4; b++ {
+				d := ctr[a].Sub(ctr[b])
+				apart += math.Hypot(float64(d.X), float64(d.Y)) / 6
+			}
+		}
+		return apart / spread
+	}
+	without, with := ratio(0, 0), ratio(1, 1)
+	if with < 1.5 || with < 2*without {
+		t.Fatalf("group centres %.2f spreads apart with the pull, %.2f without", with, without)
+	}
+}

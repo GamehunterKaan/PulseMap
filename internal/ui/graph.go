@@ -1,9 +1,11 @@
 package ui
 
 import (
+	"cmp"
 	"fmt"
 	"image"
 	"math"
+	"net/netip"
 	"slices"
 	"time"
 
@@ -66,6 +68,8 @@ type Graph struct {
 	visGen    []uint32    // by endpoint ID: gen when on screen this frame
 	radius    []float32   // node radius by endpoint ID
 	active    []uint32    // by index in edges: gen while carrying pulses
+	edgePk    []int64     // by index in edges: packets in the pulse window, when active
+	busy      []int32     // the edges carrying pulses this frame, busiest first once sorted
 	pulses    [4][]f32.Point
 	legend    [4]int64
 	stride    int
@@ -88,12 +92,13 @@ type graphData struct {
 	epPackets []int64
 	convBytes []int64 // by conversation ID
 	convPacks []int64
-	drawn     []int32 // endpoint IDs drawn, busiest first
-	slot      []int32 // endpoint ID → index in drawn, or -1 when not drawn
-	edges     []int32 // conversation IDs drawn: both ends drawn, not a loop
-	edgeOf    []int32 // conversation ID → index in edges, or -1
-	edgeTier  []uint8 // by index in edges: brighter and wider with traffic
-	hidden    int     // endpoints not drawn
+	drawn     []int32   // endpoint IDs drawn, busiest first
+	slot      []int32   // endpoint ID → index in drawn, or -1 when not drawn
+	edges     []int32   // conversation IDs drawn: both ends drawn, not a loop
+	edgeOf    []int32   // conversation ID → index in edges, or -1
+	edgeTier  []uint8   // by index in edges: brighter and wider with traffic
+	hidden    int       // endpoints not drawn
+	share     []float32 // by slot: the square root of bytes over the busiest's
 	layout    layoutGraph
 }
 
@@ -112,21 +117,27 @@ const (
 	zoomStep     = 1.25
 )
 
-// graphLook holds the Graph's tunable look (D77–D79), in one place so variants can be rendered
-// for the product owner (D80).
+// graphLook holds the Graph's tunable look (D77–D83), in one place so variants can be rendered
+// for the product owner (D80, D83). Density is D81's pick.
 type graphLook struct {
-	minSep    float32 // world units the layout keeps between two nodes (D78); an edge is about 1
-	cellDp    float32 // pane room per endpoint shown at the fitted view: the readable limit (D77)
-	fill      float32 // a node's diameter as a share of minSep on screen, so nodes never overlap
-	sizeMinDp float32 // node radius for the quietest shown endpoint, crowding allowing
-	sizeMaxDp float32 // and for the busiest
-	fade      float32 // how fast inactive edges fade as edges cover more of the pane (D79)
-	fadeFloor float32 // the faintest an inactive edge gets, as a share of its tier's alpha
-	labelPad  float32 // dp of clear space a label keeps around it (D78)
-	edgeFree  bool    // labels keep off edges too, not only nodes, labels and boxes
+	minSep     float32 // world units the layout keeps between two quiet nodes (D78); an edge is about 1
+	cellDp     float32 // pane room per endpoint shown at the fitted view: the readable limit (D77)
+	fill       float32 // a node's diameter as a share of its room on screen, so nodes never overlap
+	sizeMinDp  float32 // node radius for the quietest shown endpoint, room allowing
+	sizeMaxDp  float32 // and for the busiest
+	hub        float32 // the busiest endpoint's room as a multiple of minSep; 1: all alike (D83)
+	pull       float32 // how strongly the layout pulls endpoints of one subnet together (D83)
+	soften     float32 // how much weaker a hub's edges pull in the layout, 0 to 1 (D83)
+	edgeDim    float32 // every edge's alpha as a share of its tier's (D82)
+	fade       float32 // how fast edges fade further as they cover more of the pane (D82)
+	fadeFloor  float32 // the faintest an edge gets, as a share of its tier's alpha
+	brightMost int     // edges with the most packets in the pulse window drawn bright (D82)
+	labelPad   float32 // dp of clear space a label keeps around it (D78)
+	edgeFree   bool    // labels keep off edges too, not only nodes, labels and boxes
 }
 
-var look = graphLook{minSep: 1, cellDp: 64, fill: 0.7, sizeMinDp: 3, sizeMaxDp: 12, fade: 3, fadeFloor: 0.2, labelPad: 2, edgeFree: true}
+var look = graphLook{minSep: 1, cellDp: 64, fill: 0.7, sizeMinDp: 3, sizeMaxDp: 12, hub: 1, pull: 0,
+	edgeDim: 0.6, fade: 3, fadeFloor: 0.2, brightMost: 12, labelPad: 2, edgeFree: true}
 
 // pulseShape is each protocol's second cue besides colour (D72, D74), indexed by engine.Proto.
 var pulseShape = [4]shape{engine.ProtoOther: shapeTriangle, engine.ProtoTCP: shapeCircle, engine.ProtoUDP: shapeSquare, engine.ProtoICMP: shapeDiamond}
@@ -192,8 +203,7 @@ func (g *Graph) refresh(c *engine.Capture, now time.Time) {
 func (g *Graph) apply(d *graphData) {
 	g.graphData = d
 	if g.still != nil {
-		g.still.sep = d.layout.sep
-		g.still.setGraph(d.layout.nodes, d.layout.edges)
+		g.still.apply(d.layout)
 		g.still.run(5000)
 		g.snapStill()
 	} else if g.worker != nil {
@@ -260,8 +270,34 @@ func countGraph(c *engine.Capture, most int) *graphData {
 			peak = max(peak, d.convBytes[i])
 		}
 	}
+	// A node's share of the traffic sets its size and, with hubs, its room in the layout: the
+	// square root, so area follows bytes (D83); without hubs, D81's log scale.
+	d.share = make([]float32, len(d.drawn))
+	peakB := 1.0
+	if len(d.drawn) > 0 {
+		peakB = float64(max(d.epBytes[d.drawn[0]], 1))
+	}
+	for i, id := range d.drawn {
+		b := float64(d.epBytes[id])
+		if look.hub > 1 {
+			d.share[i] = float32(math.Sqrt(b / peakB))
+		} else {
+			d.share[i] = float32(math.Log1p(b) / math.Log1p(peakB))
+		}
+	}
 	d.layout.nodes = slices.Sorted(slices.Values(d.drawn))
-	d.layout.sep = look.minSep
+	d.layout.sep, d.layout.pull, d.layout.soften = look.minSep, look.pull, look.soften
+	subnets := map[[8]byte]int32{}
+	for _, id := range d.layout.nodes {
+		d.layout.weight = append(d.layout.weight, 1+(look.hub-1)*d.share[d.slot[id]])
+		k := subnet(d.eps[id].Addr)
+		g, ok := subnets[k]
+		if !ok {
+			g = int32(len(subnets))
+			subnets[k] = g
+		}
+		d.layout.group = append(d.layout.group, g)
+	}
 	for _, ci := range d.edges {
 		f := math.Log1p(float64(d.convBytes[ci])) / math.Log1p(float64(peak))
 		d.edgeTier = append(d.edgeTier, uint8(min(int(f*3), 2)))
@@ -269,6 +305,19 @@ func countGraph(c *engine.Capture, most int) *graphData {
 		d.layout.edges = append(d.layout.edges, [2]int32{int32(cv.A), int32(cv.B)})
 	}
 	return d
+}
+
+// subnet is an address's /24 (IPv4) or /64 (IPv6), the group the layout pulls together (D83).
+func subnet(a netip.Addr) (k [8]byte) {
+	a = a.Unmap()
+	if a.Is4() {
+		b := a.As4()
+		k[0], k[1], k[2], k[7] = b[0], b[1], b[2], 4
+		return k
+	}
+	b := a.As16()
+	copy(k[:], b[:8])
+	return k
 }
 
 func (d *graphData) drawnID(id int32) bool { return int(id) < len(d.slot) && d.slot[id] >= 0 }
@@ -551,22 +600,19 @@ func (g *Graph) Layout(gtx layout.Context, th *Theme, c *engine.Capture, playhea
 	// The busiest endpoints the pane has room for at this zoom are shown (D77). A node is sized by
 	// its traffic but never wider than the layout's spacing allows, so none overlap (D78).
 	g.shownN = g.readable()
-	limit := look.fill * look.minSep * g.scale / 2
-	var peak int64 = 1
-	if len(g.drawn) > 0 {
-		peak = max(peak, g.epBytes[g.drawn[0]])
-	}
+	room := look.fill * look.minSep * g.scale / 2
 	for _, id := range g.drawn[:g.shownN] {
 		if g.isShown(id) {
 			g.scr[id], g.visGen[id] = g.toScreen(g.shown[id]), g.gen
-			f := float32(math.Log1p(float64(g.epBytes[id])) / math.Log1p(float64(peak)))
-			g.radius[id] = min((look.sizeMinDp+(look.sizeMaxDp-look.sizeMinDp)*f)*dp, limit)
+			f := g.share[g.slot[id]]
+			g.radius[id] = min((look.sizeMinDp+(look.sizeMaxDp-look.sizeMinDp)*f)*dp, room*(1+(look.hub-1)*f))
 		}
 	}
 
 	// Pulses: packets sent in the last `travel`, where they are along their edge. Their
 	// conversations' edges are drawn brightest.
-	g.active = grow(g.active, len(g.edges))
+	g.active, g.edgePk = grow(g.active, len(g.edges)), grow(g.edgePk, len(g.edges))
+	g.busy = g.busy[:0]
 	for i := range g.pulses {
 		g.pulses[i] = g.pulses[i][:0]
 	}
@@ -593,7 +639,12 @@ func (g *Graph) Layout(gtx layout.Context, th *Theme, c *engine.Capture, playhea
 				if !g.visible(cv.A) || !g.visible(cv.B) {
 					continue
 				}
-				g.active[g.edgeOf[p.Conv]] = g.gen
+				e := g.edgeOf[p.Conv]
+				if g.active[e] != g.gen {
+					g.active[e], g.edgePk[e] = g.gen, 0
+					g.busy = append(g.busy, e)
+				}
+				g.edgePk[e] += p.Packets
 				seen++
 				if seen%stride != 0 {
 					continue
@@ -609,23 +660,29 @@ func (g *Graph) Layout(gtx layout.Context, th *Theme, c *engine.Capture, playhea
 	}
 	g.stride = max(1, seen/maxPulses+1)
 
-	// Edges, in three tiers by traffic, then those carrying pulses.
+	// Edges, dim in three tiers by traffic over the capture, then bright the few with the most
+	// packets in the pulse window (D82): the pulses show the rest of the activity.
 	for i := range g.segs {
 		g.segs[i] = g.segs[i][:0]
 	}
-	g.segActive = g.segActive[:0]
 	for i, ci := range g.edges {
 		cv := g.convs[ci]
-		if !g.visible(cv.A) || !g.visible(cv.B) {
-			continue
-		}
-		a, b := g.scr[cv.A], g.scr[cv.B]
-		g.segs[g.edgeTier[i]] = append(g.segs[g.edgeTier[i]], a, b)
-		if g.active[i] == g.gen {
-			g.segActive = append(g.segActive, a, b)
+		if g.visible(cv.A) && g.visible(cv.B) {
+			g.segs[g.edgeTier[i]] = append(g.segs[g.edgeTier[i]], g.scr[cv.A], g.scr[cv.B])
 		}
 	}
-	// Inactive edges fade as they cover more of the pane; those carrying pulses stay bright (D79).
+	slices.SortFunc(g.busy, func(a, b int32) int {
+		if c := cmp.Compare(g.edgePk[b], g.edgePk[a]); c != 0 {
+			return c
+		}
+		return cmp.Compare(a, b)
+	})
+	g.segActive = g.segActive[:0]
+	for _, e := range g.busy[:min(len(g.busy), look.brightMost)] {
+		cv := g.convs[g.edges[e]]
+		g.segActive = append(g.segActive, g.scr[cv.A], g.scr[cv.B])
+	}
+	// Every edge is dim, and dimmer as edges cover more of the pane.
 	tierAlpha := [3]float32{0.45, 0.8, 1.3}
 	tierWidth := [3]float32{0.8, 1.1, 1.6}
 	var ink float32
@@ -636,7 +693,7 @@ func (g *Graph) Layout(gtx layout.Context, th *Theme, c *engine.Capture, playhea
 		}
 	}
 	cover := ink / max(float32(size.X*size.Y), 1)
-	fade := max(1/(1+look.fade*cover), look.fadeFloor)
+	fade := look.edgeDim * max(1/(1+look.fade*cover), look.fadeFloor)
 	for i, segs := range g.segs {
 		col := th.Edge
 		col.A = uint8(min(float32(col.A)*tierAlpha[i]*fade, 255))

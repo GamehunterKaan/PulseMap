@@ -250,14 +250,16 @@ dir       = "src" | "dst"
   - The tables are counted off the frame, at most twice a second while indexing. The 500 busiest
     endpoints by bytes are laid out (N, D44, spike S13: the GPU's ceiling). Of those, the pane
     shows as many, busiest first, as it has room for: one per 64 × 64 dp at the fitted view,
-    growing with the square of the zoom (D77). The numbers in this bullet and the next two are
-    provisional until the product owner picks a D80 variant. A note in the top left counts the rest, "+k more
+    growing with the square of the zoom (D77, D81). A note in the top left counts the rest, "+k more
     endpoints, not drawn". An edge is drawn when both its endpoints are.
   - The layout keeps every two nodes at least one edge length apart, and a node's diameter is at
     most 0.7 of that on screen, so nodes never overlap; below that, a node's radius runs from 3
     to 12 dp on a log scale of its bytes against the busiest's (D78).
-  - Inactive edges fade as edges cover more of the pane, down to a fifth of their tier's alpha;
-    edges carrying pulses stay bright (D79).
+  - Every edge is dim: 0.6 of its tier's alpha, fading further as edges cover more of the pane,
+    down to a fifth. Only the 12 edges with the most packets in the pulse window are drawn
+    bright; the pulses show the rest of the activity (D82).
+  - Node size by traffic with room for hubs, and the layout pulling a subnet's endpoints
+    together (/24, /64), are built but off until the product owner picks a D83 variant.
   - Pulses come from the engine's `Pulses` slices (D35), 32 to a pulse's crossing time; the pane
     keeps the slices it has and asks only for new or still-open ones. Each slice's conversation,
     direction and protocol is one pulse, leaving at the slice's middle. At most 2,000 pulses are

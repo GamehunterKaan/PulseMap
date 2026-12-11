@@ -18,8 +18,18 @@ type forceLayout struct {
 	local  []f32.Point // position within its component, by endpoint ID
 	compOf []int32     // component index by endpoint ID; -1 if not drawn
 	comps  []component
-	aspect float32 // width / height of the pane the packing is shaped to
-	sep    float32 // the least distance kept between two nodes, world units; 0: none (D78)
+	aspect float32   // width / height of the pane the packing is shaped to
+	sep    float32   // the least distance kept between two nodes of weight 1, world units; 0: none (D78)
+	pull   float32   // how strongly nodes of one group are pulled towards its centre (D83)
+	soften float32   // an edge pulls by (deg a × deg b)^(−soften/2): 0 plain, 1 hubs' edges much weaker (D83)
+	weight []float32 // by endpoint ID: room as a multiple of sep, two nodes keep sep×(wa+wb)/2 apart; 0 reads as 1
+	group  []int32   // by endpoint ID: the subnet a node belongs to, or -1
+	maxW   float32   // the largest weight
+
+	gsum  []f32.Point // scratch, by group
+	gn    []int32     // scratch, by group
+	gpush []f32.Point // scratch, by group
+	gact  []int32     // scratch: the groups in a component
 
 	tree []qnode     // scratch
 	disp []f32.Point // scratch, by endpoint ID
@@ -44,6 +54,44 @@ const (
 	stripMax    = 2   // components this small go to the strip
 	heatChanged = 0.5 // a component whose members changed starts again this warm
 )
+
+// apply sets what a layoutGraph carries besides the graph, then the graph itself.
+func (l *forceLayout) apply(g layoutGraph) {
+	l.sep, l.pull, l.soften, l.maxW = g.sep, g.pull, g.soften, 1
+	n := 0
+	for _, id := range g.nodes {
+		n = max(n, int(id)+1)
+	}
+	l.weight, l.group = grow(l.weight[:0], n)[:n], grow(l.group[:0], n)[:n]
+	clear(l.weight)
+	groups := 0
+	for i := range l.group {
+		l.group[i] = -1
+	}
+	for i, id := range g.nodes {
+		if g.weight != nil {
+			l.weight[id] = g.weight[i]
+			l.maxW = max(l.maxW, g.weight[i])
+		}
+		if g.group != nil {
+			l.group[id] = g.group[i]
+			groups = max(groups, int(g.group[i])+1)
+		}
+	}
+	l.gsum, l.gn = grow(l.gsum[:0], groups)[:groups], grow(l.gn[:0], groups)[:groups]
+	l.gpush = grow(l.gpush[:0], groups)[:groups]
+	clear(l.gsum)
+	clear(l.gn)
+	l.setGraph(g.nodes, g.edges)
+}
+
+// w is a node's weight: its room as a multiple of sep.
+func (l *forceLayout) w(id int32) float32 {
+	if int(id) < len(l.weight) && l.weight[id] > 0 {
+		return l.weight[id]
+	}
+	return 1
+}
 
 // setGraph replaces what is drawn: nodes are the drawn endpoint IDs, edges the conversations
 // between them (both ends in nodes). Positions of nodes already drawn are kept, so the picture
@@ -180,7 +228,7 @@ func (l *forceLayout) shapeSmall(c *component) {
 		l.local[c.nodes[0]] = f32.Point{}
 		c.temp = 0
 	case 2:
-		h := max(0.5, l.sep/2)
+		h := max(0.5, l.sep*(l.w(c.nodes[0])+l.w(c.nodes[1]))/4)
 		l.local[c.nodes[0]], l.local[c.nodes[1]] = f32.Pt(-h, 0), f32.Pt(h, 0)
 		c.temp = 0
 	}
@@ -226,9 +274,16 @@ func (l *forceLayout) stepComponent(c *component) {
 	for _, e := range c.edges {
 		d := l.local[e[0]].Sub(l.local[e[1]])
 		dist := float32(math.Hypot(float64(d.X), float64(d.Y)))
-		f := d.Mul(dist) // dist² / k along the unit vector
+		f := d.Mul(dist)  // dist² / k along the unit vector
+		if l.soften > 0 { // weaker along a hub's many edges, so its clients don't all crowd it
+			da, db := float64(len(l.adj[e[0]])), float64(len(l.adj[e[1]]))
+			f = f.Mul(float32(math.Pow(da*db, -float64(l.soften)/2)))
+		}
 		l.disp[e[0]] = l.disp[e[0]].Sub(f)
 		l.disp[e[1]] = l.disp[e[1]].Add(f)
+	}
+	if l.pull > 0 {
+		l.pullGroups(c)
 	}
 	for _, id := range c.nodes {
 		d := l.disp[id].Sub(l.local[id].Mul(compGravity))
@@ -238,7 +293,7 @@ func (l *forceLayout) stepComponent(c *component) {
 		l.local[id] = l.local[id].Add(d)
 	}
 	l.separate(c)
-	if c.temp*0.97 < minTemp { // settling: leave no two nodes closer than sep
+	if c.temp*0.97 < minTemp { // settling: leave no two nodes closer than their room
 		for range 30 {
 			if !l.separate(c) {
 				break
@@ -256,15 +311,64 @@ func (l *forceLayout) stepComponent(c *component) {
 	c.temp *= 0.97
 }
 
-// separate pushes apart every two nodes of c closer than sep, each by half the shortfall, using
-// a grid of sep-sized cells. It reports whether it moved any.
+// pullGroups pulls each node towards the centre of its group's nodes in c and pushes the groups'
+// centres apart as if each were one node as heavy as its members (D83). The push is what
+// separates groups that start mixed: a pull alone only squeezes them together.
+func (l *forceLayout) pullGroups(c *component) {
+	group := func(id int32) int32 {
+		if int(id) < len(l.group) {
+			return l.group[id]
+		}
+		return -1
+	}
+	l.gact = l.gact[:0]
+	for _, id := range c.nodes {
+		if g := group(id); g >= 0 {
+			if l.gn[g] == 0 {
+				l.gact = append(l.gact, g)
+			}
+			l.gsum[g], l.gn[g] = l.gsum[g].Add(l.local[id]), l.gn[g]+1
+		}
+	}
+	for _, g := range l.gact {
+		l.gsum[g] = l.gsum[g].Mul(1 / float32(l.gn[g])) // now the centre
+		l.gpush[g] = f32.Point{}
+	}
+	for i, g := range l.gact {
+		for _, h := range l.gact[i+1:] {
+			d := l.gsum[g].Sub(l.gsum[h])
+			dd := d.X*d.X + d.Y*d.Y
+			if dd < 1e-6 { // the same centre: apart along a direction fixed by the groups
+				a := float64(g*7+h) * 2.39996
+				d, dd = f32.Pt(float32(math.Cos(a)), float32(math.Sin(a))).Mul(1e-3), 1e-6
+			}
+			f := d.Mul(l.pull / dd)
+			l.gpush[g] = l.gpush[g].Add(f.Mul(float32(l.gn[h])))
+			l.gpush[h] = l.gpush[h].Sub(f.Mul(float32(l.gn[g])))
+		}
+	}
+	for _, id := range c.nodes {
+		if g := group(id); g >= 0 && l.gn[g] > 1 {
+			pull := l.gsum[g].Sub(l.local[id]).Mul(l.pull)
+			l.disp[id] = l.disp[id].Add(pull).Add(l.gpush[g])
+		}
+	}
+	for _, g := range l.gact {
+		l.gsum[g], l.gn[g] = f32.Point{}, 0
+	}
+}
+
+// separate pushes apart every two nodes of c closer than their room, sep×(wa+wb)/2, each by half
+// the shortfall, using a grid of cells as wide as the most room any pair needs. It reports
+// whether it moved any.
 func (l *forceLayout) separate(c *component) bool {
 	if l.sep <= 0 || len(c.nodes) < 2 {
 		return false
 	}
+	size := l.sep * max(l.maxW, 1)
 	type cell struct{ x, y int32 }
 	at := func(p f32.Point) cell {
-		return cell{int32(math.Floor(float64(p.X / l.sep))), int32(math.Floor(float64(p.Y / l.sep)))}
+		return cell{int32(math.Floor(float64(p.X / size))), int32(math.Floor(float64(p.Y / size)))}
 	}
 	grid := make(map[cell][]int32, len(c.nodes))
 	for _, id := range c.nodes {
@@ -282,14 +386,15 @@ func (l *forceLayout) separate(c *component) bool {
 					}
 					d := l.local[o].Sub(l.local[id])
 					dist := float32(math.Hypot(float64(d.X), float64(d.Y)))
-					if dist >= l.sep*0.999 {
+					need := l.sep * (l.w(id) + l.w(o)) / 2
+					if dist >= need*0.999 {
 						continue
 					}
 					if dist < 1e-6 { // on top of each other: apart along a direction fixed by the IDs
 						a := float64(id*7+o) * 2.39996
 						d, dist = f32.Pt(float32(math.Cos(a)), float32(math.Sin(a))), 1
 					}
-					push := d.Mul((l.sep - dist) / 2 / dist)
+					push := d.Mul((need - dist) / 2 / dist)
 					l.local[id] = l.local[id].Sub(push)
 					l.local[o] = l.local[o].Add(push)
 					moved = true
@@ -306,16 +411,26 @@ func (l *forceLayout) pack() {
 	order := make([]int, 0, len(l.comps))
 	area := float32(0)
 	widest := float32(0)
+	cell := float32(stripCell) // wide enough for the strip's heaviest pair
 	for i := range l.comps {
 		c := &l.comps[i]
-		r := float32(0)
+		if len(c.nodes) <= stripMax {
+			for _, id := range c.nodes {
+				cell = max(cell, 2*l.sep*l.w(id)+0.5)
+			}
+		}
+	}
+	for i := range l.comps {
+		c := &l.comps[i]
+		r, heaviest := float32(0), float32(1)
 		for _, id := range c.nodes {
 			p := l.local[id]
 			r = max(r, p.X*p.X+p.Y*p.Y)
+			heaviest = max(heaviest, l.w(id))
 		}
-		c.radius = float32(math.Sqrt(float64(r))) + compMargin
+		c.radius = float32(math.Sqrt(float64(r))) + max(compMargin, l.sep*heaviest/2+0.5)
 		if len(c.nodes) <= stripMax {
-			area += stripCell * stripCell
+			area += cell * cell
 			continue
 		}
 		order = append(order, i)
@@ -347,14 +462,14 @@ func (l *forceLayout) pack() {
 		rowH = max(rowH, w)
 	}
 	y += rowH
-	cols := max(int(width/stripCell), 1)
+	cols := max(int(width/cell), 1)
 	k := 0
 	for i := range l.comps {
 		c := &l.comps[i]
 		if len(c.nodes) > stripMax {
 			continue
 		}
-		c.offset = f32.Pt((float32(k%cols)+0.5)*stripCell, y+(float32(k/cols)+0.5)*stripCell)
+		c.offset = f32.Pt((float32(k%cols)+0.5)*cell, y+(float32(k/cols)+0.5)*cell)
 		k++
 	}
 }
