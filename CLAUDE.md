@@ -1,0 +1,65 @@
+# PulseMap
+
+A native Windows desktop app in Go (Gio UI) that shows how traffic moves in a packet capture:
+who talks to whom, when, how much, and what stands out. For network engineers, security analysts
+and learners; a from-scratch remake of an earlier Python version, which lives only in the
+`python-final` tag.
+
+**Status:** M0 (walking skeleton) not started, 2026-12-11. Update this paragraph when the status
+changes.
+
+## Read first
+
+- **[SPEC.md](SPEC.md)**: the authoritative spec. Read the sections your task touches before
+  writing code.
+- **[docs/decisions.md](docs/decisions.md)**: why each decision was made. Read the relevant
+  entries before proposing to change one.
+- **[docs/lessons.md](docs/lessons.md)**: gotchas already paid for. Read before touching Gio
+  drawing, packet decoding, Go modules or timing measurements.
+- **[docs/test-plan.md](docs/test-plan.md)**: which tests each feature needs, how often and where.
+  Read before testing a feature, and add its rows in the same commit.
+
+## Vocabulary
+
+Use the SPEC glossary's words in code, UI, docs and logs: capture, packet, endpoint, conversation,
+flow, pulse, timeline, playhead, window, pane, layout, selection, filter, index.
+
+## Build and check
+
+- Go 1.27, always `CGO_ENABLED=0` on Windows (D3, D5).
+- Never import `gopacket/pcap` (D22); never add a runtime requirement (D13).
+- Gate: `scripts/gate.ps1`, created in M0 (SPEC Q-4). Until it exists, only docs may be pushed.
+- One package's tests: `go test -race ./internal/engine/...`.
+
+## How we work
+
+- Design changes go to the product owner as a numbered question round, one recommended answer
+  per question (decision-rounds skill). Record the outcome in docs/decisions.md and SPEC.md in the
+  same commit.
+- SPEC.md tracks behaviour: a behaviour change updates it in the same commit; a gap found in it is
+  fixed or raised.
+- A surprise that cost time goes into docs/lessons.md the same day.
+- Small commits, pushed as work progresses: more checkpoints are better (product owner, D21).
+- Self-contained or later work becomes an issue.
+- Measurements go in `spikes/` (ignored by git), never in shipped code.
+
+## Session protocols
+
+- **Product owner:** the user. Design decisions are theirs; settled points and coordination are
+  the main session's.
+- **Decision log:** `docs/decisions.md`, entries `**D<n>. Title (who, date).**`. Numbers: D1–D25
+  interview; D30–D39 M1 track A; D40–D49 M1 track B; D50+ main session.
+- **Spec:** `SPEC.md`.
+- **Lessons:** `docs/lessons.md`.
+- **Test plan and results:** `docs/test-plan.md`, `docs/test-results.md`.
+- **Advisor session:** "Advisor" (the strongest model available; reads and advises only), from M1.
+- **Main session:** "Main Session".
+- **Shared notes folder:** `D:\Projects\PulseMap-notes\` (outside git).
+- **Gate:** `pwsh scripts/gate.ps1` must pass before a push that changes more than docs.
+- **Push:** `git pull --rebase && git push`.
+- **Build parallelism on a shared machine:** unlimited.
+- **Issues:** GitHub, `GamehunterKaan/PulseMap`. Labels `type:`, `area:`, `status:`; milestones
+  are labels `milestone: M<n>`.
+- **Standing approvals:** push to master after the gate passes; open, tick, comment on and close
+  issues; run spikes in `spikes/`. Ask before releases, tags and anything outside the repo.
+- **Never touch:** the `python-final` tag.

@@ -1,0 +1,46 @@
+# Test plan
+
+Every test PulseMap needs, when it runs, and where. SPEC.md §15 says *how* things are verified;
+this file says *which tests at which step*. Add a row whenever a feature lands, in the same commit.
+
+## Where tests run
+
+| Venue | What it is | Use it for | It can't do |
+|---|---|---|---|
+| **LOCAL** | The dev machine: Windows 11 (build 26300), x64, Go 1.27.3, Npcap installed (non-admin capture allowed), GPU present. Checked by spikes S1–S7. | Unit, race, fuzz, cross-builds, headless render checks, timing | Prove "works without Npcap" by absence (Npcap is installed): use `go list -deps` instead; a clean Windows 10 or arm64 machine |
+| **CI** | GitHub Actions on `GamehunterKaan/PulseMap` (public; Actions enabled, all actions allowed: checked 2026-12-11 via the API). Windows and Ubuntu runners. No workflow has run yet: M0's first run checks it. | Every-push gate on a clean machine; Linux engine build and tests | GPU rendering (unknown, SPEC Q-2); anything visual |
+| **HW** | The product owner at the keyboard on their own machine | Visual direction choice, manual visual pass before a release | Automation: keep it to a checklist |
+
+Rules of thumb: anything visual is judged on **HW**; whether a build is clean of a dependency is
+checked by `go list -deps`, not by uninstalling it; everything else runs **LOCAL** first, then CI.
+
+## When tests run
+
+| Cadence | Who starts it | What runs | Venue | Time / cost |
+|---|---|---|---|---|
+| **Before every push** | the gate script (M0 creates it, SPEC Q-4) | format, vet, tests with `-race`, a short fuzz smoke per target, builds for windows/amd64, windows/arm64, linux/amd64 (engine) | LOCAL | target under 3 minutes |
+| **Every push** | GitHub Actions | the same gate on clean runners: Windows full, Linux engine-only | CI | free (public repo) |
+| **Weekly, while code changes** | the main session | fuzz each target 10 minutes | LOCAL | about 1 hour of machine time |
+| **Before a release** | the main session, then the product owner | everything above; fuzz each target 1 hour; manual visual pass of every pane in both themes | LOCAL, HW | half a day |
+
+Record each run other than the push gate in [test-results.md](test-results.md).
+
+## Tests per milestone
+
+Venue in bold is where the test *must* pass; others are optional confirmations.
+
+### M0: walking skeleton
+
+| Test | Proves | Venue |
+|---|---|---|
+| `pmgen` output round-trips: generated pcap and pcapng read back with the same packet count and timestamps | SPEC §3, §14 M0 | **LOCAL**; CI |
+| Reader tests: pcap and pcapng from `testdata/`, IPv4, IPv6, TCP, UDP, ICMP decoded to the expected endpoints and flows | SPEC §3, D12 | **LOCAL**; CI |
+| Malformed frames in `testdata/` are counted per kind and skipped, reading continues | D25 | **LOCAL**; CI |
+| Fuzz smoke: pcap reader, pcapng reader, decoder (short, in the gate) | D25 | **LOCAL**; CI |
+| `go list -deps ./cmd/pulsemap` contains no `gopacket/pcap` | D22 | **LOCAL**; CI |
+| `CGO_ENABLED=0` builds for windows/amd64 and windows/arm64 | D5 | **LOCAL**; CI |
+| Engine builds and its tests pass on Linux | D5 | **CI** |
+| Headless render check: Graph and Timeline panes against reference images | D20 | **LOCAL**; CI if SPEC Q-2 allows |
+| Opening a generated capture shows Graph and Timeline side by side; splitter drags; play, pause, speed, seek work | SPEC §6, §14 M0 | **HW** |
+| Visual directions shown; the product owner picks one | D16 | **HW** |
+| Index pass timing on a generated 2M-packet pcapng, cold and warm cache | D15 | **LOCAL** (one-off, recorded) |

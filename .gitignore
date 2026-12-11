@@ -1,8 +1,20 @@
+# Python version (removed in M0; lives in the python-final tag)
 __pycache__/
 *.pyc
 *.pyo
-.claude/
-*.mmdb
+
+# Captures: never commit real ones; small generated ones live in testdata/
 *.pcap
 *.pcapng
+!testdata/**
+
+# Build output
+*.exe
+/dist/
+
+# Spikes: throwaway measurements
+spikes/
+
+# Local tool folders and secrets
+.claude/
 .env

@@ -1,0 +1,229 @@
+# PulseMap: specification
+
+**Status:** M0 (walking skeleton) not started, 2026-12-11. Decisions: [docs/decisions.md](docs/decisions.md).
+
+## 1. Concept
+
+PulseMap is a native desktop app that shows how traffic moves in a packet capture: who talks to
+whom, when, how much, and what stands out. It is for network engineers, security analysts and
+learners who need the overview and a way to navigate it; packet-by-packet dissection stays in
+Wireshark, which PulseMap hands a selection to (D6). It is a from-scratch remake: nothing of the
+earlier Python version's design or UI carries over (D1).
+
+### Glossary (D11)
+
+Use these words, and only these, in code, UI, docs and logs.
+
+- **Capture**: the packet source. In v1 a pcap or pcapng file (D8).
+- **Packet**: one frame read from a capture.
+- **Endpoint**: one IP address, v4 or v6; a node in the Graph pane (D12).
+- **Conversation**: all traffic between two endpoints, both directions; an edge in the Graph pane.
+- **Flow**: one bidirectional transport 5-tuple (protocol, endpoint:port ↔ endpoint:port) inside
+  a conversation.
+- **Pulse**: the animated mark of one or more packets moving along an edge.
+- **Timeline**: the capture's time axis.
+- **Playhead**: the current time on the timeline.
+- **Window**: the time range the panes currently show.
+- **Pane**: one dockable view (Graph, Matrix, Lanes, Timeline, Flows, Details).
+- **Layout**: the arrangement of panes in the main window.
+- **Selection**: the endpoints, conversations, flows or time range picked; shared by every pane.
+- **Filter**: the expression that limits what every pane shows (§5).
+- **Index**: the on-disk, per-capture structure the engine builds so panes can query any window
+  of any capture quickly (§4).
+
+## 2. Architecture
+
+One self-contained Go binary, built with `CGO_ENABLED=0`, that works offline and needs nothing
+installed (D2, D3, D13). It has no network listener (D9) and makes no network calls except the
+opt-in update check (D19).
+
+Two parts with a written contract between them:
+
+- **Engine** (`internal/engine/...`): reads captures, decodes packets, builds and caches the index,
+  computes the aggregates the panes draw, parses and evaluates filters, answers queries. Pure Go,
+  no UI imports; builds and is tested on Windows and Linux (D5).
+- **UI** (`internal/ui/...`): the Gio window, the docking layout, the panes, themes and input.
+  Reads from the engine only through the contract.
+- **App** (`cmd/pulsemap`): command line, settings, logs, crash handling; wires the two together.
+
+**Engine–UI contract:** written here by M0 (open question Q-1). It is the critical path for M1:
+both tracks build against it.
+
+**Concurrency:** indexing runs on its own goroutines and reports progress; the UI goroutine never
+blocks on the engine. Panes fill in progressively while a capture is still indexing (D24).
+
+**Failure:** a malformed packet is counted and skipped, never fatal (D25). A panic anywhere is
+caught, logged and shown in a dialog with the log path (D18).
+
+## 3. Captures and decoding
+
+- **v1 inputs:** pcap and pcapng files, read in pure Go (`gopacket/pcapgo`). No live capture in
+  v1 (D8). The binary must not import `gopacket/pcap`, so Npcap is never needed (D13, D22).
+- **Decoded layers:** Ethernet, IPv4, IPv6, TCP, UDP, ICMP/ICMPv6. Decoding follows each
+  capture's link type, never an assumed Ethernet.
+- **Endpoints:** IP addresses only. Non-IP frames (ARP, LLDP, …) are counted in statistics but not
+  drawn in v1 (D12).
+- **Untrusted input:** every capture may be hostile (D25): readers, decoders and the filter parser
+  have Go fuzz tests; malformed packets are counted per kind.
+
+## 4. Index and cache
+
+- **Unlimited capture size** (D15): the engine keeps an on-disk index, not the capture, in memory.
+  Spike S4: a decode pass over a warm-cache 1.33 GB pcap took 0.38 s (5.3M packets/s) and 24 bytes
+  per packet as a compact record.
+- **Location** (D23): `%LOCALAPPDATA%\PulseMap\index`, keyed by the capture's path, size,
+  modification time and a hash of its header, so a changed file gets a fresh index. Capped at
+  10 GB by default, oldest evicted first; a "Clear index cache" command empties it. The index holds
+  addresses, ports and timestamps: it is as sensitive as the capture and never leaves the user's
+  profile.
+- **Progressive open** (D24): panes fill in as indexing proceeds, with a progress bar and cancel.
+  Reopening a capture uses its cached index at once.
+- **Format:** versioned, internal, not a public interface. Designed in M1 track A.
+
+## 5. Filter language (D13)
+
+Our own small BPF-style language, implemented in Go, used for files and, later, for live capture
+too. Primitives: `host`, `net`, `port`, `tcp`, `udp`, `icmp`; operators `and`, `or`, `not`;
+parentheses. Errors point at the token at fault. Grammar and semantics are written here by M1
+track A. PulseMap never compiles real BPF and never needs a library to filter.
+
+## 6. Panes and layout
+
+- **Multi-view layout** (D7): every pane is equal and dockable. The user drags panes to split,
+  tab and rearrange them. Gio has no docking widget; we build one (M1 track B).
+- **v1 panes** (D14):
+  - **Graph**: endpoints and conversations, with pulses following the playhead.
+  - **Matrix**: endpoint × endpoint activity.
+  - **Lanes**: conversations over time, one row each.
+  - **Timeline**: activity over the whole capture, the playhead, play, pause, speed and seek.
+  - **Flows**: a sortable table of flows.
+  - **Details**: whatever is selected.
+- **Selection and filter** are shared by every pane.
+- **Hand-off** (D6, D14): "Export selection as pcap"; "Open selection in Wireshark" when Wireshark
+  is installed.
+- **Layout persistence** (D17): auto-saved per user; "Reset layout" restores the default. Named
+  layouts are later.
+- **Rendering:** draw each style as one batched path per frame. Spike S2: per-shape drawing ran at
+  36 fps, batched at 95 fps, for 1,000 nodes, 1,500 edges and 1,500 pulses.
+
+## 7. Look and interaction (D16)
+
+- Dark and light themes, following the Windows setting.
+- Colour-blind-safe palette; colour never carries meaning alone.
+- Every action reachable from the keyboard.
+- Visual direction: two or three directions rendered in Gio in M0; the product owner picks one.
+
+## 8. Command line (D9)
+
+- `pulsemap [capture]`: open the app, optionally with a capture.
+- `--at <time>`: place the playhead. `--filter <expr>`: apply a filter.
+- Later: `pulsemap stats <capture> --json` (headless statistics) and `-` for a pcap stream on stdin.
+
+## 9. Settings and files
+
+| What | Where | Notes |
+|---|---|---|
+| Settings and layout | `%APPDATA%\PulseMap\` | Kept on uninstall (D18) |
+| Index cache | `%LOCALAPPDATA%\PulseMap\index\` | 10 GB cap, clearable (D23) |
+| Logs | `%LOCALAPPDATA%\PulseMap\logs\` | Rotated (D18) |
+
+## 10. Trust and security
+
+- **No listener:** nothing on the machine or network can talk to PulseMap (D9).
+- **No elevation:** PulseMap never elevates itself (D9).
+- **No network** except the opt-in update check (D19), and later opt-in DNS/GeoIP lookups.
+- **Hostile captures:** the main threat is a crafted capture file (D25): fuzzing, bounds-checked
+  decoding, skip-and-count on malformed data, no unbounded allocation from file-supplied lengths.
+- **Live capture** (later, D22) uses Npcap if it is installed and is the only feature that does.
+
+## 11. Operations and distribution
+
+- **Releases** (D10): GitHub Releases (zipped exe) built by GitHub Actions on a version tag; MSI;
+  winget; `go install`. Unsigned until code signing is decided (Q-3).
+- **Logs and crashes** (D18): rotated logs; a caught crash shows a dialog with the log path.
+- **Updates** (D19): asked once at first launch, off unless the user agrees; at most one GitHub
+  Releases check a day; it only shows a notice with a link, never downloads.
+- **Uninstall:** the MSI removes the program; settings stay.
+
+## 12. Platforms and build (D5)
+
+- Windows 10 22H2 and Windows 11, x64 and arm64 (spike S6: Gio cross-builds to arm64 without cgo).
+- Current Go release (1.27 today). Always `CGO_ENABLED=0` on Windows.
+- Linux: the engine builds and its tests run in CI. No packaged app on Linux or macOS until a later
+  milestone decides it.
+
+## 13. Code layout
+
+| Path | Owns | Owner from M1 |
+|---|---|---|
+| `cmd/pulsemap/` | the app binary: CLI, settings, logs, wiring | track B |
+| `cmd/pmgen/` | test-capture generator | track A |
+| `internal/engine/...` | reading, decoding, index, aggregates, filter, queries | track A |
+| `internal/ui/...` | Gio window, docking, panes, themes | track B |
+| `testdata/` | small generated captures | track A |
+| `scripts/` | gate and helper scripts | main session |
+| `SPEC.md`, `docs/` | spec, decisions, lessons, tests | main session; tracks edit their own sections |
+| `spikes/` | throwaway measurements, ignored by git | anyone |
+
+## 14. Roadmap
+
+### M0: walking skeleton (main session, one track)
+- [ ] Tag `python-final` on the last Python commit; remove the Python code; Go module
+      `github.com/GamehunterKaan/PulseMap`; MIT `LICENSE` (D1, D4).
+- [ ] `cmd/pmgen` generates pcap and pcapng captures (IPv4, IPv6, TCP, UDP, ICMP, malformed
+      frames); small ones committed to `testdata/`.
+- [ ] Engine reads pcap and pcapng and decodes Ethernet, IPv4, IPv6, TCP, UDP and ICMP; malformed
+      packets counted, never fatal; first fuzz tests (D25).
+- [ ] Engine–UI contract written into §2 (Q-1).
+- [ ] `pulsemap file.pcapng` opens a Gio window: Graph pane beside Timeline pane, one draggable
+      splitter between them; play, pause, speed, seek.
+- [ ] Built with `CGO_ENABLED=0`; `go list -deps ./cmd/pulsemap` shows no `gopacket/pcap` (D22).
+- [ ] Two or three visual directions rendered in Gio; the product owner picks one (D16).
+- [ ] Gate script and GitHub Actions passing: Windows full with the headless render check, Linux
+      engine-only. If Actions can't render without a GPU, record it and keep the render check
+      local (Q-2).
+- [ ] Index speed measured on a generated 2M-packet pcapng, cold and warm cache.
+
+### M1: engine and docking (two tracks, D21)
+- **Track A, engine** (`internal/engine/...`, `cmd/pmgen`, `testdata/`; decisions D30–D39):
+  on-disk index and cache (D15, D23), progressive indexing with cancel (D24), time-bucket
+  aggregates, filter language (D13), flow and conversation queries, fuzzing.
+- **Track B, UI** (`internal/ui/...`, `cmd/pulsemap`; decisions D40–D49): docking (D7), layout
+  saving and reset (D17), themes and keyboard (D16), the chosen visual direction, the full Graph
+  pane.
+- Landing order: track A's query API lands before track B wires panes to it; until then track B
+  works against the M0 contract with in-memory data.
+
+### M2: the v1 panes
+Matrix, Lanes, Flows, Details; shared selection; filter bar; export selection as pcap; open in
+Wireshark; `--at` and `--filter`.
+
+### M3: v1.0 release
+Logs and crash dialog, opt-in update check, MSI and winget, release workflow on a version tag,
+arm64, README, a long fuzz run, a manual visual pass.
+
+### Later
+Live capture via Npcap if installed (D22); `stats --json`; stdin input; protocol breakdown;
+DNS/GeoIP names (opt-in); anomaly alerts; Linux/macOS packages; code signing (Q-3); named layouts.
+
+## 15. Verification (D20)
+
+- Engine, filter and layout logic: `go test -race`.
+- Readers, decoders and filter parser: Go fuzz tests, short in CI on every push, longer before a
+  release (D25).
+- Test captures come from `cmd/pmgen`, so there are no licence questions.
+- Each pane: a headless Gio render check (spike S7 proved it locally).
+- CI on GitHub Actions on every push: Windows full, Linux engine-only.
+- Before each release: a manual visual pass by the product owner, recorded in the results log.
+
+Which tests run where and when: [docs/test-plan.md](docs/test-plan.md).
+
+## 16. Open questions
+
+- **Q-1. The engine–UI contract.** Written by the main session in M0, before M1 starts.
+- **Q-2. Can GitHub's Windows runners render Gio headless without a GPU?** Measured in M0.
+- **Q-3. Code signing.** SignPath Foundation's free signing for open source is the candidate; its
+  terms are unchecked. The product owner decides at M3.
+- **Q-4. Gate script language and contents.** Decided in M0 (D50+).
+- **Q-5. Live-capture details** (later milestone): how Npcap's absence is explained, and whether
+  ETW deserves a second look after all (it was offered and declined in D22).
