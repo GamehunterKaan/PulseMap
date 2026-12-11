@@ -8,7 +8,6 @@ import (
 	"context"
 	"errors"
 	"io"
-	"math"
 	"net/netip"
 	"os"
 	"sort"
@@ -286,7 +285,7 @@ func (c *Capture) index(ctx context.Context, fr frameReader) {
 	}
 	for {
 		for i := 0; i < batchSize; i++ {
-			data, ci, link, err := fr.next()
+			f, err := fr.next()
 			if errors.Is(err, errSkippedBlock) {
 				stats.Frames++
 				stats.Malformed[MalformedBlock]++
@@ -296,16 +295,16 @@ func (c *Capture) index(ctx context.Context, fr frameReader) {
 				switch {
 				case errors.Is(err, io.EOF):
 					publish(true, nil)
-				case isIOError(err):
-					publish(true, err)
-				default: // the file itself is damaged: keep what came before it (D25)
+				case errors.Is(err, errDamaged): // keep what came before it (D25)
 					stats.Damaged = true
 					publish(true, nil)
+				default: // the operating system's
+					publish(true, err)
 				}
 				return
 			}
 			stats.Frames++
-			d := decode(link, data)
+			d := decode(f.link, f.data)
 			switch {
 			case d.bad != MalformedNone:
 				stats.Malformed[d.bad]++
@@ -314,15 +313,16 @@ func (c *Capture) index(ctx context.Context, fr frameReader) {
 				stats.NonIP++
 				continue
 			}
-			if ci.Timestamp.Before(minTime) || ci.Timestamp.After(maxTime) {
+			if !f.hasTS || f.ts < 0 {
 				stats.Malformed[MalformedTimestamp]++
 				continue
 			}
+			ts := time.Unix(0, f.ts)
 			stats.IP++
 			if !started {
-				start, started = ci.Timestamp, true
+				start, started = ts, true
 			}
-			off := ci.Timestamp.Sub(start)
+			off := ts.Sub(start)
 			if off < last {
 				unordered = true
 			}
@@ -342,7 +342,7 @@ func (c *Capture) index(ctx context.Context, fr frameReader) {
 				convIDs[key] = conv
 				newConvs = append(newConvs, Conversation{ID: conv, A: key[0], B: key[1]})
 			}
-			pkts = append(pkts, Packet{Offset: off, Size: uint32(ci.Length), Conv: conv, Proto: d.proto, AtoB: src == key[0]})
+			pkts = append(pkts, Packet{Offset: off, Size: f.size, Conv: conv, Proto: d.proto, AtoB: src == key[0]})
 		}
 		publish(false, nil)
 		if ctx.Err() != nil {
@@ -350,14 +350,4 @@ func (c *Capture) index(ctx context.Context, fr frameReader) {
 			return
 		}
 	}
-}
-
-// isIOError tells an operating-system read failure from a malformed file.
-// Timestamps outside [minTime, maxTime] are malformed: offsets between any two inside it fit a
-// time.Duration, so spans and their arithmetic can't saturate or wrap.
-var minTime, maxTime = time.Unix(0, 0), time.Unix(0, math.MaxInt64)
-
-func isIOError(err error) bool {
-	var pe *os.PathError
-	return errors.As(err, &pe)
 }
