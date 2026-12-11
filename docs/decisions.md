@@ -518,3 +518,23 @@ active at the playhead stay bright. Edge bundling was declined as too much work 
 and light, zoomed out and in; the product owner picks, as for D52 and D74, and track B builds the
 pick. *The price:* one round trip before the Graph work resumes.
 
+**D44. The Graph pane draws at most 500 endpoints and 2,000 pulses (provisional (advisor), track B, 2026-12-11).**
+Sets D71's N from spike S13 (results log, c94d28a). D77's readability limit (about 150–300 at the
+default size) sits below it, so this is the GPU ceiling. The layout itself copes with 20k
+endpoints (a step takes 20 ms); the GPU frame is the limit, and pulses cost as much as nodes.
+Dense capture (2,638 endpoints, 21k conversations, D74 halos), CPU + GPU per frame at
+1280×800 px (1 px/dp) / 1920×1200 px (1.5 px/dp): N = 1,000 with 2,000 pulses 20.0 / 23.4 ms;
+N = 1,000 with 1,000 pulses 18.8 / 17.1 ms; N = 500 with 2,000 pulses 10.3 / 12.3 ms.
+*Decision:* (1) the frame bar is CPU + GPU ≤ 16.7 ms, restated after measuring from the spike's
+8 ms + 8 ms, since Gio builds and renders a frame on one goroutine. (2) Fallback order: the pulse
+cap first, then N, never the halo; so N = 500 and a pulse cap of 2,000, with D74's halo kept.
+*The price:* at most 500 endpoints and 2,000 pulses are drawn at once, even zoomed in, so D77's
+"zooming in draws more" stops at 500 until #6 makes drawing cheaper. The figures are one
+machine's GPU, measured headless on a busy machine; a slower GPU drops frames on dense captures.
+
+**D45. Small Graph pane choices (provisional, track B, 2026-12-11).**
+*Decision:* "busiest" means most bytes over the whole capture; the legend counts packets in the
+pulse window, hidden endpoints included (from `ProtocolActivity`); while the Graph is open,
+Ctrl+= and Ctrl+− zoom and Ctrl+0 fits to view, and with the Graph focused the arrows pan.
+*The price:* none worth a round; recorded so later panes follow the same rules.
+
