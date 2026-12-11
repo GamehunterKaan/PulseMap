@@ -250,8 +250,11 @@ dir       = "src" | "dst"
   - The tables are counted off the frame, at most twice a second while indexing. The 500 busiest
     endpoints by bytes are drawn (N, D44, spike S13); a note in the top left counts the rest,
     "+k more endpoints, not drawn". An edge is drawn when both its endpoints are.
-  - At most 2,000 pulses are drawn per frame (D44); beyond that the packets in the pulse window
-    are sampled evenly. Every pulse keeps D74's halo. The frame's budget is CPU + GPU <= 16.7 ms.
+  - Pulses come from the engine's `Pulses` slices (D35), 32 to a pulse's crossing time; the pane
+    keeps the slices it has and asks only for new or still-open ones. Each slice's conversation,
+    direction and protocol is one pulse, leaving at the slice's middle. At most 2,000 pulses are
+    drawn per frame (D44), evenly sampled beyond that. Every pulse keeps D74's halo. The frame's
+    budget is CPU + GPU <= 16.7 ms.
   - The layout runs on its own goroutine and publishes positions about every 15 ms; drawn
     positions ease towards them, so merging or repacked groups move. The packing follows the
     pane's shape when it changes by more than 10 %.
@@ -262,8 +265,8 @@ dir       = "src" | "dst"
   - Address labels go beside the busiest endpoints where they fit without overlapping, at most
     200, so zooming in shows more of them.
   - The legend, bottom left, lists TCP, UDP, ICMP and Other with their shape, colour and the
-    packets in the pulse window (the last pulse-travel time up to the playhead), hidden endpoints
-    included.
+    packets in the pulse window (the last pulse-travel time up to the playhead, from
+    `ProtocolActivity`, exact), hidden endpoints included.
 - **Rendering:** draw each style as one batched path per frame. Spike S2: per-shape drawing ran at
   36 fps, batched at 95 fps, for 1,000 nodes, 1,500 edges and 1,500 pulses.
 

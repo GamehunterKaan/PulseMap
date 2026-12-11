@@ -31,6 +31,7 @@ type Graph struct {
 	// indexing, as copying and sorting the tables of a large capture takes longer than a frame.
 	*graphData
 	counting   bool
+	ring       pulseRing
 	counted    chan *graphData
 	countAt    time.Time
 	sentAspect float32
@@ -75,8 +76,8 @@ type Graph struct {
 
 // graphData is one count of what the Graph draws. It is never changed once counted.
 type graphData struct {
-	ip        int64 // indexed packets when counted
-	done      bool  // indexing had ended
+	changes   uint64 // the index's change count when counted
+	done      bool   // indexing had ended
 	eps       []engine.Endpoint
 	convs     []engine.Conversation
 	epBytes   []int64 // over the whole capture, by endpoint ID
@@ -145,8 +146,8 @@ func (g *Graph) refresh(c *engine.Capture, now time.Time) {
 		}
 	}
 	if g.graphData != nil {
-		ip, done := c.Stats().IP, c.Progress().Done
-		if ip == g.ip && done == g.done || !done && now.Sub(g.countAt) < refreshEvery {
+		changes, done := c.Changes(), c.Progress().Done
+		if changes == g.changes && done == g.done || !done && now.Sub(g.countAt) < refreshEvery {
 			return
 		}
 	}
@@ -182,7 +183,7 @@ func (g *Graph) apply(d *graphData) {
 // countGraph copies the tables, totals traffic and chooses the `most` busiest endpoints to draw.
 // It runs on its own goroutine.
 func countGraph(c *engine.Capture, most int) *graphData {
-	d := &graphData{ip: c.Stats().IP, done: c.Progress().Done}
+	d := &graphData{changes: c.Changes(), done: c.Progress().Done}
 	d.eps, d.convs = c.Endpoints(), c.Conversations()
 	ne, nc := len(d.eps), len(d.convs)
 	d.epBytes, d.epPackets = make([]int64, ne), make([]int64, ne)
@@ -522,26 +523,36 @@ func (g *Graph) Layout(gtx layout.Context, th *Theme, c *engine.Capture, playhea
 	seen := 0
 	win := engine.Window{Start: playhead - travel, End: playhead + 1}
 	if travel > 0 {
-		walkPulses(c, win, func(p engine.Packet) {
-			g.legend[p.Proto]++
-			if int(p.Conv) >= len(g.edgeOf) || g.edgeOf[p.Conv] < 0 {
+		for p, b := range c.ProtocolActivity(win) {
+			g.legend[p] = b.Packets
+		}
+		width := travel / pulseSlicesPerTravel
+		g.ring.cover(c.View, width, win.Start, win.End, c.Progress().Done, func(k int, sl ringSlice) {
+			mid := time.Duration(k)*width + width/2 // where the slice's pulses start their crossing
+			if mid < win.Start || mid > playhead {
 				return
 			}
-			cv := g.convs[p.Conv]
-			if !g.visible(cv.A) || !g.visible(cv.B) {
-				return
+			f0 := float32(playhead-mid) / float32(travel)
+			for _, p := range sl.pulses {
+				if int(p.Conv) >= len(g.edgeOf) || g.edgeOf[p.Conv] < 0 {
+					continue
+				}
+				cv := g.convs[p.Conv]
+				if !g.visible(cv.A) || !g.visible(cv.B) {
+					continue
+				}
+				g.active[g.edgeOf[p.Conv]] = g.gen
+				seen++
+				if seen%stride != 0 {
+					continue
+				}
+				f := f0
+				if !p.AtoB {
+					f = 1 - f
+				}
+				a, b := g.scr[cv.A], g.scr[cv.B]
+				g.pulses[p.Proto] = append(g.pulses[p.Proto], a.Add(b.Sub(a).Mul(f)))
 			}
-			g.active[g.edgeOf[p.Conv]] = g.gen
-			seen++
-			if seen%stride != 0 {
-				return
-			}
-			f := min(max(float32(playhead-p.Offset)/float32(travel), 0), 1)
-			if !p.AtoB {
-				f = 1 - f
-			}
-			a, b := g.scr[cv.A], g.scr[cv.B]
-			g.pulses[p.Proto] = append(g.pulses[p.Proto], a.Add(b.Sub(a).Mul(f)))
 		})
 	}
 	g.stride = max(1, seen/maxPulses+1)
@@ -601,12 +612,6 @@ func (g *Graph) Layout(gtx layout.Context, th *Theme, c *engine.Capture, playhea
 		g.drawTip(gtx, th, tip)
 	}
 	return layout.Dimensions{Size: size}
-}
-
-// walkPulses calls fn for every packet in w. It is the one place the Graph reads packets, to be
-// replaced by the engine's Pulses query (D61).
-func walkPulses(c *engine.Capture, w engine.Window, fn func(engine.Packet)) {
-	c.Packets(w, func(p engine.Packet) bool { fn(p); return true })
 }
 
 // hovered highlights the endpoint or conversation under the pointer and returns its tooltip.
