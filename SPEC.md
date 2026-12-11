@@ -46,8 +46,35 @@ Two parts with a written contract between them:
   Reads from the engine only through the contract.
 - **App** (`cmd/pulsemap`): command line, settings, logs, crash handling; wires the two together.
 
-**Engine–UI contract:** written here by M0 (open question Q-1). It is the critical path for M1:
-both tracks build against it.
+### 2.1 Engine–UI contract (D51)
+
+The UI uses only these exported names of package `internal/engine` (code: `capture.go`). Track A
+may change how they are computed (on-disk index, aggregates) but not what they mean; changing a
+signature or meaning is a decision both tracks see.
+
+| Name | Meaning |
+|---|---|
+| `Open(path) (*Capture, error)` | Checks the file is pcap or pcapng (`ErrNotCapture` otherwise) and starts indexing in the background. |
+| `(*Capture).Close()`, `Wait()` | Stop indexing and release the file / block until indexing ends. Data indexed so far stays queryable after `Close`. |
+| `Progress()` | Bytes read of total, `Done`, and `Err` for I/O failures only. Bad data is never an error (D25). |
+| `Stats()` | Frames read; IP, non-IP and malformed counts by kind; `Damaged` if the file ended in a broken record. |
+| `Start()` | Timestamp of the first packet read. All times in the API are `time.Duration` offsets from it. |
+| `Span()` | Window from the earliest to just past the latest packet indexed so far. |
+| `Endpoints()`, `Conversations()` | Copies, indexed by their dense IDs. IDs are stable for the life of the `Capture`; new ones only append. A conversation's `A` has the lower endpoint ID. |
+| `Packets(w, fn)` | Calls `fn` for each packet in `w = [Start, End)` in time order until it returns false. `fn` runs under the read lock: quick, and never calls the `Capture`. A `Packet` holds offset, wire size, conversation, protocol and direction. |
+| `Activity(w, n)` | `w` split into `n` equal buckets of packet and byte counts (Timeline). |
+| `ConversationActivity(w)` | Packets and bytes per conversation active in `w` (Graph edges, Matrix). |
+
+Rules:
+- **Concurrency:** every method may be called from any goroutine while indexing runs and returns
+  what is indexed so far (D24). The UI never blocks its frame on anything but these calls.
+- **Order:** packets are in time order once `Done`. While indexing an out-of-order capture,
+  window queries may miss packets that arrive late; they are complete after `Done`.
+- **Cost:** `Packets`, `Activity` and `ConversationActivity` cost time proportional to the packets
+  in the window in M0. M1 track A makes them independent of capture size; the UI should still
+  cache whole-capture results (the Timeline histogram) rather than ask every frame.
+- **Not yet in the contract:** flows and ports, filters, selection queries, export. Track A adds
+  them in M1/M2 as additions, recorded here.
 
 **Concurrency:** indexing runs on its own goroutines and reports progress; the UI goroutine never
 blocks on the engine. Panes fill in progressively while a capture is still indexing (D24).
@@ -222,7 +249,7 @@ Which tests run where and when: [docs/test-plan.md](docs/test-plan.md).
 
 ## 16. Open questions
 
-- **Q-1. The engine–UI contract.** Written by the main session in M0, before M1 starts.
+- **Q-1. The engine–UI contract.** Answered: SPEC §2.1 (D51).
 - **Q-2. Can GitHub's Windows runners render Gio headless without a GPU?** Measured in M0.
 - **Q-3. Code signing.** SignPath Foundation's free signing for open source is the candidate; its
   terms are unchecked. The product owner decides at M3.
