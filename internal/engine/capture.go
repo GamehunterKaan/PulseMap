@@ -129,6 +129,12 @@ func open(r io.Reader, closer io.Closer, size int64) (*Capture, error) {
 	return c, nil
 }
 
+// Cancel stops indexing and waits for it to stop; what was indexed so far stays queryable (D24).
+func (c *Capture) Cancel() {
+	c.cancel()
+	<-c.done
+}
+
 // Close stops indexing and releases the file. The data indexed so far stays queryable.
 func (c *Capture) Close() error {
 	c.cancel()
