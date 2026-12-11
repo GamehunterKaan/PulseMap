@@ -27,6 +27,11 @@ session the same afternoon.
   √(endpoints) now.
 - **Gio's headless renderer works on Windows** (`gioui.org/gpu/headless`, exact pixels, spike S7):
   use it for render checks. It also works on GitHub's GPU-less Windows runners (SPEC Q-2, first CI run).
+- **Shapes, not pixels, set the Graph's GPU cost.** At 1000×640 px, every 1,000 nodes (two disc
+  paths) cost about 2 ms of GPU time and every 1,000 pulses with halos about 1.75 ms; edges and
+  labels are cheap (spike S13). Budget pulses as well as endpoints.
+- **Copying and sorting the engine's tables is not frame-cheap**: 150 ms at 120k endpoints and
+  488k conversations (spike S13). Count on another goroutine and hand the frame the result.
 
 ### Packet libraries
 - **`gopacket/pcap` loads `wpcap.dll` in `init()` and ignores the failure** (read in
@@ -58,6 +63,8 @@ session the same afternoon.
   build then fails with "missing go.sum entry". Run `go mod tidy` after adding it.
 - **`go test -race` needs cgo and a C compiler**, and this machine has none: the gate runs tests
   without `-race` here and CI runs them with it. Don't install a compiler just for this.
+- **A spike folder without its own `go.mod` joins the main module**: `go list ./...` picks up its
+  `.go` files, and the gate fails on them (gofmt, vet, test). Give every spike folder a `go.mod`.
 - **Fuzzing on Windows shows bursts of `0/sec` for several seconds**, mostly right after "new
   interesting" inputs while they are minimised. It isn't a hang: a hang fails the run.
 
