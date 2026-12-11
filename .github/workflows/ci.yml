@@ -1,0 +1,32 @@
+# The gate on clean machines, on every push (D20, test plan "Every push").
+name: ci
+on:
+  push:
+  pull_request:
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Gate (full)
+        shell: pwsh
+        run: ./scripts/gate.ps1 -Scope all
+      - name: Headless render check ran?
+        # SPEC Q-2: report whether the GPU-less runner could render, rather than fail on it.
+        shell: pwsh
+        run: go test -count=1 -run TestRenderGraphAndTimeline -v ./internal/ui | Select-String -Pattern 'RUN|PASS|FAIL|SKIP'
+
+  linux-engine:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Gate (engine only)
+        shell: pwsh
+        run: ./scripts/gate.ps1 -Scope engine
