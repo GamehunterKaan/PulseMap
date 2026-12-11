@@ -1,25 +1,25 @@
 // Package engine reads captures, decodes packets, indexes them and answers the panes' queries.
-// It is the engine side of the engine–UI contract (SPEC §2): the UI uses only the exported API
-// in this file. Every method is safe to call from any goroutine while indexing runs; results
-// cover the packets indexed so far (D24).
+// It is the engine side of the engine–UI contract (SPEC §2.1): the UI uses only the exported API
+// in this file, filter.go and cache.go. Every method is safe to call from any goroutine while
+// indexing runs; results cover the packets indexed so far (D24).
 package engine
 
 import (
 	"context"
-	"errors"
 	"io"
 	"net/netip"
 	"os"
 	"sort"
 	"sync"
-	"sync/atomic"
 	"time"
 )
 
-// EndpointID and ConversationID are dense indexes into Endpoints() and Conversations().
+// EndpointID, ConversationID and FlowID are dense indexes into Endpoints(), Conversations() and
+// Flows().
 type (
 	EndpointID     uint32
 	ConversationID uint32
+	FlowID         uint32
 )
 
 // Endpoint is one IP address (D12).
@@ -34,10 +34,24 @@ type Conversation struct {
 	A, B EndpointID
 }
 
-// Packet is the indexed record of one IP packet.
+// Flow is one bidirectional transport 5-tuple for the whole capture (D31). A sent the flow's
+// first packet seen; it may be its conversation's B.
+type Flow struct {
+	ID           FlowID
+	Conv         ConversationID
+	IPProto      uint8 // the IP protocol number
+	Proto        Proto // derived from IPProto
+	A, B         EndpointID
+	APort, BPort uint16 // 0 where the protocol has none (ICMP, later fragments)
+}
+
+// Packet is the indexed record of one IP packet. It was sent by its flow's A iff
+// AtoB == (flow.A == conversation.A).
 type Packet struct {
 	Offset time.Duration // since Start(); negative if the capture is out of order
+	Frame  uint64        // 1-based count of packet records read, skipped damaged blocks not (D32)
 	Size   uint32        // length on the wire
+	Flow   FlowID
 	Conv   ConversationID
 	Proto  Proto
 	AtoB   bool // direction: from Conversation.A to Conversation.B
@@ -55,11 +69,28 @@ type ConversationActivity struct {
 	Packets, Bytes int64
 }
 
-// Stats counts every frame read, including those not indexed.
+// FlowActivity is one flow's traffic in a window.
+type FlowActivity struct {
+	Flow           FlowID
+	Packets, Bytes int64
+}
+
+// Pulse counts the packets of one conversation, direction and protocol in one slice of a window.
+type Pulse struct {
+	Slice   int // index of the slice in the window
+	Conv    ConversationID
+	AtoB    bool
+	Proto   Proto
+	Packets int64
+}
+
+// Stats counts every frame read, including those not indexed. It is never filtered.
+// Frames == IP + NonIP + Untracked + MalformedTotal().
 type Stats struct {
-	Frames    int64 // every frame read
+	Frames    int64 // every frame read, skipped damaged blocks included
 	IP        int64 // indexed packets
 	NonIP     int64 // well-formed frames without IP (D12)
+	Untracked int64 // IP packets past a table's cap: counted, not indexed (D34)
 	Malformed [numMalformed]int64
 	Damaged   bool // the file ended in a damaged record; everything before it is indexed
 }
@@ -76,29 +107,30 @@ func (s Stats) MalformedTotal() (n int64) {
 type Progress struct {
 	BytesRead, TotalBytes int64
 	Done                  bool
+	Cancelled             bool // Done because Cancel was called
 	Err                   error
 }
 
-// Capture is one opened capture and its index.
+// Capture is one opened capture and its index. It embeds its own, unfiltered View.
 type Capture struct {
-	total  int64
-	read   atomic.Int64
+	*View
 	cancel context.CancelFunc
 	done   chan struct{}
 	closer io.Closer
-
-	mu        sync.RWMutex
-	start     time.Time
-	span      Window
-	packets   []Packet
-	endpoints []Endpoint
-	convs     []Conversation
-	stats     Stats
-	finished  bool
-	err       error
+	once   sync.Once
 }
 
-// Open checks that path is a pcap or pcapng file and starts indexing it in the background.
+// View is a capture's queries: the capture's own, or a filtered one from Capture.Filter.
+// Queries never return errors: a failed read sets Progress().Err and the query returns what it
+// could read.
+type View struct {
+	x *index
+	f *Filter
+}
+
+// Open checks that path is a pcap or pcapng file and starts indexing it in the background. It
+// reads only the file's magic and fixed header before returning (D62); anything wrong later in
+// the file ends as Stats().Damaged, an I/O failure as Progress().Err.
 func Open(path string) (*Capture, error) {
 	f, err := os.Open(path)
 	if err != nil {
@@ -118,242 +150,224 @@ func Open(path string) (*Capture, error) {
 }
 
 func open(r io.Reader, closer io.Closer, size int64) (*Capture, error) {
-	c := &Capture{total: size, done: make(chan struct{}), closer: closer}
-	fr, err := newFrameReader(countingReader{r, &c.read})
+	x := &index{total: size}
+	fr, err := newFrameReader(countingReader{r, &x.read})
 	if err != nil {
 		return nil, err
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	c.cancel = cancel
-	go c.index(ctx, fr)
+	c := &Capture{View: &View{x: x}, cancel: cancel, done: make(chan struct{}), closer: closer}
+	go func() {
+		defer close(c.done)
+		x.run(ctx, fr)
+	}()
 	return c, nil
 }
 
-// Cancel stops indexing and waits for it to stop; what was indexed so far stays queryable (D24).
+// Cancel stops indexing and waits for it to stop. What is indexed stays queryable; Progress
+// reports Done and Cancelled.
 func (c *Capture) Cancel() {
+	c.x.cancelled.Store(true)
 	c.cancel()
 	<-c.done
 }
 
-// Close stops indexing and releases the file. The data indexed so far stays queryable.
+// Close stops indexing and releases the capture file and the index. Afterwards every query
+// returns an empty result.
 func (c *Capture) Close() error {
 	c.cancel()
 	<-c.done
-	if c.closer != nil {
-		return c.closer.Close()
-	}
-	return nil
+	var err error
+	c.once.Do(func() {
+		c.x.release()
+		if c.closer != nil {
+			err = c.closer.Close()
+		}
+	})
+	return err
 }
 
-// Wait blocks until indexing has finished or the capture is closed.
+// Wait blocks until indexing has finished, been cancelled or the capture is closed.
 func (c *Capture) Wait() { <-c.done }
 
-func (c *Capture) Progress() Progress {
-	c.mu.RLock()
-	defer c.mu.RUnlock()
-	return Progress{BytesRead: c.read.Load(), TotalBytes: c.total, Done: c.finished, Err: c.err}
-}
-
+// Stats counts every frame read; it is never filtered.
 func (c *Capture) Stats() Stats {
-	c.mu.RLock()
-	defer c.mu.RUnlock()
-	return c.stats
+	c.x.mu.RLock()
+	defer c.x.mu.RUnlock()
+	return c.x.stats
 }
 
 // Start is the timestamp of the first packet read; zero before any.
 func (c *Capture) Start() time.Time {
-	c.mu.RLock()
-	defer c.mu.RUnlock()
-	return c.start
+	c.x.mu.RLock()
+	defer c.x.mu.RUnlock()
+	return c.x.start
 }
 
-// Span is the window from the earliest to just past the latest packet indexed so far.
-func (c *Capture) Span() Window {
-	c.mu.RLock()
-	defer c.mu.RUnlock()
-	return c.span
+// Filter returns a view whose queries count only the packets f matches. A nil f gives the
+// capture's own view.
+func (c *Capture) Filter(f *Filter) *View {
+	if f == nil {
+		return c.View
+	}
+	return &View{x: c.x, f: f}
 }
 
-// Endpoints returns a copy of the endpoints seen so far, indexed by ID.
-func (c *Capture) Endpoints() []Endpoint {
-	c.mu.RLock()
-	defer c.mu.RUnlock()
-	return append([]Endpoint(nil), c.endpoints...)
+// Progress reports indexing (and, for a filtered view, filtering).
+func (v *View) Progress() Progress {
+	x := v.x
+	x.mu.RLock()
+	defer x.mu.RUnlock()
+	return Progress{BytesRead: x.read.Load(), TotalBytes: x.total, Done: x.finished,
+		Cancelled: x.finished && x.cancelled.Load(), Err: x.err}
 }
 
-// Conversations returns a copy of the conversations seen so far, indexed by ID.
-func (c *Capture) Conversations() []Conversation {
-	c.mu.RLock()
-	defer c.mu.RUnlock()
-	return append([]Conversation(nil), c.convs...)
+// Changes moves whenever any query's answer may have changed: panes ask again only then.
+func (v *View) Changes() uint64 { return v.x.changes.Load() }
+
+// Span is the window from the earliest to just past the latest packet indexed so far; a filtered
+// view has its capture's span.
+func (v *View) Span() Window {
+	v.x.mu.RLock()
+	defer v.x.mu.RUnlock()
+	return v.x.span
+}
+
+// Endpoints returns the endpoints seen so far, indexed by ID. The slice is shared: callers must
+// not modify it. Entries never change; later calls may return a longer slice.
+func (v *View) Endpoints() []Endpoint {
+	v.x.mu.RLock()
+	defer v.x.mu.RUnlock()
+	return v.x.endpoints[:len(v.x.endpoints):len(v.x.endpoints)]
+}
+
+// Conversations returns the conversations seen so far, indexed by ID; shared, as Endpoints.
+func (v *View) Conversations() []Conversation {
+	v.x.mu.RLock()
+	defer v.x.mu.RUnlock()
+	return v.x.convs[:len(v.x.convs):len(v.x.convs)]
+}
+
+// Flows returns the flows seen so far, indexed by ID; shared, as Endpoints.
+func (v *View) Flows() []Flow {
+	v.x.mu.RLock()
+	defer v.x.mu.RUnlock()
+	return v.x.flows[:len(v.x.flows):len(v.x.flows)]
 }
 
 // Packets calls fn for each packet in w, in time order, until fn returns false.
 // fn runs under the capture's read lock: it must be quick and must not call the Capture.
-func (c *Capture) Packets(w Window, fn func(Packet) bool) {
-	c.mu.RLock()
-	defer c.mu.RUnlock()
-	for _, p := range c.packets[c.searchLocked(w.Start):] {
-		if p.Offset >= w.End || !fn(p) {
-			return
-		}
-	}
+func (v *View) Packets(w Window, fn func(Packet) bool) {
+	x := v.x
+	x.mu.RLock()
+	defer x.mu.RUnlock()
+	x.scan(w, v.f, func(r record) bool { return fn(x.packet(r)) })
 }
 
 // Activity splits w into n equal buckets and counts the packets and bytes in each.
-func (c *Capture) Activity(w Window, n int) []Bucket {
+func (v *View) Activity(w Window, n int) []Bucket {
 	out := make([]Bucket, max(n, 0))
-	width := w.End - w.Start
-	if n <= 0 || width <= 0 {
+	if n <= 0 || w.End <= w.Start {
 		return out
 	}
-	c.Packets(w, func(p Packet) bool {
-		// In float64: Offset×n overflows int64 once the span passes 2^63/n ns (267 days for 400
-		// buckets). Clamped, because packets indexed out of order may lie outside w mid-indexing.
-		i := min(max(int(float64(p.Offset-w.Start)/float64(width)*float64(n)), 0), n-1)
-		out[i].Packets++
-		out[i].Bytes += int64(p.Size)
+	x := v.x
+	x.mu.RLock()
+	defer x.mu.RUnlock()
+	x.scan(w, v.f, func(r record) bool {
+		b := &out[slice(w, n, r.off)]
+		b.Packets++
+		b.Bytes += int64(r.size)
 		return true
 	})
 	return out
 }
 
-// ConversationActivity counts each conversation's traffic in w; conversations without any are left out.
-func (c *Capture) ConversationActivity(w Window) []ConversationActivity {
-	byConv := map[ConversationID]*ConversationActivity{}
-	c.Packets(w, func(p Packet) bool {
-		a := byConv[p.Conv]
-		if a == nil {
-			a = &ConversationActivity{Conv: p.Conv}
-			byConv[p.Conv] = a
-		}
-		a.Packets++
-		a.Bytes += int64(p.Size)
-		return true
+// ConversationActivity counts each conversation's traffic in w, in ID order; conversations
+// without any are left out. Over the whole span it is answered from precomputed totals.
+func (v *View) ConversationActivity(w Window) []ConversationActivity {
+	x := v.x
+	x.mu.RLock()
+	defer x.mu.RUnlock()
+	acc := make([]Bucket, len(x.convs))
+	x.perFlow(w, v.f, func(f uint32, b Bucket) {
+		a := &acc[x.flows[f].Conv]
+		a.Packets += b.Packets
+		a.Bytes += b.Bytes
 	})
-	out := make([]ConversationActivity, 0, len(byConv))
-	for _, a := range byConv {
-		out = append(out, *a)
+	var out []ConversationActivity
+	for id, a := range acc {
+		if a.Packets > 0 {
+			out = append(out, ConversationActivity{Conv: ConversationID(id), Packets: a.Packets, Bytes: a.Bytes})
+		}
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Conv < out[j].Conv })
 	return out
 }
 
-func (c *Capture) searchLocked(t time.Duration) int {
-	return sort.Search(len(c.packets), func(i int) bool { return c.packets[i].Offset >= t })
+// FlowActivity counts each flow's traffic in w, in ID order; flows without any are left out. Over
+// the whole span it is answered from precomputed totals.
+func (v *View) FlowActivity(w Window) []FlowActivity {
+	x := v.x
+	x.mu.RLock()
+	defer x.mu.RUnlock()
+	acc := make([]Bucket, len(x.flows))
+	x.perFlow(w, v.f, func(f uint32, b Bucket) {
+		acc[f].Packets += b.Packets
+		acc[f].Bytes += b.Bytes
+	})
+	var out []FlowActivity
+	for id, a := range acc {
+		if a.Packets > 0 {
+			out = append(out, FlowActivity{Flow: FlowID(id), Packets: a.Packets, Bytes: a.Bytes})
+		}
+	}
+	return out
 }
 
-// batchSize is how many frames the indexer handles between publishing to readers.
-const batchSize = 4096
+// Pulses splits w into `slices` equal slices and counts the packets of each conversation,
+// direction and protocol in each, leaving out zeros; sorted by slice, then conversation,
+// direction (B to A first) and protocol. At most conversations × 2 × 4 × slices entries.
+func (v *View) Pulses(w Window, slices int) []Pulse {
+	if slices <= 0 || w.End <= w.Start {
+		return nil
+	}
+	x := v.x
+	x.mu.RLock()
+	defer x.mu.RUnlock()
+	type key struct {
+		slice int
+		conv  ConversationID
+		atob  bool
+		proto Proto
+	}
+	acc := map[key]int64{}
+	x.scan(w, v.f, func(r record) bool {
+		p := x.packet(r)
+		acc[key{slice(w, slices, r.off), p.Conv, p.AtoB, p.Proto}]++
+		return true
+	})
+	out := make([]Pulse, 0, len(acc))
+	for k, n := range acc {
+		out = append(out, Pulse{Slice: k.slice, Conv: k.conv, AtoB: k.atob, Proto: k.proto, Packets: n})
+	}
+	sort.Slice(out, func(i, j int) bool {
+		a, b := out[i], out[j]
+		if a.Slice != b.Slice {
+			return a.Slice < b.Slice
+		}
+		if a.Conv != b.Conv {
+			return a.Conv < b.Conv
+		}
+		if a.AtoB != b.AtoB {
+			return !a.AtoB
+		}
+		return a.Proto < b.Proto
+	})
+	return out
+}
 
-// index reads every frame. Only this goroutine touches the interning maps; readers see
-// new data when a batch is published under the write lock.
-func (c *Capture) index(ctx context.Context, fr frameReader) {
-	defer close(c.done)
-	epIDs := map[netip.Addr]EndpointID{}
-	convIDs := map[[2]EndpointID]ConversationID{}
-	var (
-		start              time.Time
-		started, unordered bool
-		last               time.Duration
-		span               Window
-		pkts               []Packet
-		newEps             []Endpoint
-		newConvs           []Conversation
-		stats              Stats
-		nEps               EndpointID
-		nConvs             ConversationID
-	)
-	publish := func(final bool, err error) {
-		c.mu.Lock()
-		defer c.mu.Unlock()
-		c.start, c.span, c.stats = start, span, stats
-		c.packets = append(c.packets, pkts...)
-		c.endpoints = append(c.endpoints, newEps...)
-		c.convs = append(c.convs, newConvs...)
-		pkts, newEps, newConvs = pkts[:0], newEps[:0], newConvs[:0]
-		if final {
-			if unordered {
-				sort.SliceStable(c.packets, func(i, j int) bool { return c.packets[i].Offset < c.packets[j].Offset })
-			}
-			c.finished, c.err = true, err
-		}
-	}
-	intern := func(a netip.Addr) EndpointID {
-		id, ok := epIDs[a]
-		if !ok {
-			id = nEps
-			nEps++
-			epIDs[a] = id
-			newEps = append(newEps, Endpoint{ID: id, Addr: a})
-		}
-		return id
-	}
-	for {
-		for i := 0; i < batchSize; i++ {
-			f, err := fr.next()
-			if errors.Is(err, errSkippedBlock) {
-				stats.Frames++
-				stats.Malformed[MalformedBlock]++
-				continue
-			}
-			if err != nil {
-				switch {
-				case errors.Is(err, io.EOF):
-					publish(true, nil)
-				case errors.Is(err, errDamaged): // keep what came before it (D25)
-					stats.Damaged = true
-					publish(true, nil)
-				default: // the operating system's
-					publish(true, err)
-				}
-				return
-			}
-			stats.Frames++
-			d := decode(f.link, f.data)
-			switch {
-			case d.bad != MalformedNone:
-				stats.Malformed[d.bad]++
-				continue
-			case d.nonIP:
-				stats.NonIP++
-				continue
-			}
-			if !f.hasTS || f.ts < 0 {
-				stats.Malformed[MalformedTimestamp]++
-				continue
-			}
-			ts := time.Unix(0, f.ts)
-			stats.IP++
-			if !started {
-				start, started = ts, true
-			}
-			off := ts.Sub(start)
-			if off < last {
-				unordered = true
-			}
-			last = off
-			if stats.IP == 1 || off < span.Start {
-				span.Start = off
-			}
-			if stats.IP == 1 || off >= span.End {
-				span.End = off + 1
-			}
-			src, dst := intern(d.src), intern(d.dst)
-			key := [2]EndpointID{min(src, dst), max(src, dst)}
-			conv, ok := convIDs[key]
-			if !ok {
-				conv = nConvs
-				nConvs++
-				convIDs[key] = conv
-				newConvs = append(newConvs, Conversation{ID: conv, A: key[0], B: key[1]})
-			}
-			pkts = append(pkts, Packet{Offset: off, Size: f.size, Conv: conv, Proto: d.proto, AtoB: src == key[0]})
-		}
-		publish(false, nil)
-		if ctx.Err() != nil {
-			publish(true, nil)
-			return
-		}
-	}
+// slice is the index of the slice of w, split into n, that holds off. In float64: off×n
+// overflows int64 once the span passes 2^63/n ns (267 days for 400 buckets). Clamped, because
+// packets indexed out of order may lie outside w mid-indexing.
+func slice(w Window, n int, off int64) int {
+	return min(max(int(float64(time.Duration(off)-w.Start)/float64(w.End-w.Start)*float64(n)), 0), n-1)
 }

@@ -179,8 +179,8 @@ func FuzzOpen(f *testing.F) {
 		}
 		c.Wait()
 		s := c.Stats()
-		if s.IP+s.NonIP+s.MalformedTotal() != s.Frames {
-			t.Fatalf("frames %d != ip %d + nonIP %d + malformed %d", s.Frames, s.IP, s.NonIP, s.MalformedTotal())
+		if s.IP+s.NonIP+s.Untracked+s.MalformedTotal() != s.Frames {
+			t.Fatalf("frames %d != ip %d + nonIP %d + untracked %d + malformed %d", s.Frames, s.IP, s.NonIP, s.Untracked, s.MalformedTotal())
 		}
 		// The queries the UI makes must hold up too: every indexed packet lands in a bucket.
 		var n int64
@@ -191,6 +191,8 @@ func FuzzOpen(f *testing.F) {
 			t.Fatalf("activity counts %d packets, want %d", n, s.IP)
 		}
 		c.ConversationActivity(c.Span())
+		c.FlowActivity(Window{c.Span().Start, c.Span().End - 1})
+		c.Pulses(c.Span(), 64)
 	})
 }
 

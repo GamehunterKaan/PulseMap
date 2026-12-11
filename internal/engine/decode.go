@@ -63,7 +63,8 @@ type decoded struct {
 	src, dst     netip.Addr
 	sport, dport uint16
 	proto        Proto
-	nonIP        bool // a well-formed frame that carries no IP (ARP, LLDP, ...): counted, not drawn (D12)
+	ipProto      uint8 // the IP protocol number (D31)
+	nonIP        bool  // a well-formed frame that carries no IP (ARP, LLDP, ...): counted, not drawn (D12)
 	bad          Malformed
 }
 
@@ -206,6 +207,7 @@ func decodeIPv6(b []byte) decoded {
 
 // transport fills in the protocol and, unless this is a later fragment, the ports.
 func transport(d decoded, proto byte, b []byte, laterFragment bool) decoded {
+	d.ipProto = proto
 	switch proto {
 	case 6:
 		d.proto = ProtoTCP
