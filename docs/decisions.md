@@ -343,6 +343,8 @@ v0.10.3 has no file drop on Windows). *The price:* scope beyond D53.
 *Decision:* the main session files a short issue on `gopacket/gopacket`: in v1.8.1 `read.go`
 multiplies the sub-second field in uint32, so values of 4,294,968 µs or more wrap. In-spec values
 are unaffected. PulseMap's own readers (D30) compute in 64 bits regardless.
+*Outcome:* filed as gopacket/gopacket#187. Its claim that other readers differ was wrong:
+tshark 4.6.10 wraps identically, so a comment corrected it and offered the fix; no PR is open.
 
 **D61. The contract's M1 additions (main session, 2026-12-11).**
 *Decision:* (1) tables as read-only views (D34); `Flow` and `Flows()`; `Packet` gains its flow.

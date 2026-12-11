@@ -57,6 +57,10 @@ session the same afternoon.
 - **`offset × buckets` overflows int64 at modest spans**: 2^63 ns / 400 buckets is 267 days.
   Scale in float64. The fuzz targets must call the queries the UI makes, not only open the file:
   `FuzzOpen` missed this until it called `Activity`.
+- **Check a claim against Wireshark before reporting it upstream.** gopacket/gopacket#187 said
+  pcapgo's wrapped microsecond timestamp differed from other readers; tshark 4.6.10 wraps the same
+  way, so the report was corrected in a comment and no PR was opened (D60). tshark is installed:
+  `C:\Program Files\Wireshark\tshark.exe -r file -T fields -e frame.time_epoch`.
 
 ### Go tooling
 - **`go get github.com/gopacket/gopacket` leaves `go.sum` without `golang.org/x/sys`**: the
