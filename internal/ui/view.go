@@ -201,7 +201,7 @@ func (v *View) receive() {
 // cancelIndexing stops indexing; what was indexed so far stays (D24).
 func (v *View) cancelIndexing() {
 	if v.indexing() {
-		v.capture.Close()
+		v.capture.Cancel()
 		v.cancelled = true
 	}
 }
