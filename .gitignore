@@ -6,7 +6,7 @@ __pycache__/
 # Captures: never commit real ones; small generated ones live in testdata/
 *.pcap
 *.pcapng
-!testdata/**
+!**/testdata/**
 
 # Build output
 *.exe

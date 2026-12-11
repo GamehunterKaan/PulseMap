@@ -7,7 +7,7 @@ re-argues a settled choice without knowing its reason.
 - Decisions are made with the product owner in numbered question rounds. Append the outcome here
   and update SPEC.md in the same commit.
 - To reverse a decision, add an entry naming the one it supersedes; the old one stays.
-- Numbers: D1–D25 the start-project interview; D30–D39 M1 track A (engine); D40–D49 M1 track B
+- Numbers: D1–D27 the start-project interview; D30–D39 M1 track A (engine); D40–D49 M1 track B
   (UI); D50 and up the main session.
 
 **D1. A from-scratch remake in Go; the Python version is tagged and replaced (the product owner, 2026-12-11).**
@@ -155,3 +155,19 @@ once. *The price:* every pane must handle partial data.
 *Decision:* Go fuzz tests on the pcap and pcapng readers, the decoders and the filter parser,
 briefly in CI on every push and longer before each release; malformed packets are counted and
 skipped, never fatal. *The price:* fuzz time in every CI run.
+
+**D26. The roadmap: M0 walking skeleton here, M1 two tracks, M2 the v1 panes, M3 the v1.0 release (the product owner, 2026-12-11).**
+*Decision:* (1) M0, built by the main session: generator, engine reading and decoding, the
+engine–UI contract, Graph and Timeline panes with a splitter, the visual direction, the gate and
+CI, index timing. (2) M1: track A engine (index, cache, progressive indexing, aggregates, filter,
+queries) and track B UI (docking, layout saving, themes, keyboard, Graph pane) in parallel;
+track A's query API lands before track B wires panes to it. (3) M2: Matrix, Lanes, Flows, Details,
+shared selection, filter bar, export, Wireshark hand-off, `--at` and `--filter`. (4) M3: the v1.0
+release work. (5) Everything else is later (SPEC §14). (6) The gate is `scripts/gate.ps1`, run
+with PowerShell 7 locally and in CI (main session's choice; its contents stay SPEC Q-4).
+*The price:* nothing usable for daily work until M2; the engine–UI contract written in M0 binds
+both M1 tracks.
+
+**D27. Milestones are GitHub milestones, not labels (the product owner, 2026-12-11).**
+*Decision:* each roadmap milestone (M0–M3, more as planned) is a GitHub milestone, and every
+issue is assigned to one; there are no `milestone:` labels. *The price:* none material.

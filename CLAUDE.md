@@ -2,8 +2,8 @@
 
 A native Windows desktop app in Go (Gio UI) that shows how traffic moves in a packet capture:
 who talks to whom, when, how much, and what stands out. For network engineers, security analysts
-and learners; a from-scratch remake of an earlier Python version, which lives only in the
-`python-final` tag.
+and learners; a from-scratch remake of an earlier Python version. M0's first step tags the last
+Python commit `python-final` and removes the Python code; until then it is still on master.
 
 **Status:** M0 (walking skeleton) not started, 2026-12-11. Update this paragraph when the status
 changes.
@@ -28,7 +28,9 @@ flow, pulse, timeline, playhead, window, pane, layout, selection, filter, index.
 
 - Go 1.27, always `CGO_ENABLED=0` on Windows (D3, D5).
 - Never import `gopacket/pcap` (D22); never add a runtime requirement (D13).
-- Gate: `scripts/gate.ps1`, created in M0 (SPEC Q-4). Until it exists, only docs may be pushed.
+- Gate: `pwsh scripts/gate.ps1` (PowerShell 7 runs on the Windows and Linux CI runners alike).
+  M0's first code commit adds a minimal gate (format, vet, test); later boxes extend it. Its
+  contents are SPEC Q-4.
 - One package's tests: `go test -race ./internal/engine/...`.
 
 ## How we work
@@ -47,7 +49,7 @@ flow, pulse, timeline, playhead, window, pane, layout, selection, filter, index.
 
 - **Product owner:** the user. Design decisions are theirs; settled points and coordination are
   the main session's.
-- **Decision log:** `docs/decisions.md`, entries `**D<n>. Title (who, date).**`. Numbers: D1–D25
+- **Decision log:** `docs/decisions.md`, entries `**D<n>. Title (who, date).**`. Numbers: D1–D27
   interview; D30–D39 M1 track A; D40–D49 M1 track B; D50+ main session.
 - **Spec:** `SPEC.md`.
 - **Lessons:** `docs/lessons.md`.
@@ -58,8 +60,9 @@ flow, pulse, timeline, playhead, window, pane, layout, selection, filter, index.
 - **Gate:** `pwsh scripts/gate.ps1` must pass before a push that changes more than docs.
 - **Push:** `git pull --rebase && git push`.
 - **Build parallelism on a shared machine:** unlimited.
-- **Issues:** GitHub, `GamehunterKaan/PulseMap`. Labels `type:`, `area:`, `status:`; milestones
-  are labels `milestone: M<n>`.
+- **Issues:** GitHub, `GamehunterKaan/PulseMap`. Labels `type:`, `area:`, `status:`. Milestones
+  are GitHub milestones ("M0: walking skeleton" … "M3: v1.0 release"); every issue is assigned to
+  one (product owner, 2026-12-11).
 - **Standing approvals:** push to master after the gate passes; open, tick, comment on and close
   issues; run spikes in `spikes/`. Ask before releases, tags and anything outside the repo.
 - **Never touch:** the `python-final` tag.

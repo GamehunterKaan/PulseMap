@@ -162,6 +162,7 @@ track A. PulseMap never compiles real BPF and never needs a library to filter.
 | `internal/ui/...` | Gio window, docking, panes, themes | track B |
 | `testdata/` | small generated captures | track A |
 | `scripts/` | gate and helper scripts | main session |
+| `go.mod`, `go.sum`, `.github/` | module, dependencies, CI workflows | main session; tracks ask it to add a dependency |
 | `SPEC.md`, `docs/` | spec, decisions, lessons, tests | main session; tracks edit their own sections |
 | `spikes/` | throwaway measurements, ignored by git | anyone |
 
@@ -182,7 +183,8 @@ track A. PulseMap never compiles real BPF and never needs a library to filter.
 - [ ] Gate script and GitHub Actions passing: Windows full with the headless render check, Linux
       engine-only. If Actions can't render without a GPU, record it and keep the render check
       local (Q-2).
-- [ ] Index speed measured on a generated 2M-packet pcapng, cold and warm cache.
+- [ ] Index speed measured on a generated 2M-packet pcapng, cold and warm cache, asserting the
+      decoded protocol counts.
 
 ### M1: engine and docking (two tracks, D21)
 - **Track A, engine** (`internal/engine/...`, `cmd/pmgen`, `testdata/`; decisions D30–D39):
@@ -224,6 +226,7 @@ Which tests run where and when: [docs/test-plan.md](docs/test-plan.md).
 - **Q-2. Can GitHub's Windows runners render Gio headless without a GPU?** Measured in M0.
 - **Q-3. Code signing.** SignPath Foundation's free signing for open source is the candidate; its
   terms are unchecked. The product owner decides at M3.
-- **Q-4. Gate script language and contents.** Decided in M0 (D50+).
+- **Q-4. Gate script contents.** It is `scripts/gate.ps1`, run with PowerShell 7 (D26); M0's first
+  code commit adds a minimal version, and M0 decides the full contents (D50+).
 - **Q-5. Live-capture details** (later milestone): how Npcap's absence is explained, and whether
   ETW deserves a second look after all (it was offered and declined in D22).

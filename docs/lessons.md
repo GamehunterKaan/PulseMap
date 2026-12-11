@@ -27,9 +27,12 @@ session the same afternoon.
   without Npcap, but v1 must not import it at all (D22): check with `go list -deps`.
 - **`gopacket/pcap` needs cgo on Linux and macOS**; on Windows it builds without cgo (spike S1).
   File reading (`gopacket/pcapgo`) is pure Go everywhere.
-- **Decode with the capture's link type, not `LayerTypeEthernet`.** The Npcap loopback adapter
-  delivered 139 packets in 5 s in spike S1, and its frames are not Ethernet.
+- **Decode with the capture's link type, not `LayerTypeEthernet`.** Captures carry their own link
+  type (loopback captures commonly use a null/loopback header, not Ethernet). Recalled, not
+  measured: spike S1 counted 139 loopback packets in 5 s but never checked their link type.
 - **Fyne needs cgo** (its GL driver), so it doesn't build on this machine without gcc (spike S3).
+- **Gio needs cgo on Linux** (`gioui.org/internal/vk` is excluded without it, spike S8); only the
+  engine is built for Linux (D5).
 
 ### Go tooling
 - **`go get github.com/gopacket/gopacket` leaves `go.sum` without `golang.org/x/sys`**: the
