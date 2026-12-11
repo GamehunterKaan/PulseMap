@@ -246,3 +246,38 @@ func TestQueriesWhileIndexing(t *testing.T) {
 	c.Wait()
 	wg.Wait()
 }
+
+// Past a table's cap, packets are counted as untracked and not indexed (D34).
+func TestTableCaps(t *testing.T) {
+	saved := tableCaps
+	defer func() { tableCaps = saved }()
+	for _, tc := range []struct {
+		name                  string
+		eps, convs, flows     int
+		wantIP, wantUntracked int64
+		wantFlows             int
+	}{
+		{"endpoints", 2, 100, 100, 5, 1, 3}, // .3 doesn't fit: packet 3 untracked
+		{"conversations", 100, 1, 100, 5, 1, 3},
+		{"flows", 100, 100, 2, 4, 2, 2}, // icmp and the fragment don't fit
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tableCaps.endpoints, tableCaps.conversations, tableCaps.flows = tc.eps, tc.convs, tc.flows
+			c := openBytes(t, flowCapture(t))
+			s := c.Stats()
+			if s.IP != tc.wantIP || s.Untracked != tc.wantUntracked || len(c.Flows()) != tc.wantFlows {
+				t.Fatalf("stats %+v, flows %d; want IP %d, untracked %d, flows %d", s, len(c.Flows()), tc.wantIP, tc.wantUntracked, tc.wantFlows)
+			}
+			if s.Frames != s.IP+s.NonIP+s.Untracked+s.MalformedTotal() {
+				t.Fatalf("frames don't add up: %+v", s)
+			}
+			var n int64
+			for _, a := range c.FlowActivity(c.Span()) {
+				n += a.Packets
+			}
+			if n != s.IP {
+				t.Fatalf("flow totals %d, want %d", n, s.IP)
+			}
+		})
+	}
+}

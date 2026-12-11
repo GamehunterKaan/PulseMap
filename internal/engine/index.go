@@ -55,6 +55,11 @@ type index struct {
 	err        error
 }
 
+// tableCaps bound the distinct endpoints, conversations and flows of one capture (D34). Spike
+// S17 measured the heap while indexing at about 138 B per endpoint, 87 B per conversation and
+// 213 B per flow, so these defaults keep the tables under about 0.9 GiB.
+var tableCaps = struct{ endpoints, conversations, flows int }{1 << 20, 3 << 19, 3 << 20}
+
 // batchSize is how many frames the indexer handles between publishing to readers.
 const batchSize = 4096
 
@@ -157,6 +162,35 @@ func (x *index) run(ctx context.Context, fr frameReader) {
 				stats.Malformed[MalformedTimestamp]++
 				continue
 			}
+			// Which table entries this packet needs; past a table's cap it is untracked (D34).
+			src, srcOK := epIDs[d.src]
+			dst, dstOK := epIDs[d.dst]
+			var conv ConversationID
+			var flow FlowID
+			convOK, flowOK := false, false
+			fkey := func() flowKey {
+				if dst < src || (dst == src && d.dport < d.sport) {
+					return flowKey{a: dst, ap: d.dport, b: src, bp: d.sport, proto: d.ipProto}
+				}
+				return flowKey{a: src, ap: d.sport, b: dst, bp: d.dport, proto: d.ipProto}
+			}
+			if srcOK && dstOK {
+				if conv, convOK = convIDs[[2]EndpointID{min(src, dst), max(src, dst)}]; convOK {
+					flow, flowOK = flowIDs[fkey()]
+				}
+			}
+			needEps := 0
+			if !srcOK {
+				needEps++
+			}
+			if !dstOK && d.dst != d.src {
+				needEps++
+			}
+			if len(epIDs)+needEps > tableCaps.endpoints || (!convOK && len(convIDs) >= tableCaps.conversations) ||
+				(!flowOK && len(flowIDs) >= tableCaps.flows) {
+				stats.Untracked++
+				continue
+			}
 			ts := time.Unix(0, f.ts)
 			stats.IP++
 			if !started {
@@ -169,22 +203,16 @@ func (x *index) run(ctx context.Context, fr frameReader) {
 			if stats.IP == 1 || off >= span.End {
 				span.End = off + 1
 			}
-			src, dst := intern(d.src), intern(d.dst)
-			ckey := [2]EndpointID{min(src, dst), max(src, dst)}
-			conv, ok := convIDs[ckey]
-			if !ok {
+			src, dst = intern(d.src), intern(d.dst)
+			if !convOK {
+				ckey := [2]EndpointID{min(src, dst), max(src, dst)}
 				conv = ConversationID(len(convIDs))
 				convIDs[ckey] = conv
 				newConvs = append(newConvs, Conversation{ID: conv, A: ckey[0], B: ckey[1]})
 			}
-			fkey := flowKey{a: src, ap: d.sport, b: dst, bp: d.dport, proto: d.ipProto}
-			if dst < src || (dst == src && d.dport < d.sport) {
-				fkey = flowKey{a: dst, ap: d.dport, b: src, bp: d.sport, proto: d.ipProto}
-			}
-			flow, ok := flowIDs[fkey]
-			if !ok {
+			if !flowOK {
 				flow = FlowID(len(flowIDs))
-				flowIDs[fkey] = flow
+				flowIDs[fkey()] = flow
 				newFlows = append(newFlows, Flow{ID: flow, Conv: conv, IPProto: d.ipProto, Proto: d.proto,
 					A: src, B: dst, APort: d.sport, BPort: d.dport})
 			}
