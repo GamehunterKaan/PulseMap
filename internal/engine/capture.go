@@ -108,6 +108,7 @@ type Progress struct {
 	BytesRead, TotalBytes int64
 	Done                  bool
 	Cancelled             bool // Done because Cancel was called
+	NotKept               bool // the index is larger than the whole cache: deleted at Close (D66)
 	Err                   error
 }
 
@@ -117,6 +118,7 @@ type Capture struct {
 	cancel context.CancelFunc
 	done   chan struct{}
 	closer io.Closer
+	entry  *entry // the cache entry being built, if any
 	once   sync.Once
 }
 
@@ -149,8 +151,15 @@ func Open(path string) (*Capture, error) {
 	return c, nil
 }
 
+// open indexes r into memory: no file is written.
 func open(r io.Reader, closer io.Closer, size int64) (*Capture, error) {
-	x := &index{total: size, file: &memBacking{}}
+	return start(r, closer, size, &memBacking{}, nil)
+}
+
+// start indexes r into file in the background; if indexing ends without cancel or error,
+// commit runs on the indexing goroutine.
+func start(r io.Reader, closer io.Closer, size int64, file backing, commit func(*index)) (*Capture, error) {
+	x := &index{total: size, file: file}
 	fr, err := newFrameReader(countingReader{r, &x.read})
 	if err != nil {
 		return nil, err
@@ -160,6 +169,9 @@ func open(r io.Reader, closer io.Closer, size int64) (*Capture, error) {
 	go func() {
 		defer close(c.done)
 		x.run(ctx, fr)
+		if commit != nil && ctx.Err() == nil && x.Progress().Err == nil {
+			commit(x)
+		}
 	}()
 	return c, nil
 }
@@ -184,6 +196,9 @@ func (c *Capture) Close() error {
 			if e := c.closer.Close(); err == nil {
 				err = e
 			}
+		}
+		if c.entry != nil {
+			c.entry.discard() // cancelled, closed early or too large: not kept (D66)
 		}
 	})
 	return err
@@ -216,12 +231,13 @@ func (c *Capture) Filter(f *Filter) *View {
 }
 
 // Progress reports indexing (and, for a filtered view, filtering).
-func (v *View) Progress() Progress {
-	x := v.x
+func (v *View) Progress() Progress { return v.x.Progress() }
+
+func (x *index) Progress() Progress {
 	x.mu.RLock()
 	defer x.mu.RUnlock()
 	p := Progress{BytesRead: x.read.Load(), TotalBytes: x.total, Done: x.finished,
-		Cancelled: x.finished && x.cancelled.Load(), Err: x.err}
+		Cancelled: x.finished && x.cancelled.Load(), NotKept: x.notKept.Load(), Err: x.err}
 	if e := x.readErr.Load(); p.Err == nil && e != nil {
 		p.Err = *e
 	}

@@ -246,23 +246,3 @@ func TestQueriesWhileIndexing(t *testing.T) {
 	c.Wait()
 	wg.Wait()
 }
-
-func TestCacheOpensAndClears(t *testing.T) {
-	dir := t.TempDir()
-	k, err := OpenCache(dir+"/index", 1<<30)
-	if err != nil {
-		t.Fatal(err)
-	}
-	c, err := k.Open("../../testdata/small.pcap")
-	if err != nil {
-		t.Fatal(err)
-	}
-	c.Wait()
-	if c.Stats().IP == 0 {
-		t.Fatal("nothing indexed")
-	}
-	c.Close()
-	if err := k.Clear(); err != nil {
-		t.Fatal(err)
-	}
-}

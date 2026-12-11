@@ -1,0 +1,222 @@
+package engine
+
+import (
+	"crypto/sha256"
+	"encoding/binary"
+	"errors"
+	"net/netip"
+	"time"
+)
+
+// An index's meta file: everything but the records, written when indexing ends and read when a
+// cached index is reopened. The format is internal and versioned (SPEC §4). A cache entry may be
+// damaged or edited (D66), so readMeta checks every length, count and ID and refuses anything
+// doubtful; the caller then deletes the entry and indexes again.
+
+const (
+	metaMagic   = "PMIX"
+	metaVersion = 1
+)
+
+var errBadMeta = errors.New("damaged index")
+
+// writeMeta encodes x, which must be finished, for the capture with this key. Under x.mu (read).
+func writeMeta(x *index, key [32]byte) []byte {
+	b := append([]byte(metaMagic), 0, 0, 0, 0)
+	binary.LittleEndian.PutUint32(b[4:], metaVersion)
+	b = append(b, key[:]...)
+	i64 := func(v int64) { b = binary.LittleEndian.AppendUint64(b, uint64(v)) }
+	u32 := func(v uint32) { b = binary.LittleEndian.AppendUint32(b, v) }
+	i64(x.start.UnixNano())
+	i64(int64(x.span.Start))
+	i64(int64(x.span.End))
+	i64(x.total)
+	s := x.stats
+	for _, v := range append([]int64{s.Frames, s.IP, s.NonIP, s.Untracked}, s.Malformed[:]...) {
+		i64(v)
+	}
+	if s.Damaged {
+		b = append(b, 1)
+	} else {
+		b = append(b, 0)
+	}
+	u32(uint32(len(x.endpoints)))
+	for _, e := range x.endpoints {
+		a := e.Addr.AsSlice()
+		b = append(append(b, byte(len(a))), a...)
+	}
+	u32(uint32(len(x.convs)))
+	for _, c := range x.convs {
+		u32(uint32(c.A))
+		u32(uint32(c.B))
+	}
+	u32(uint32(len(x.flows)))
+	for i, f := range x.flows {
+		u32(uint32(f.Conv))
+		b = append(b, f.IPProto)
+		u32(uint32(f.A))
+		u32(uint32(f.B))
+		b = binary.LittleEndian.AppendUint16(b, f.APort)
+		b = binary.LittleEndian.AppendUint16(b, f.BPort)
+		for _, t := range x.flowTotals[i] {
+			i64(t.Packets)
+			i64(t.Bytes)
+		}
+	}
+	u32(uint32(len(x.chunks)))
+	for _, c := range x.chunks {
+		i64(c.pos)
+		u32(uint32(c.n))
+		i64(c.min)
+		i64(c.max)
+		for _, bl := range c.blocks {
+			i64(bl.first)
+			i64(bl.last)
+			i64(bl.bytes)
+		}
+	}
+	sum := sha256.Sum256(b)
+	return append(b, sum[:]...)
+}
+
+// metaReader reads fields, failing once anything runs out.
+type metaReader struct {
+	b   []byte
+	bad bool
+}
+
+func (r *metaReader) take(n int) []byte {
+	if r.bad || n < 0 || n > len(r.b) {
+		r.bad = true
+		return make([]byte, max(n, 0))
+	}
+	v := r.b[:n]
+	r.b = r.b[n:]
+	return v
+}
+
+func (r *metaReader) i64() int64  { return int64(binary.LittleEndian.Uint64(r.take(8))) }
+func (r *metaReader) u32() uint32 { return binary.LittleEndian.Uint32(r.take(4)) }
+func (r *metaReader) u16() uint16 { return binary.LittleEndian.Uint16(r.take(2)) }
+
+// count reads a table's length, refusing one that can't fit in what is left at size bytes each.
+func (r *metaReader) count(size int) int {
+	n := int(r.u32())
+	if n > len(r.b)/size {
+		r.bad = true
+		return 0
+	}
+	return n
+}
+
+// readMeta decodes a meta file into a finished index whose records file is fileSize bytes long.
+func readMeta(b []byte, key [32]byte, fileSize int64) (*index, error) {
+	if len(b) < 8+32+32 || string(b[:4]) != metaMagic || binary.LittleEndian.Uint32(b[4:8]) != metaVersion {
+		return nil, errBadMeta
+	}
+	body, sum := b[:len(b)-32], b[len(b)-32:]
+	if sha256.Sum256(body) != [32]byte(sum) || [32]byte(body[8:40]) != key {
+		return nil, errBadMeta
+	}
+	r := &metaReader{b: body[40:]}
+	x := &index{finished: true}
+	x.start = time.Unix(0, r.i64())
+	x.span = Window{time.Duration(r.i64()), time.Duration(r.i64())}
+	x.total = r.i64()
+	s := &x.stats
+	s.Frames, s.IP, s.NonIP, s.Untracked = r.i64(), r.i64(), r.i64(), r.i64()
+	for i := range s.Malformed {
+		s.Malformed[i] = r.i64()
+	}
+	s.Damaged = r.take(1)[0] == 1
+	if s.Frames < 0 || s.IP < 0 || s.NonIP < 0 || s.Untracked < 0 || s.MalformedTotal() < 0 ||
+		s.IP+s.NonIP+s.Untracked+s.MalformedTotal() != s.Frames || x.span.End < x.span.Start {
+		return nil, errBadMeta
+	}
+
+	x.endpoints = make([]Endpoint, r.count(5))
+	for i := range x.endpoints {
+		n := int(r.take(1)[0])
+		a, ok := netip.AddrFromSlice(r.take(n))
+		if !ok || (n != 4 && n != 16) {
+			return nil, errBadMeta
+		}
+		x.endpoints[i] = Endpoint{ID: EndpointID(i), Addr: a}
+	}
+	x.convs = make([]Conversation, r.count(8))
+	for i := range x.convs {
+		c := Conversation{ID: ConversationID(i), A: EndpointID(r.u32()), B: EndpointID(r.u32())}
+		if c.A > c.B || int(c.B) >= len(x.endpoints) {
+			return nil, errBadMeta
+		}
+		x.convs[i] = c
+	}
+	nFlows := r.count(17 + 32)
+	x.flows, x.flowTotals = make([]Flow, nFlows), make([][2]Bucket, nFlows)
+	var packets int64
+	for i := range x.flows {
+		f := Flow{ID: FlowID(i), Conv: ConversationID(r.u32()), IPProto: r.take(1)[0], A: EndpointID(r.u32()), B: EndpointID(r.u32()), APort: r.u16(), BPort: r.u16()}
+		f.Proto = protoOf(f.IPProto)
+		if int(f.Conv) >= len(x.convs) || x.convs[f.Conv] != (Conversation{f.Conv, min(f.A, f.B), max(f.A, f.B)}) {
+			return nil, errBadMeta
+		}
+		x.flows[i] = f
+		for d := range x.flowTotals[i] {
+			t := Bucket{r.i64(), r.i64()}
+			if t.Packets < 0 || t.Bytes < 0 {
+				return nil, errBadMeta
+			}
+			x.flowTotals[i][d] = t
+			packets += t.Packets
+		}
+	}
+	if packets != s.IP {
+		return nil, errBadMeta
+	}
+	x.chunks = make([]chunk, r.count(28))
+	var pos int64
+	var records int64
+	for i := range x.chunks {
+		c := chunk{pos: r.i64(), n: int(r.u32()), min: r.i64(), max: r.i64()}
+		if c.pos != pos || c.n <= 0 || c.min > c.max {
+			return nil, errBadMeta
+		}
+		nb := (c.n + blockLen - 1) / blockLen
+		if nb > len(r.b)/24 {
+			return nil, errBadMeta
+		}
+		c.blocks = make([]block, nb)
+		prev := c.min
+		for j := range c.blocks {
+			bl := block{r.i64(), r.i64(), r.i64()}
+			if bl.first < prev || bl.last < bl.first || bl.last > c.max || bl.bytes < 0 {
+				return nil, errBadMeta
+			}
+			prev = bl.last
+			c.blocks[j] = bl
+		}
+		if c.blocks[0].first != c.min || c.blocks[nb-1].last != c.max {
+			return nil, errBadMeta
+		}
+		x.chunks[i] = c
+		pos += int64(c.n) * recordSize
+		records += int64(c.n)
+	}
+	if r.bad || len(r.b) != 0 || pos != fileSize || records != s.IP {
+		return nil, errBadMeta
+	}
+	x.fileEnd = pos
+	return x, nil
+}
+
+func protoOf(ipProto uint8) Proto {
+	switch ipProto {
+	case 6:
+		return ProtoTCP
+	case 17:
+		return ProtoUDP
+	case 1, 58:
+		return ProtoICMP
+	}
+	return ProtoOther
+}

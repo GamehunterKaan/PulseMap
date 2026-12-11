@@ -32,6 +32,7 @@ type index struct {
 	read      atomic.Int64 // bytes of the capture read, for progress
 	changes   atomic.Uint64
 	cancelled atomic.Bool
+	notKept   atomic.Bool
 
 	file    backing
 	cache   blockCache
@@ -284,6 +285,14 @@ func (x *index) readBlock(ci, bi int) []record {
 		return nil
 	}
 	recs := decodeRecords(make([]record, 0, c.count(bi)), buf)
+	for _, r := range recs {
+		if int(r.flow&flowMask) >= len(x.flows) { // a damaged cache entry (D66)
+			err := errBadMeta
+			x.readErr.CompareAndSwap(nil, &err)
+			x.changes.Add(1)
+			return nil
+		}
+	}
 	x.cache.put(pos, recs)
 	return recs
 }
