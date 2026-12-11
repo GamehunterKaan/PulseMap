@@ -67,6 +67,9 @@ session the same afternoon.
   `.go` files, and the gate fails on them (gofmt, vet, test). Give every spike folder a `go.mod`.
 - **Fuzzing on Windows shows bursts of `0/sec` for several seconds**, mostly right after "new
   interesting" inputs while they are minimised. It isn't a hang: a hang fails the run.
+- **`go vet ./...` and `go test ./...` include Go files under `spikes/`**, though git ignores
+  them. A spike built against newer engine code breaks the gate on an older checkout (a bridge
+  commit on master): move its `.go` files aside, or keep spikes as `.go.txt` when not running.
 
 ### PowerShell (the gate)
 - **`$x = if (...) { @('a') } else { @('b') }` gives a string, not an array**: PowerShell unrolls
@@ -74,6 +77,9 @@ session the same afternoon.
   Wrap the whole `if` in `@(...)`.
 - **`$LASTEXITCODE` keeps the last native command's code across steps**: reset it to 0 before
   each step, or an earlier failing probe (`go list` on no packages) fails the next step.
+- **Don't pipe the gate through `tail`**: the shell reports the pipe's exit code (0), so a
+  gofmt failure looked like a pass. Write the output to a log, check the exit code, and look for
+  the last line "gate: pass".
 
 ### Measuring
 - **A capture you just generated is in the OS file cache.** Spike S4's 0.38 s for 1.33 GB
@@ -82,5 +88,7 @@ session the same afternoon.
 ### This machine
 - **Use `python3`, not `python`, from Git Bash here.** A stray `python -` waited forever on stdin (the
   Windows Store alias) and blocked a command for 5 minutes. There is no Python in this project.
+- **Python's text mode writes CRLF on Windows**, and gofmt then fails every line of a Go file.
+  When a script edits files, open them with `newline=''`.
 - **The shell is not elevated**, and Npcap on this machine lets ordinary users capture (spike S1):
   a capture that works here may still fail for a user whose Npcap is admin-only.
