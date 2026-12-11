@@ -251,3 +251,17 @@ test-plan audit fixed three rows that promised more than ran (f9ae78b).
 keyboard beyond playback, the protocol legend and packing of unconnected groups → M1 track B
 (D53); the on-disk index → M1 track A (D15).
 
+**D58. M1's tracks, file ownership and landing (the product owner, 2026-12-11).**
+*Decision:* (1) Two tracks split by directory: A owns `internal/engine/...`, `cmd/pmgen` and
+`testdata/`; B owns `internal/ui/...` and `cmd/pulsemap`. (2) The main session owns `go.mod`,
+`go.sum`, `.github/`, `scripts/`, `docs/decisions.md` and the status paragraph; SPEC §3–5 belong to
+track A and §6–7 to track B; a change to the engine–UI contract (SPEC §2.1) is proposed by track A
+and agreed with track B through the main session. (3) The critical path is track A's query API
+(aggregates, flows, filter application); track B wires panes to it once it lands and until then
+builds docking, themes, the keyboard and the Graph pane on the M0 contract. (4) Each track works
+in its own worktree, rebases onto master and pushes straight to master after the gate passes, in
+small commits; no pull requests. (5) The tracks start once the product owner has answered the
+Advisor's blocking questions; the rest are asked while they run. *The price:* direct pushes from
+two sessions mean a broken master is possible between a push and CI; the gate before every push
+is the guard. A dependency either track needs goes through the main session.
+

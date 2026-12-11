@@ -230,6 +230,10 @@ track A. PulseMap never compiles real BPF and never needs a library to filter.
   to each other packed side by side (D53).
 - Landing order: track A's query API lands before track B wires panes to it; until then track B
   works against the M0 contract with in-memory data.
+- Ownership and landing (D58): shared files (`go.mod`, `go.sum`, `.github/`, `scripts/`) are the
+  main session's; a contract change (§2.1) is agreed by both tracks through the main session; each
+  track pushes to master from its own worktree after the gate. Tracks start once the Advisor's
+  blocking questions are answered.
 
 ### M2: the v1 panes
 Matrix, Lanes, Flows, Details; shared selection; filter bar; export selection as pcap; open in
