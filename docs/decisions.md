@@ -265,3 +265,114 @@ Advisor's blocking questions; the rest are asked while they run. *The price:* di
 two sessions mean a broken master is possible between a push and CI; the gate before every push
 is the guard. A dependency either track needs goes through the main session.
 
+Round M1-1: the decisions that block M1's tracks, from the Advisor's list
+(`PulseMap-notes/M1-decisions-ahead.md`). Track A's are D30–D34, track B's D40–D43; cross-track
+items take main-session numbers.
+
+**D30. The engine reads pcap and pcapng with its own readers (the product owner, 2026-12-11).**
+*Decision:* the engine gets its own readers for both formats that read only each frame's headers;
+`gopacket/pcapgo` stays in `cmd/pmgen` and the tests as an independent writer, so the shipped app
+contains no gopacket at all (D22 then holds by construction). Timestamps are computed in 64 bits;
+a classic pcap's link type is its lower 16 bits, the upper bits are ignored, not refused (D25).
+*The price:* about 400–600 lines and two more fuzz targets; pcapng details (byte order per
+section, `if_tsresol`, several sections) are ours to get right. Amends SPEC §3.
+
+**D31. What a flow is (the product owner, 2026-12-11).**
+*Decision:* a flow is keyed by IP protocol number and two endpoint:port pairs (ports 0 where the
+protocol has none; ICMP is one flow per endpoint pair and protocol). Side A is the sender of the
+first packet seen. One flow per 5-tuple for the whole capture. Later IP fragments, which carry no
+ports, go to a port-less flow of the same protocol and pair. *The price:* a capture starting
+mid-flow may show the server as initiator; a reused port merges two sessions; a fragmented
+datagram's bytes are split over two flows. Splitting on idle time or FIN/RST can come later.
+
+**D32. The index keeps 24 bytes per packet (the product owner, 2026-12-11).**
+*Decision:* time offset (int64 ns), frame number (uint64: the 1-based count of packet records
+read, non-IP and malformed included, skipped blocks not, meant to match Wireshark's), wire size
+(uint32) and flow ID with the direction in its top bit (uint32, so 2³¹ flows). Conversation and
+protocol come from the flow table. *The price:* 24 B × packets: an index can reach about a third
+of a capture of small frames, and 10 GB at about 417M packets, beyond the cache cap (D23).
+
+**D33. The index is our own chunked files, read with `ReadAt`; chunks are sorted on their own (the product owner, 2026-12-11).**
+*Decision:* versioned files of fixed records in chunks, small tables and block summaries, read
+with `ReadAt` through a bounded chunk cache; standard library only. Each chunk is sorted by time
+on its own; a directory keeps each chunk's time range and queries merge the chunks that overlap a
+window. No global sort (removes #2 item 1). *The price:* a heavily shuffled capture has many
+overlapping chunks and slower window queries; spike S10 prices it against memory mapping, which
+was declined because a failed read of a mapped page is a crash, not an error.
+
+**D34. Distinct endpoints, conversations and flows are capped (the product owner, 2026-12-11).**
+*Decision:* each table has a cap, its default sized by measurement (spike S17) to fit a fixed
+memory budget; packets beyond it are counted in `Stats` as untracked and not drawn. Tables are
+returned as shared read-only views, not copies. Amends D15 (packets and bytes are unlimited,
+distinct endpoints and flows are not) and D51 ("copies"). *The price:* a scan capture larger than
+the cap loses its tail from every pane, counted as D25 counts malformed packets.
+
+**D40. Docking: a split tree with tab stacks, inside the main window (the product owner, 2026-12-11).**
+*Decision:* a tree of splits with a tab stack at each leaf; dragging a tab shows five drop zones
+(left, right, top, bottom, centre for a tab) on every stack; splitters between. Inside the main
+window only; one pane of each kind; panes can be closed and reopened from the command list; an
+empty window shows a hint. Until M2, placeholder panes stand in for Matrix, Lanes, Flows and
+Details so docking can be judged by hand. Spike S15 (a tab dragged between stacks in Gio) is
+track B's first task; if it fails, this comes back. *The price:* the most code of the in-window
+options; no floating windows and no two Graph panes side by side in v1.
+
+**D41. Playback and indexing controls live in a window-wide bar (the product owner, 2026-12-11).**
+*Decision:* one fixed bar holds play, speed, the clock, capture status, indexing progress and
+cancel (D24); the Timeline pane keeps the histogram and the playhead. *The price:* one strip that
+isn't a pane; the reference images change.
+
+**D42. Every action is reached through a command list (the product owner, 2026-12-11).**
+*Decision:* a searchable command list (Ctrl+Shift+P) lists every action with its shortcut; a
+button opens it for the mouse. A menu bar may be added later over the same command table.
+*The price:* less familiar on Windows than a menu bar.
+
+**D43. What "accessible" covers in v1 (the product owner, 2026-12-11).**
+Narrows D16's "accessible".
+*Decision:* a colour-blind-safe palette, a second cue besides colour, full keyboard control and
+readable contrast. Screen readers are not supported in v1 (Gio gives Windows screen readers
+nothing; a UI Automation provider would be COM without cgo) and Windows contrast themes are not
+followed; the README says so, and M3 looks at contrast themes again. *The price:* blind users
+can't use v1.
+
+**D59. "Open capture" comes in M1 (the product owner, 2026-12-11).**
+*Decision:* track B adds "Open capture" (Ctrl+O) with the Windows file dialog, called through the
+standard library's `syscall` (spike S18); no new module. Drag and drop from Explorer is later (Gio
+v0.10.3 has no file drop on Windows). *The price:* scope beyond D53.
+
+**D60. Report pcapgo's timestamp overflow upstream (the product owner, 2026-12-11).**
+*Decision:* the main session files a short issue on `gopacket/gopacket`: in v1.8.1 `read.go`
+multiplies the sub-second field in uint32, so values of 4,294,968 µs or more wrap. In-spec values
+are unaffected. PulseMap's own readers (D30) compute in 64 bits regardless.
+
+**D61. The contract's M1 additions (main session, 2026-12-11).**
+*Decision:* (1) tables as read-only views (D34); `Flow` and `Flows()`; `Packet` gains its flow.
+(2) Whole-capture totals precomputed, so whole-capture queries are cheap. (3) `Pulses(w, slices)`:
+packets per conversation, direction, protocol and time slice, bounded by conversations × slices,
+replacing the UI's per-frame walk of `Packets`. (4) `ParseFilter(expr)` returning the error's
+position; `(*Capture).Filter(f)` returning a view with the same queries and its own progress.
+(5) A change counter, so panes ask again only when the index grew. (6) `Packets` stays for M2;
+no pane calls it per frame. Exact signatures are track A's, agreed with track B through the main
+session and recorded in SPEC §2.1. *The price:* pulses drawn at high rates show aggregated
+packets, where M0 already sampled.
+
+**D62. Opening doesn't block, and the cache is the caller's (main session, 2026-12-11).**
+*Decision:* the engine takes its cache from the caller (`OpenCache(dir, cap)`, then
+`cache.Open(path)`); plain `engine.Open(path)` stays uncached, so no test or Linux CI run writes
+to a user profile. `Open` reads only the magic and fixed header before returning; pcapng
+interface blocks are read by the indexing goroutine, and a pcapng with no interface block ends as
+damaged, not a hang (#2 item 4). The UI calls `Open` off its frame.
+
+**D63. M1 landing order (main session, 2026-12-11).**
+*Decision:* track A first lands D61's and D62's signatures on the M0 in-memory index; track B
+wires to them; the on-disk index lands behind unchanged signatures. Track A's order: readers,
+flows and record, storage, cache, aggregates, filter. Track B's: docking, transport bar and
+command list, files, keyboard, themes, Graph (which needs D61's totals and pulses).
+
+**D64. Shared files in M1 (main session, 2026-12-11).**
+*Decision:* no new module is expected (D30, D59 and themes use the standard library); a track
+that needs one asks the main session. The three committed captures in `testdata/` are never
+regenerated: new `pmgen` behaviour (such as flow-shaped traffic) goes behind new flags into new
+files. Tracks send decision-log entries to the main session, which appends them; `docs/test-plan.md`
+gets one "M1 track A" and one "M1 track B" table. Track A edits SPEC §3–§5, track B §6–§7 and §9;
+§2.1 goes through the main session. Each new fuzz target adds 5 s to the gate.
+

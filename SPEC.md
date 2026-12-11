@@ -19,7 +19,7 @@ Use these words, and only these, in code, UI, docs and logs.
 - **Endpoint**: one IP address, v4 or v6; a node in the Graph pane (D12).
 - **Conversation**: all traffic between two endpoints, both directions; an edge in the Graph pane.
 - **Flow**: one bidirectional transport 5-tuple (protocol, endpoint:port ↔ endpoint:port) inside
-  a conversation.
+  a conversation, for the whole capture; side A sent its first packet (D31).
 - **Pulse**: the animated mark of one or more packets moving along an edge.
 - **Timeline**: the capture's time axis.
 - **Playhead**: the current time on the timeline.
@@ -73,8 +73,11 @@ Rules:
 - **Cost:** `Packets`, `Activity` and `ConversationActivity` cost time proportional to the packets
   in the window in M0. M1 track A makes them independent of capture size; the UI should still
   cache whole-capture results (the Timeline histogram) rather than ask every frame.
-- **Not yet in the contract:** flows and ports, filters, selection queries, export. Track A adds
-  them in M1/M2 as additions, recorded here.
+- **M1 additions (D61, D62):** tables as read-only views; flows; precomputed whole-capture
+  totals; `Pulses(w, slices)` replacing per-frame packet walks; `ParseFilter` and a filtered view;
+  a change counter; a caller-supplied cache (`OpenCache`) and an `Open` that never blocks on the
+  file. Signatures are recorded here when track A lands them.
+- **Not yet in the contract:** selection queries and export (M2).
 
 **Concurrency:** indexing runs on its own goroutines and reports progress; the UI goroutine never
 blocks on the engine. Panes fill in progressively while a capture is still indexing (D24).
@@ -84,8 +87,9 @@ caught, logged and shown in a dialog with the log path (D18).
 
 ## 3. Captures and decoding
 
-- **v1 inputs:** pcap and pcapng files, read in pure Go (`gopacket/pcapgo`). No live capture in
-  v1 (D8). The binary must not import `gopacket/pcap`, so Npcap is never needed (D13, D22).
+- **v1 inputs:** pcap and pcapng files, read by the engine's own pure-Go readers, which read only
+  each frame's headers (D30); `gopacket/pcapgo` is used only by `cmd/pmgen` and tests. No live
+  capture in v1 (D8). The binary must not import `gopacket/pcap`, so Npcap is never needed (D13, D22).
 - **Decoded layers:** Ethernet, IPv4, IPv6, TCP, UDP, ICMP/ICMPv6. Decoding follows each
   capture's link type, never an assumed Ethernet.
 - **Endpoints:** IP addresses only. Non-IP frames (ARP, LLDP, …) are counted in statistics but not
@@ -108,7 +112,11 @@ caught, logged and shown in a dialog with the log path (D18).
   profile.
 - **Progressive open** (D24): panes fill in as indexing proceeds, with a progress bar and cancel.
   Reopening a capture uses its cached index at once.
-- **Format:** versioned, internal, not a public interface. Designed in M1 track A.
+- **Format:** versioned, internal, not a public interface. 24 bytes per packet: time offset, frame
+  number, wire size, flow and direction (D32). Our own chunked files read with `ReadAt`, each
+  chunk sorted on its own and merged per query (D33). Details by M1 track A.
+- **Bounded tables** (D34): distinct endpoints, conversations and flows are capped; packets past
+  the cap are counted as untracked, not drawn.
 
 ## 5. Filter language (D13)
 
@@ -119,13 +127,17 @@ track A. PulseMap never compiles real BPF and never needs a library to filter.
 
 ## 6. Panes and layout
 
-- **Multi-view layout** (D7): every pane is equal and dockable. The user drags panes to split,
-  tab and rearrange them. Gio has no docking widget; we build one (M1 track B).
+- **Multi-view layout** (D7, D40): every pane is equal and dockable: a tree of splits with a tab
+  stack at each leaf, five drop zones when a tab is dragged, inside the main window only, one pane
+  of each kind. Gio has no docking widget; we build one (M1 track B).
+- **Window-wide bar** (D41): play, speed, clock, capture status, indexing progress and cancel.
+- **Command list** (D42): Ctrl+Shift+P lists every action with its shortcut; a button opens it.
+- **Open capture** (D59): Ctrl+O, the Windows file dialog.
 - **v1 panes** (D14):
   - **Graph**: endpoints and conversations, with pulses following the playhead.
   - **Matrix**: endpoint × endpoint activity.
   - **Lanes**: conversations over time, one row each.
-  - **Timeline**: activity over the whole capture, the playhead, play, pause, speed and seek.
+  - **Timeline**: activity over the whole capture and the playhead; seek by click or drag.
   - **Flows**: a sortable table of flows.
   - **Details**: whatever is selected.
 - **Selection and filter** are shared by every pane.
@@ -140,6 +152,8 @@ track A. PulseMap never compiles real BPF and never needs a library to filter.
 
 - Dark and light themes, following the Windows setting.
 - Colour-blind-safe palette; colour never carries meaning alone.
+- Accessible in v1 means (D43): the palette above, a second cue besides colour, full keyboard
+  control and readable contrast. No screen readers and no Windows contrast themes in v1.
 - Every action reachable from the keyboard.
 - Visual direction: **Observatory** (D52). Dark: blue-black with cool blue structure; light: pale
   blue-grey with navy. A warm playhead. Edges grow brighter and wider with their conversation's
@@ -228,6 +242,8 @@ track A. PulseMap never compiles real BPF and never needs a library to filter.
   saving and reset (D17), themes and keyboard (D16), the chosen visual direction, the full Graph
   pane, with a protocol legend and a second cue besides colour (D53), and groups that never talk
   to each other packed side by side (D53).
+- Round M1-1 (D30–D34, D40–D43, D59–D64) adds to M1: our own readers, "Open capture", placeholder
+  panes for M2's four panes, the window-wide bar and the command list.
 - Landing order: track A's query API lands before track B wires panes to it; until then track B
   works against the M0 contract with in-memory data.
 - Ownership and landing (D58): shared files (`go.mod`, `go.sum`, `.github/`, `scripts/`) are the
