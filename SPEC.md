@@ -247,9 +247,11 @@ dir       = "src" | "dst"
   labels only where they collide with nothing; inactive edges fade with density; unconnected
   groups packed in rows; a pulse shape per protocol (D74: TCP circle, UDP square, ICMP diamond,
   other triangle, 3.5 dp with halo) and a legend. In detail:
-  - The tables are counted off the frame, at most twice a second while indexing. The 1,000
-    busiest endpoints by bytes are drawn (N, spike S13); a note in the top left counts the rest,
+  - The tables are counted off the frame, at most twice a second while indexing. The 500 busiest
+    endpoints by bytes are drawn (N, D44, spike S13); a note in the top left counts the rest,
     "+k more endpoints, not drawn". An edge is drawn when both its endpoints are.
+  - At most 2,000 pulses are drawn per frame (D44); beyond that the packets in the pulse window
+    are sampled evenly. Every pulse keeps D74's halo. The frame's budget is CPU + GPU <= 16.7 ms.
   - The layout runs on its own goroutine and publishes positions about every 15 ms; drawn
     positions ease towards them, so merging or repacked groups move. The packing follows the
     pane's shape when it changes by more than 10 %.

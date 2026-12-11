@@ -92,11 +92,11 @@ type graphData struct {
 	layout    layoutGraph
 }
 
-// drawnMost is how many endpoints are drawn, busiest first (D71; spike S13). Tests lower it.
-var drawnMost = 1000
+// drawnMost is how many endpoints are drawn, busiest first (D71, D44; spike S13). Tests lower it.
+var drawnMost = 500
 
 const (
-	maxPulses    = 4000 // per frame; more are sampled (SPEC §6)
+	maxPulses    = 2000 // per frame; more are sampled (D44, SPEC §6)
 	pulseRadius  = 3.5  // dp (D74)
 	labelMost    = 200  // address labels per frame, busiest first, where they fit
 	refreshEvery = 500 * time.Millisecond
