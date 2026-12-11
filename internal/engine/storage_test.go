@@ -109,3 +109,50 @@ func TestRecordsRoundTrip(t *testing.T) {
 		t.Fatalf("round trip: %+v", got)
 	}
 }
+
+// A filtered view's activity is exact before its pass, while it runs and after (D65, D67).
+func TestFilteredActivityAcrossChunks(t *testing.T) {
+	b, _, _ := shuffledCapture(t, 3*chunkLen+777, 40*time.Millisecond)
+	c := openBytes(t, b)
+	f, err := ParseFilter("src host 192.0.2.3 or (udp and dst port 53 and src 192.0.2.5)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	v := c.Filter(f)
+	span := v.Span()
+	want := func(w Window, n int) []Bucket {
+		out := make([]Bucket, n)
+		v.Packets(w, func(p Packet) bool {
+			b := &out[slice(w, n, int64(p.Offset))]
+			b.Packets++
+			b.Bytes += int64(p.Size)
+			return true
+		})
+		return out
+	}
+	check := func(when string) {
+		for _, w := range []Window{span, {span.Start + 999, span.End - 54321}} {
+			got, exp := v.Activity(w, 61), want(w, 61)
+			for i := range got {
+				if got[i] != exp[i] {
+					t.Fatalf("%s: window %+v bucket %d = %+v, want %+v", when, w, i, got[i], exp[i])
+				}
+			}
+		}
+	}
+	check("before the pass")
+	for !v.Progress().Done {
+		time.Sleep(time.Millisecond)
+	}
+	if p := v.Progress(); p.BytesRead != p.TotalBytes {
+		t.Fatalf("pass done at %+v", p)
+	}
+	check("after the pass")
+	var n int64
+	for _, a := range v.FlowActivity(span) {
+		n += a.Packets
+	}
+	if total := want(span, 1)[0].Packets; n != total || n == 0 || n == c.Stats().IP {
+		t.Fatalf("filtered flow totals %d, packets %d of %d", n, total, c.Stats().IP)
+	}
+}

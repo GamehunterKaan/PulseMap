@@ -3,7 +3,6 @@ package engine
 import (
 	"bytes"
 	"encoding/binary"
-	"errors"
 	"io"
 	"sync"
 	"testing"
@@ -186,21 +185,15 @@ func TestCancelKeepsWhatIsIndexed(t *testing.T) {
 	}
 }
 
-func TestParseFilterIsNotBuiltYet(t *testing.T) {
-	_, err := ParseFilter("host 10.0.0.1")
-	var fe *FilterError
-	if !errors.As(err, &fe) || fe.End != len("host 10.0.0.1") {
-		t.Fatalf("err = %v, want a *FilterError over the whole expression", err)
-	}
+func TestFilteredView(t *testing.T) {
 	c := openBytes(t, flowCapture(t))
 	if c.Filter(nil) != c.View {
 		t.Fatal("Filter(nil) must be the capture's own view")
 	}
-}
-
-func TestFilteredView(t *testing.T) {
-	c := openBytes(t, flowCapture(t))
-	tcpTo80 := &Filter{match: func(k packetKey) bool { return k.ipProto == 6 && k.dport == 80 }}
+	tcpTo80, err := ParseFilter("tcp dst port 80")
+	if err != nil {
+		t.Fatal(err)
+	}
 	v := c.Filter(tcpTo80)
 	var frames []uint64
 	v.Packets(v.Span(), func(p Packet) bool { frames = append(frames, p.Frame); return true })

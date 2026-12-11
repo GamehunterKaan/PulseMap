@@ -125,8 +125,8 @@ type Capture struct {
 // Queries never return errors: a failed read sets Progress().Err and the query returns what it
 // could read.
 type View struct {
-	x *index
-	f *Filter
+	x   *index
+	sel *selection // nil: unfiltered
 }
 
 // Open checks that path is a pcap or pcapng file and starts indexing it in the background. It
@@ -221,16 +221,31 @@ func (c *Capture) Start() time.Time {
 }
 
 // Filter returns a view whose queries count only the packets f matches. A nil f gives the
-// capture's own view.
+// capture's own view. Each call starts the view's background pass (D67), which runs until it
+// has caught up with a finished index or the capture closes: call it once per filter, not per
+// frame.
 func (c *Capture) Filter(f *Filter) *View {
 	if f == nil {
 		return c.View
 	}
-	return &View{x: c.x, f: f}
+	s := &selection{f: f}
+	go s.run(c.x)
+	return &View{x: c.x, sel: s}
 }
 
-// Progress reports indexing (and, for a filtered view, filtering).
-func (v *View) Progress() Progress { return v.x.Progress() }
+// Progress reports indexing; for a filtered view, its pass: BytesRead and TotalBytes are then
+// index bytes passed of index bytes so far, and Done means the pass has caught up with a
+// finished index.
+func (v *View) Progress() Progress {
+	p := v.x.Progress()
+	if s := v.sel; s != nil {
+		v.x.mu.RLock()
+		p.TotalBytes = v.x.fileEnd + int64(len(v.x.tail))*recordSize
+		v.x.mu.RUnlock()
+		p.BytesRead, p.Done = s.passed.Load()*recordSize, s.finished.Load()
+	}
+	return p
+}
 
 func (x *index) Progress() Progress {
 	x.mu.RLock()
@@ -282,7 +297,7 @@ func (v *View) Packets(w Window, fn func(Packet) bool) {
 	x := v.x
 	x.mu.RLock()
 	defer x.mu.RUnlock()
-	x.ordered(w, v.f, func(r record) bool { return fn(x.packet(r)) })
+	x.ordered(w, v.sel.of(x), func(r record) bool { return fn(x.packet(r)) })
 }
 
 // Activity splits w into n equal buckets and counts the packets and bytes in each.
@@ -294,7 +309,7 @@ func (v *View) Activity(w Window, n int) []Bucket {
 	x := v.x
 	x.mu.RLock()
 	defer x.mu.RUnlock()
-	x.activity(w, v.f, out)
+	x.activity(w, v.sel.of(x), v.sel.filtered, out)
 	return out
 }
 
@@ -305,7 +320,7 @@ func (v *View) ConversationActivity(w Window) []ConversationActivity {
 	x.mu.RLock()
 	defer x.mu.RUnlock()
 	acc := make([]Bucket, len(x.convs))
-	x.perFlow(w, v.f, func(f uint32, b Bucket) {
+	x.perFlow(w, v.sel.of(x), func(f uint32, b Bucket) {
 		a := &acc[x.flows[f].Conv]
 		a.Packets += b.Packets
 		a.Bytes += b.Bytes
@@ -326,7 +341,7 @@ func (v *View) FlowActivity(w Window) []FlowActivity {
 	x.mu.RLock()
 	defer x.mu.RUnlock()
 	acc := make([]Bucket, len(x.flows))
-	x.perFlow(w, v.f, func(f uint32, b Bucket) {
+	x.perFlow(w, v.sel.of(x), func(f uint32, b Bucket) {
 		acc[f].Packets += b.Packets
 		acc[f].Bytes += b.Bytes
 	})
@@ -349,7 +364,7 @@ func (v *View) Pulses(w Window, slices int) []Pulse {
 	x := v.x
 	x.mu.RLock()
 	defer x.mu.RUnlock()
-	return x.pulses(w, slices, v.f)
+	return x.pulses(w, slices, v.sel.of(x))
 }
 
 // slice is the index of the slice of w, split into n, that holds off. In float64: off×n
