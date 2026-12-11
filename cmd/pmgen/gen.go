@@ -20,6 +20,7 @@ type options struct {
 	NonIP     float64 // share of frames that are ARP
 	Malformed float64 // share of frames that are damaged on purpose
 	Flows     int     // if > 0, IP packets belong to this many long-lived flows (D31); else each gets a random source port
+	Network   bool    // network-shaped traffic among Hosts endpoints (D76); Flows is then unused
 }
 
 // manifest is the truth about a generated capture; engine tests compare against it.
@@ -71,8 +72,12 @@ func generate(w packetWriter, o options) (manifest, error) {
 		}
 		return 1
 	}
+	var net *network
+	if o.Network {
+		net = newNetwork(r, o.Hosts, o.IPv6)
+	}
 	var flows []genFlow
-	for i := 0; i < o.Flows; i++ {
+	for i := 0; i < o.Flows && net == nil; i++ {
 		a, b := pick(), pick()
 		if a == b {
 			b = (b + 1) % o.Hosts
@@ -105,7 +110,9 @@ func generate(w packetWriter, o options) (manifest, error) {
 			m.Malformed[kind]++
 		default:
 			var f genFlow
-			if len(flows) > 0 { // a few busy flows, a long tail; either direction
+			if net != nil {
+				f = net.next()
+			} else if len(flows) > 0 { // a few busy flows, a long tail; either direction
 				f = flows[int(float64(len(flows))*math.Pow(r.Float64(), 2.5))]
 				if r.Float64() < 0.5 {
 					f.src, f.dst, f.sport, f.dport = f.dst, f.src, f.dport, f.sport

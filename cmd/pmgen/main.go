@@ -1,7 +1,9 @@
 // Command pmgen generates synthetic captures for tests and measurements (SPEC §14 M0).
-// Output is deterministic for a given set of flags.
+// Output is deterministic for a given set of flags. By default hosts talk at random; -network
+// shapes the traffic like a network (D76): subnets of clients, a few servers, scans and noise.
 //
 //	pmgen -o testdata/small.pcapng -n 500 -manifest
+//	pmgen -o medium.pcapng -network -hosts 480 -n 100000 -rate 1000 -manifest
 package main
 
 import (
@@ -27,9 +29,10 @@ func main() {
 	flag.Float64Var(&o.NonIP, "nonip", 0.02, "share of frames that are ARP")
 	flag.Float64Var(&o.Malformed, "malformed", 0, "share of frames damaged on purpose")
 	flag.IntVar(&o.Flows, "flows", 0, "if > 0, IP packets belong to this many long-lived flows; else one source port per packet")
+	flag.BoolVar(&o.Network, "network", false, "network-shaped traffic: -hosts clients and servers in subnets, scans, noise; not with -flows")
 	writeManifest := flag.Bool("manifest", false, "also write <output>.json with the expected counts")
 	flag.Parse()
-	if *out == "" || o.Packets < 0 || o.Hosts < 2 || o.Rate <= 0 || o.Flows < 0 {
+	if *out == "" || o.Packets < 0 || o.Hosts < 2 || o.Rate <= 0 || o.Flows < 0 || (o.Network && (o.Hosts < 8 || o.Flows > 0)) {
 		flag.Usage()
 		os.Exit(2)
 	}

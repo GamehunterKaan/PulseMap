@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"fmt"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"testing"
@@ -18,11 +19,15 @@ func TestRoundTrip(t *testing.T) {
 			roundTrip(t, o, ext)
 		}
 	}
+	o := options{Packets: 3000, Hosts: 120, Seed: 9, Rate: 500, IPv6: 0.3, NonIP: 0.02, Malformed: 0.03, Network: true}
+	for _, ext := range []string{".pcap", ".pcapng"} {
+		roundTrip(t, o, ext)
+	}
 }
 
 func roundTrip(t *testing.T, o options, ext string) {
 	{
-		t.Run(fmt.Sprintf("%s flows=%d", ext, o.Flows), func(t *testing.T) {
+		t.Run(fmt.Sprintf("%s flows=%d network=%v", ext, o.Flows, o.Network), func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "gen"+ext)
 			m, err := write(path, o)
 			if err != nil {
@@ -62,18 +67,71 @@ func roundTrip(t *testing.T, o options, ext string) {
 }
 
 func TestDeterministic(t *testing.T) {
-	o := options{Packets: 300, Hosts: 10, Seed: 3, Rate: 100, IPv6: 0.5, NonIP: 0.1, Malformed: 0.1}
-	dir := t.TempDir()
-	a, b := filepath.Join(dir, "a.pcapng"), filepath.Join(dir, "b.pcapng")
-	if _, err := write(a, o); err != nil {
+	for _, network := range []bool{false, true} {
+		o := options{Packets: 300, Hosts: 10, Seed: 3, Rate: 100, IPv6: 0.5, NonIP: 0.1, Malformed: 0.1, Network: network}
+		dir := t.TempDir()
+		a, b := filepath.Join(dir, "a.pcapng"), filepath.Join(dir, "b.pcapng")
+		if _, err := write(a, o); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := write(b, o); err != nil {
+			t.Fatal(err)
+		}
+		ba, _ := os.ReadFile(a)
+		bb, _ := os.ReadFile(b)
+		if !bytes.Equal(ba, bb) {
+			t.Fatalf("network=%v: same options gave different bytes", network)
+		}
+	}
+}
+
+// The -network mode looks like a network (D76): about -hosts endpoints, most traffic to and from
+// the servers, most hosts with at most 10 partners, and a scanner touching hundreds.
+func TestNetworkShape(t *testing.T) {
+	const hosts = 480
+	path := filepath.Join(t.TempDir(), "net.pcapng")
+	if _, err := write(path, options{Packets: 50000, Hosts: hosts, Seed: 1, Rate: 1000, IPv6: 0.2, Network: true}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := write(b, o); err != nil {
+	c, err := engine.Open(path)
+	if err != nil {
 		t.Fatal(err)
 	}
-	ba, _ := os.ReadFile(a)
-	bb, _ := os.ReadFile(b)
-	if !bytes.Equal(ba, bb) {
-		t.Fatal("same options gave different bytes")
+	defer c.Close()
+	c.Wait()
+	eps, convs := c.Endpoints(), c.Conversations()
+	if len(eps) < hosts || len(eps) > hosts*11/10 {
+		t.Fatalf("%d endpoints for -hosts %d", len(eps), hosts)
+	}
+	servers := netip.MustParsePrefix("10.0.0.0/24")
+	servers6 := netip.MustParsePrefix("fd00::/64")
+	isServer := func(id engine.EndpointID) bool {
+		a := eps[id].Addr
+		return servers.Contains(a) || servers6.Contains(a)
+	}
+	var toServers, all int64
+	for _, a := range c.ConversationActivity(c.Span()) {
+		all += a.Packets
+		if cv := convs[a.Conv]; isServer(cv.A) || isServer(cv.B) {
+			toServers += a.Packets
+		}
+	}
+	if toServers*2 < all {
+		t.Errorf("%d of %d packets to or from servers, want most", toServers, all)
+	}
+	degree := make([]int, len(eps))
+	for _, cv := range convs {
+		degree[cv.A]++
+		degree[cv.B]++
+	}
+	few, most := 0, 0
+	for id, d := range degree {
+		if !isServer(engine.EndpointID(id)) && d <= 10 {
+			few++
+		}
+		most = max(most, d)
+	}
+	if few*10 < len(eps)*8 || most < 200 {
+		t.Errorf("%d of %d endpoints have at most 10 partners (want 80%%), the most has %d (want a scanner, 200+)", few, len(eps), most)
 	}
 }

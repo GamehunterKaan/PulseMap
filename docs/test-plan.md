@@ -58,6 +58,7 @@ Venue in bold is where the test *must* pass; others are optional confirmations.
 | Table caps: packets past a cap counted as untracked, the stats invariant holds (`TestTableCaps`) | D34 | **LOCAL**; CI |
 | Filter language: matches, errors with positions, length and depth bounds; a filtered view's queries mask by its flow set (`TestFilter*`, `TestFilteredView`) | D13, D67, SPEC §5 | **LOCAL**; CI |
 | Fuzz smoke: pcap reader, pcapng reader, `Open`, index meta reader, filter parser (`FuzzReadPcap`, `FuzzReadPcapng`, `FuzzOpen`, `FuzzReadMeta`, `FuzzParseFilter`; short, in the gate) | D25, D66, D67 | **LOCAL**; CI |
+| `pmgen -network`: the engine reads back what the manifest says, same seed gives the same bytes, and the traffic is network-shaped: about `-hosts` endpoints, most packets to or from servers, 80 % of hosts with at most 10 partners, a scanner touching 200+ (`TestRoundTrip`, `TestDeterministic`, `TestNetworkShape`); the default mode's bytes are unchanged | D76, D64 | **LOCAL**; CI |
 | Query costs on a 100M-packet index, cold and warm block cache (S10) | D65 | **LOCAL** (one-off, recorded) |
 | Indexing speed on a 2M-packet capture with many flows (S11) | D15, D30 | **LOCAL** (one-off, recorded) |
 | Filter pass speed on a cached 2M-packet index (S12) | D67 | **LOCAL** (one-off, recorded) |
