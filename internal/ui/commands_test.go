@@ -1,0 +1,131 @@
+package ui
+
+import (
+	"image"
+	"testing"
+	"time"
+
+	"gioui.org/io/key"
+)
+
+// press queues a key press and release and draws the frames that handle them.
+func (h *harness) press(name key.Name, mods key.Modifiers) {
+	h.r.Queue(key.Event{Name: name, Modifiers: mods, State: key.Press})
+	h.frame()
+	h.r.Queue(key.Event{Name: name, Modifiers: mods, State: key.Release})
+	h.frame()
+}
+
+// typeText types s at the end of the command list's search box, which has focus.
+func (h *harness) typeText(s string) {
+	for _, r := range s {
+		n := h.v.palette.editor.Len()
+		h.r.Queue(key.EditEvent{Range: key.Range{Start: n, End: n}, Text: string(r)})
+		h.frame()
+	}
+	h.frame()
+}
+
+func TestCommandListRunsACommand(t *testing.T) {
+	h := newHarness(t, DarkPalette, "../../testdata/small.pcap", image.Pt(800, 500), 0.5)
+	h.v.dock.Close(PaneGraph)
+	h.frame()
+	h.press("P", key.ModShortcut|key.ModShift)
+	if !h.v.palette.open {
+		t.Fatal("Ctrl+Shift+P didn't open the command list")
+	}
+	h.typeText("reset lay")
+	if got := len(h.v.palette.rows); got != 1 || h.v.commands[h.v.palette.rows[0]].title != "Reset layout" {
+		t.Fatalf("rows for %q: %d", h.v.palette.editor.Text(), got)
+	}
+	h.press(key.NameReturn, 0)
+	if h.v.palette.open || !h.v.dock.Open(PaneGraph) {
+		t.Fatalf("Enter didn't run Reset layout: open %v, %s", h.v.palette.open, str(h.v.dock.Root))
+	}
+}
+
+// While the list is open, typed keys go to its search box, not to the window's shortcuts.
+func TestCommandListTakesTheKeys(t *testing.T) {
+	h := newHarness(t, DarkPalette, "../../testdata/small.pcap", image.Pt(800, 500), 0.5)
+	h.press("P", key.ModShortcut|key.ModShift)
+	h.press(key.NameSpace, 0)
+	h.typeText("show ")
+	if h.v.playing {
+		t.Fatal("Space toggled playback while the command list was open")
+	}
+	h.press(key.NameDownArrow, 0)
+	h.press(key.NameDownArrow, 0)
+	h.press(key.NameUpArrow, 0)
+	if h.v.palette.sel != 1 {
+		t.Fatalf("selection %d after ↓↓↑", h.v.palette.sel)
+	}
+	h.press(key.NameEscape, 0)
+	if h.v.palette.open {
+		t.Fatal("Escape didn't close the command list")
+	}
+	h.press(key.NameSpace, 0)
+	if !h.v.playing {
+		t.Fatal("Space doesn't play once the list is closed")
+	}
+}
+
+// Every command with a shortcut is listed with it, and no two commands share a key.
+func TestCommandShortcutsAreUnique(t *testing.T) {
+	v := NewView(NewTheme(DarkPalette))
+	seen := map[string]string{}
+	for _, c := range v.commands {
+		for _, f := range c.keys {
+			k := shortcutText(f)
+			if other, dup := seen[k]; dup {
+				t.Errorf("%s is the key of both %q and %q", k, other, c.title)
+			}
+			seen[k] = c.title
+		}
+	}
+	if seen["Ctrl+O"] != "Open capture…" || seen["Ctrl+Shift+P"] != "Show all commands" {
+		t.Fatal(seen)
+	}
+}
+
+// Opening off the frame: the result arrives on a later frame and wakes the window.
+func TestOpenAsync(t *testing.T) {
+	h := newHarness(t, DarkPalette, "", image.Pt(800, 500), 0)
+	woke := make(chan struct{}, 4)
+	h.v.wake = func() { woke <- struct{}{} }
+	h.v.openAsync("../../testdata/small.pcapng")
+	if s, _ := h.v.status(); s != "Opening small.pcapng…" {
+		t.Fatal(s)
+	}
+	select {
+	case <-woke:
+	case <-time.After(5 * time.Second):
+		t.Fatal("never woke the window")
+	}
+	h.frame()
+	if h.v.capture == nil || h.v.Title() != "small.pcapng — PulseMap" {
+		t.Fatalf("capture %v title %q", h.v.capture, h.v.Title())
+	}
+	h.v.openAsync("../../testdata/missing.pcap")
+	<-woke
+	h.frame()
+	if s, r := h.v.status(); r != roleWarning || h.v.name != "small.pcapng" {
+		t.Fatalf("a failed open should keep the capture and warn: %q", s)
+	}
+}
+
+// TestRenderCommandList: the list open over the window, searched for "pane", second row chosen;
+// and the window with no capture.
+func TestRenderCommandListAndNoCapture(t *testing.T) {
+	for _, p := range palettes {
+		t.Run(p.Name, func(t *testing.T) {
+			h := newHarness(t, p, "../../testdata/small.pcap", image.Pt(800, 500), 0.5)
+			h.press("P", key.ModShortcut|key.ModShift)
+			h.typeText("pane")
+			h.press(key.NameDownArrow, 0)
+			checkRender(t, "command_list", p, h.screenshot())
+
+			h = newHarness(t, p, "", image.Pt(800, 500), 0)
+			checkRender(t, "no_capture", p, h.screenshot())
+		})
+	}
+}

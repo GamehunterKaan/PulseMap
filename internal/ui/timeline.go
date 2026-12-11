@@ -12,17 +12,14 @@ import (
 	"gioui.org/op/clip"
 	"gioui.org/op/paint"
 	"gioui.org/unit"
-	"gioui.org/widget"
-	"gioui.org/widget/material"
 
 	"github.com/GamehunterKaan/PulseMap/internal/engine"
 )
 
-// Timeline is the Timeline pane: transport controls, activity over the whole capture and the
-// playhead, which a click or drag moves (SPEC §6).
+// Timeline is the Timeline pane: activity over the whole capture and the playhead, which a
+// click or drag moves (SPEC §6). Playback controls are in the window-wide bar (D41).
 type Timeline struct {
-	play, slower, faster widget.Clickable
-	seek                 struct{} // pointer tag for the histogram
+	seek struct{} // pointer tag for the histogram
 
 	hist    []engine.Bucket
 	histKey struct {
@@ -32,80 +29,15 @@ type Timeline struct {
 	}
 }
 
-func (t *Timeline) Layout(gtx layout.Context, th *Theme, v *View) layout.Dimensions {
+func (t *Timeline) Layout(gtx layout.Context, th *Theme, v *player) layout.Dimensions {
 	size := gtx.Constraints.Max
 	fillRect(gtx.Ops, image.Rectangle{Max: size}, th.Surface)
-	for t.play.Clicked(gtx) {
-		v.togglePlay()
-	}
-	for t.slower.Clicked(gtx) {
-		v.changeSpeed(-1)
-	}
-	for t.faster.Clicked(gtx) {
-		v.changeSpeed(+1)
-	}
-	inset := layout.UniformInset(unit.Dp(8))
-	return inset.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions { return t.controls(gtx, th, v) }),
-			layout.Rigid(layout.Spacer{Height: unit.Dp(6)}.Layout),
-			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions { return t.histogram(gtx, th, v) }),
-		)
+	return layout.UniformInset(unit.Dp(8)).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		return t.histogram(gtx, th, v)
 	})
 }
 
-func (t *Timeline) controls(gtx layout.Context, th *Theme, v *View) layout.Dimensions {
-	button := func(c *widget.Clickable, label string) layout.FlexChild {
-		return layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			b := material.Button(th.M, c, label)
-			b.Background, b.Color = th.Divider, th.Text
-			b.TextSize = unit.Sp(13)
-			b.Inset = layout.Inset{Top: 4, Bottom: 4, Left: 10, Right: 10}
-			return layout.Inset{Right: unit.Dp(6)}.Layout(gtx, b.Layout)
-		})
-	}
-	playLabel := "Play"
-	if v.playing {
-		playLabel = "Pause"
-	}
-	text := func(s string, muted bool) layout.FlexChild {
-		return layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			l := material.Label(th.M, unit.Sp(13), s)
-			l.Color = th.Text
-			if muted {
-				l.Color = th.TextMuted
-			}
-			return layout.Inset{Right: unit.Dp(16)}.Layout(gtx, l.Layout)
-		})
-	}
-	status := "No capture"
-	clock := ""
-	if c := v.capture; c != nil {
-		s, p := c.Stats(), c.Progress()
-		span := c.Span()
-		clock = fmt.Sprintf("%s / %s", formatOffset(v.playhead-span.Start), formatOffset(span.End-span.Start))
-		status = fmt.Sprintf("%d packets · %d endpoints · %d conversations", s.IP, len(c.Endpoints()), len(c.Conversations()))
-		if m := s.MalformedTotal(); m > 0 {
-			status += fmt.Sprintf(" · %d malformed", m)
-		}
-		if !p.Done && p.TotalBytes > 0 {
-			status += fmt.Sprintf(" · indexing %d%%", p.BytesRead*100/p.TotalBytes)
-		}
-		if s.Damaged {
-			status += " · file ends in a damaged record"
-		}
-	}
-	return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
-		button(&t.play, playLabel),
-		button(&t.slower, "−"),
-		text(fmt.Sprintf("%g×", v.speed()), false),
-		button(&t.faster, "+"),
-		text(clock, false),
-		text(status, true),
-	)
-}
-
-func (t *Timeline) histogram(gtx layout.Context, th *Theme, v *View) layout.Dimensions {
+func (t *Timeline) histogram(gtx layout.Context, th *Theme, v *player) layout.Dimensions {
 	size := gtx.Constraints.Max
 	r := image.Rectangle{Max: size}
 	fillRect(gtx.Ops, r, th.Background)

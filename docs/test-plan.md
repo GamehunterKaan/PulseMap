@@ -52,4 +52,8 @@ Venue in bold is where the test *must* pass; others are optional confirmations.
 | Dock model: moving a pane to each of the five zones, closing, reopening at its default place, reset, the no-op drops, and 500 random moves keeping one of each pane and no empty stack (`TestDock*`) | D40, SPEC §6 | **LOCAL**; CI |
 | Docking through the window with synthetic input (`input.Router`): a tab dragged onto another stack's zone moves its pane, a splitter drag sets the split, Escape cancels a drag, a click selects a tab (`TestDockDragMovesPane`, `TestRenderPlaceholderAndEmpty`) | D40, S15 | **LOCAL**; CI |
 | Headless render check, dark and light: default layout with a capture, a drag over a drop zone, a placeholder pane, every pane closed | D20, D40 | **LOCAL**, **CI** |
+| Command list: Ctrl+Shift+P opens it, typed words filter, ↑ ↓ choose, Enter runs, Escape closes; Space typed into it doesn't reach playback; no two commands share a shortcut (`TestCommand*`) | D42 | **LOCAL**; CI |
+| Opening off the frame: the result arrives on a later frame and wakes the window; a failed open keeps the capture and warns in the bar (`TestOpenAsync`) | D59, D62 | **LOCAL**; CI |
+| Headless render check, dark and light: the bar with a capture, the command list open, the window with no capture | D41, D42 | **LOCAL**, **CI** |
 | Docking by hand: drag tabs between stacks and to each zone, splitters, close with ×, outside-the-window release cancels | D40 | **HW** |
+| By hand: the bar's buttons, Cancel while a large capture indexes, the command list with the mouse, Ctrl+O's dialog (owned by the window, cancel and open) | D41, D42, D59 | **HW** |

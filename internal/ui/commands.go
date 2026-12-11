@@ -1,0 +1,316 @@
+package ui
+
+import (
+	"image"
+	"strings"
+
+	"gioui.org/io/event"
+	"gioui.org/io/key"
+	"gioui.org/io/pointer"
+	"gioui.org/layout"
+	"gioui.org/op"
+	"gioui.org/op/clip"
+	"gioui.org/unit"
+	"gioui.org/widget"
+	"gioui.org/widget/material"
+)
+
+// command is one action. Every action the window offers is in View.commands: the command list
+// shows them all with their shortcuts (D42), and the shortcuts are dispatched from the same
+// table, so a key can't do something the list doesn't show.
+type command struct {
+	title string
+	keys  []key.Filter // the first is shown in the list
+	run   func()
+	ok    func() bool // nil: always available
+}
+
+func (c *command) available() bool { return c.ok == nil || c.ok() }
+
+func (v *View) buildCommands() []command {
+	hasCapture := func() bool { return v.capture != nil }
+	ctrl := key.ModShortcut
+	cmds := []command{
+		{title: "Show all commands", keys: []key.Filter{{Name: "P", Required: ctrl | key.ModShift}}, run: v.palette.show},
+		{title: "Open capture…", keys: []key.Filter{{Name: "O", Required: ctrl}}, run: v.chooseCapture},
+		{title: "Play or pause", keys: []key.Filter{{Name: key.NameSpace}}, run: v.togglePlay, ok: hasCapture},
+		{title: "Faster", keys: []key.Filter{{Name: "+", Optional: key.ModShift}, {Name: "=", Optional: key.ModShift}}, run: func() { v.changeSpeed(+1) }},
+		{title: "Slower", keys: []key.Filter{{Name: "-"}}, run: func() { v.changeSpeed(-1) }},
+		{title: "Go to start", keys: []key.Filter{{Name: key.NameHome}}, run: func() { v.seek(v.capture.Span().Start) }, ok: hasCapture},
+		{title: "Go to end", keys: []key.Filter{{Name: key.NameEnd}}, run: func() { v.seek(v.capture.Span().End) }, ok: hasCapture},
+		{title: "Step back", keys: []key.Filter{{Name: key.NameLeftArrow}}, run: func() { v.step(-1) }, ok: hasCapture},
+		{title: "Step forward", keys: []key.Filter{{Name: key.NameRightArrow}}, run: func() { v.step(+1) }, ok: hasCapture},
+		{title: "Cancel indexing", run: v.cancelIndexing, ok: v.indexing},
+	}
+	for _, k := range paneKinds {
+		cmds = append(cmds, command{title: "Show " + k.Title() + " pane", run: func() { v.dock.Show(k) }})
+	}
+	for _, k := range paneKinds {
+		cmds = append(cmds, command{title: "Close " + k.Title() + " pane", run: func() { v.dock.Close(k) }, ok: func() bool { return v.dock.Open(k) }})
+	}
+	cmds = append(cmds, command{title: "Reset layout", run: func() { v.dock.Reset() }})
+	return cmds
+}
+
+// shortcuts runs the command whose key was pressed.
+func (v *View) shortcuts(gtx layout.Context) {
+	var filters []event.Filter
+	for _, c := range v.commands {
+		for _, f := range c.keys {
+			filters = append(filters, f)
+		}
+	}
+	for {
+		ev, ok := gtx.Event(filters...)
+		if !ok {
+			return
+		}
+		e, ok := ev.(key.Event)
+		if !ok || e.State != key.Press {
+			continue
+		}
+		if c := v.commandFor(e); c != nil && c.available() {
+			c.run()
+		}
+	}
+}
+
+func (v *View) commandFor(e key.Event) *command {
+	for i := range v.commands {
+		for _, f := range v.commands[i].keys {
+			if f.Name == e.Name && e.Modifiers&^f.Optional == f.Required {
+				return &v.commands[i]
+			}
+		}
+	}
+	return nil
+}
+
+// shortcutText writes a key filter the way Windows menus do: Ctrl+Shift+P.
+func shortcutText(f key.Filter) string {
+	var b strings.Builder
+	if f.Required.Contain(key.ModShortcut) {
+		b.WriteString("Ctrl+")
+	}
+	if f.Required.Contain(key.ModAlt) {
+		b.WriteString("Alt+")
+	}
+	if f.Required.Contain(key.ModShift) {
+		b.WriteString("Shift+")
+	}
+	switch f.Name {
+	case key.NameLeftArrow:
+		b.WriteString("←")
+	case key.NameRightArrow:
+		b.WriteString("→")
+	case key.NameUpArrow:
+		b.WriteString("↑")
+	case key.NameDownArrow:
+		b.WriteString("↓")
+	case "-":
+		b.WriteString("−")
+	default:
+		b.WriteString(string(f.Name))
+	}
+	return b.String()
+}
+
+// palette is the command list (D42): a search box over every available command, each with its
+// shortcut. ↑ and ↓ choose, Enter runs, Escape or a click outside closes.
+type palette struct {
+	open, focus bool
+	editor      widget.Editor
+	list        widget.List
+	rows        []int // indices into View.commands that match the search
+	sel         int
+	clicks      []widget.Clickable
+	scrim       struct{}
+}
+
+func (p *palette) show() {
+	p.open, p.focus, p.sel = true, true, 0
+	p.editor.SetText("")
+}
+
+// filter keeps the available commands whose title holds every word of the search, any case.
+func (p *palette) filter(cmds []command) {
+	words := strings.Fields(strings.ToLower(p.editor.Text()))
+	p.rows = p.rows[:0]
+next:
+	for i := range cmds {
+		if !cmds[i].available() || i == 0 { // "Show all commands" is where we are
+			continue
+		}
+		t := strings.ToLower(cmds[i].title)
+		for _, w := range words {
+			if !strings.Contains(t, w) {
+				continue next
+			}
+		}
+		p.rows = append(p.rows, i)
+	}
+	p.sel = min(max(p.sel, 0), max(len(p.rows)-1, 0))
+}
+
+func (p *palette) run(v *View, row int) {
+	p.open = false
+	if row >= 0 && row < len(p.rows) {
+		v.commands[p.rows[row]].run()
+	}
+}
+
+const paletteRows = 12
+
+func (p *palette) Layout(gtx layout.Context, th *Theme, v *View) {
+	size := gtx.Constraints.Max
+	if p.focus {
+		gtx.Execute(key.FocusCmd{Tag: &p.editor})
+		p.focus = false
+	}
+	p.editor.SingleLine, p.editor.Submit = true, true
+
+	// Keys: the editor has focus, so these filters name it.
+	for {
+		ev, ok := gtx.Event(
+			key.Filter{Focus: &p.editor, Name: key.NameUpArrow},
+			key.Filter{Focus: &p.editor, Name: key.NameDownArrow},
+			key.Filter{Name: key.NameEscape},
+		)
+		if !ok {
+			break
+		}
+		e, ok := ev.(key.Event)
+		if !ok || e.State != key.Press {
+			continue
+		}
+		switch e.Name {
+		case key.NameUpArrow:
+			p.sel--
+		case key.NameDownArrow:
+			p.sel++
+		case key.NameEscape:
+			p.open = false
+			return
+		}
+	}
+	for {
+		ev, ok := p.editor.Update(gtx)
+		if !ok {
+			break
+		}
+		switch ev.(type) {
+		case widget.ChangeEvent:
+			p.sel = 0
+		case widget.SubmitEvent:
+			p.filter(v.commands)
+			p.run(v, p.sel)
+			return
+		}
+	}
+	p.filter(v.commands)
+
+	// A scrim over the window: a press outside the list closes it.
+	paintScrim := withAlpha(th.Background, 140)
+	fillRect(gtx.Ops, image.Rectangle{Max: size}, paintScrim)
+	area := clip.Rect(image.Rectangle{Max: size}).Push(gtx.Ops)
+	event.Op(gtx.Ops, &p.scrim)
+	area.Pop()
+	for {
+		ev, ok := gtx.Event(pointer.Filter{Target: &p.scrim, Kinds: pointer.Press})
+		if !ok {
+			break
+		}
+		if _, ok := ev.(pointer.Event); ok {
+			p.open = false
+		}
+	}
+
+	for len(p.clicks) < len(p.rows) {
+		p.clicks = append(p.clicks, widget.Clickable{})
+	}
+	for i := range p.rows {
+		if p.clicks[i].Clicked(gtx) {
+			p.run(v, i)
+			return
+		}
+	}
+
+	w := min(gtx.Dp(560), size.X-gtx.Dp(32))
+	rowH := gtx.Dp(30)
+	shown := min(len(p.rows), paletteRows)
+	h := gtx.Dp(44) + max(shown, 1)*rowH + gtx.Dp(8)
+	panel := image.Rectangle{Min: image.Pt((size.X-w)/2, gtx.Dp(48)), Max: image.Pt((size.X+w)/2, gtx.Dp(48)+h)}
+	fillRect(gtx.Ops, panel, th.Surface)
+	frame(gtx.Ops, panel, gtx.Dp(1), th.Divider)
+	// The panel takes its own presses, so they don't reach the scrim.
+	area = clip.Rect(panel).Push(gtx.Ops)
+	event.Op(gtx.Ops, &p.rows)
+	area.Pop()
+
+	off := op.Offset(panel.Min).Push(gtx.Ops)
+	pg := gtx
+	pg.Constraints = layout.Exact(panel.Size())
+	layout.Flex{Axis: layout.Vertical}.Layout(pg,
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return layout.UniformInset(unit.Dp(8)).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				gtx.Constraints.Min.Y = gtx.Dp(28)
+				r := image.Rectangle{Max: image.Pt(gtx.Constraints.Max.X, gtx.Dp(28))}
+				fillRect(gtx.Ops, r, th.Background)
+				return layout.Inset{Left: unit.Dp(8), Top: unit.Dp(5)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					e := material.Editor(th.M, &p.editor, "Type a command")
+					e.TextSize = unit.Sp(14)
+					e.Color, e.HintColor = th.Text, th.TextMuted
+					return e.Layout(gtx)
+				})
+			})
+		}),
+		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+			if len(p.rows) == 0 {
+				return layout.Inset{Left: unit.Dp(16), Top: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					l := material.Label(th.M, unit.Sp(13), "No command matches")
+					l.Color = th.TextMuted
+					return l.Layout(gtx)
+				})
+			}
+			p.list.Axis = layout.Vertical
+			if p.sel < p.list.Position.First {
+				p.list.Position.First, p.list.Position.Offset = p.sel, 0
+			} else if p.sel >= p.list.Position.First+paletteRows {
+				p.list.Position.First, p.list.Position.Offset = p.sel-paletteRows+1, 0
+			}
+			return p.list.List.Layout(gtx, len(p.rows), func(gtx layout.Context, i int) layout.Dimensions {
+				return p.row(gtx, th, v, i, rowH)
+			})
+		}),
+	)
+	off.Pop()
+}
+
+func (p *palette) row(gtx layout.Context, th *Theme, v *View, i, h int) layout.Dimensions {
+	c := &v.commands[p.rows[i]]
+	return p.clicks[i].Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		size := image.Pt(gtx.Constraints.Max.X, h)
+		if i == p.sel || p.clicks[i].Hovered() {
+			fillRect(gtx.Ops, image.Rectangle{Max: size}, th.Divider)
+		}
+		gtx.Constraints = layout.Exact(size)
+		layout.Inset{Left: unit.Dp(16), Right: unit.Dp(16)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
+				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+					l := material.Label(th.M, unit.Sp(13), c.title)
+					l.Color = th.Text
+					return layout.W.Layout(gtx, l.Layout)
+				}),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					if len(c.keys) == 0 {
+						return layout.Dimensions{}
+					}
+					l := material.Label(th.M, unit.Sp(12), shortcutText(c.keys[0]))
+					l.Color = th.TextMuted
+					return layout.E.Layout(gtx, l.Layout)
+				}),
+			)
+		})
+		return layout.Dimensions{Size: size}
+	})
+}

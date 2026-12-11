@@ -136,7 +136,7 @@ func TestRenderDockDrag(t *testing.T) {
 		t.Run(p.Name, func(t *testing.T) {
 			h := newHarness(t, p, "../../testdata/small.pcap", image.Pt(800, 500), 0.5)
 			bottom := h.v.dockUI.stacks[1].r
-			h.drag(tabCentre(t, h, PaneGraph), f32.Pt(float32(bottom.Max.X-40), float32(bottom.Min.Y+bottom.Dy()/2)), false)
+			h.drag(tabCentre(t, h, PaneGraph), f32.Pt(float32(bottom.Max.X-40), float32(dockTop+bottom.Min.Y+bottom.Dy()/2)), false)
 			if !h.v.dockUI.drag.dragging {
 				t.Fatal("not dragging")
 			}
@@ -167,13 +167,16 @@ func TestRenderPlaceholderAndEmpty(t *testing.T) {
 	}
 }
 
-// tabCentre is the centre of k's tab in the last frame.
+// The dock sits below the bar; tests run at 1 px per dp.
+const dockTop = barDp
+
+// tabCentre is the centre of k's tab in the last frame, in window coordinates.
 func tabCentre(t *testing.T, h *harness, k PaneKind) f32.Point {
 	t.Helper()
 	for _, tr := range h.v.dockUI.tabs {
 		if tr.kind == k {
 			c := tr.r.Min.Add(tr.r.Max).Div(2)
-			return f32.Pt(float32(c.X), float32(c.Y))
+			return f32.Pt(float32(c.X), float32(c.Y+dockTop))
 		}
 	}
 	t.Fatalf("%s has no tab", k)
@@ -185,16 +188,16 @@ func tabCentre(t *testing.T, h *harness, k PaneKind) f32.Point {
 func TestDockDragMovesPane(t *testing.T) {
 	h := newHarness(t, DarkPalette, "../../testdata/small.pcap", image.Pt(800, 500), 0.5)
 	bottom := h.v.dockUI.stacks[1].r
-	h.drag(tabCentre(t, h, PaneGraph), f32.Pt(float32(bottom.Max.X-40), float32(bottom.Min.Y+bottom.Dy()/2)), true)
+	h.drag(tabCentre(t, h, PaneGraph), f32.Pt(float32(bottom.Max.X-40), float32(dockTop+bottom.Min.Y+bottom.Dy()/2)), true)
 	want := "rows([matrix* lanes] / columns([timeline* flows details] | [graph*]))"
 	if got := str(h.v.dock.Root); got != want {
 		t.Fatalf("got  %s\nwant %s", got, want)
 	}
 	h.frame()
 
-	// The rows splitter sits at 72% of the height; drag it up to 40%.
-	y := float32(0.72 * 500)
-	h.drag(f32.Pt(400, y), f32.Pt(400, 200), true)
+	// The rows splitter sits at 72% of the dock's height; drag it up to 40%.
+	dockH := float32(500 - dockTop)
+	h.drag(f32.Pt(400, dockTop+0.72*dockH), f32.Pt(400, dockTop+0.4*dockH), true)
 	if f := h.v.dock.Root.Frac; f < 0.39 || f > 0.41 {
 		t.Fatalf("splitter at %.3f, want 0.40", f)
 	}

@@ -23,12 +23,9 @@ func main() {
 		os.Exit(2)
 	}
 	v := ui.NewView(ui.NewTheme(ui.DarkPalette))
-	if flag.NArg() == 1 {
-		// A failure is shown in the window, which explains it better than a console.
-		_ = v.Open(flag.Arg(0))
-	}
 	go func() {
-		if err := ui.Run(v); err != nil {
+		// A capture that fails to open is explained in the window, not on a console.
+		if err := ui.Run(v, flag.Arg(0)); err != nil {
 			fmt.Fprintln(os.Stderr, "pulsemap:", err)
 			os.Exit(1)
 		}

@@ -8,11 +8,16 @@ import (
 	"gioui.org/unit"
 )
 
-// Run opens the window and returns when it is closed. It must not run on the main goroutine;
-// the caller runs app.Main there.
-func Run(v *View) error {
+// Run opens the window, opens capture if it isn't empty, and returns when the window is closed.
+// It must not run on the main goroutine; the caller runs app.Main there.
+func Run(v *View, capture string) error {
 	w := new(app.Window)
-	w.Option(app.Title(v.Title()), app.Size(unit.Dp(1280), unit.Dp(800)), app.MinSize(unit.Dp(640), unit.Dp(400)))
+	title := v.Title()
+	w.Option(app.Title(title), app.Size(unit.Dp(1280), unit.Dp(800)), app.MinSize(unit.Dp(640), unit.Dp(400)))
+	v.wake = w.Invalidate
+	if capture != "" {
+		v.openAsync(capture)
+	}
 	defer v.Close()
 	var ops op.Ops
 	for {
@@ -23,6 +28,12 @@ func Run(v *View) error {
 			gtx := app.NewContext(&ops, e)
 			v.Frame(gtx)
 			e.Frame(gtx.Ops)
+			if t := v.Title(); t != title {
+				title = t
+				w.Option(app.Title(t))
+			}
+		default:
+			v.platformEvent(e)
 		}
 	}
 }

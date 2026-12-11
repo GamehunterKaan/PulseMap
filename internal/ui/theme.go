@@ -68,3 +68,22 @@ func NewTheme(p Palette) *Theme {
 	m.Palette.ContrastFg = p.Text
 	return &Theme{Palette: p, M: m}
 }
+
+// colorRole names a text colour by its meaning, so widgets that take one stay theme-neutral.
+type colorRole int
+
+const (
+	roleText colorRole = iota
+	roleMuted
+	roleWarning
+)
+
+func (th *Theme) role(r colorRole) color.NRGBA {
+	switch r {
+	case roleMuted:
+		return th.TextMuted
+	case roleWarning:
+		return th.Playhead
+	}
+	return th.Text
+}

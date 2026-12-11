@@ -138,9 +138,22 @@ written here by M1 track A. PulseMap never compiles real BPF and never needs a l
 - **Multi-view layout** (D7, D40): every pane is equal and dockable: a tree of splits with a tab
   stack at each leaf, five drop zones when a tab is dragged, inside the main window only, one pane
   of each kind. Gio has no docking widget; we build one (M1 track B).
-- **Window-wide bar** (D41): play, speed, clock, capture status, indexing progress and cancel.
-- **Command list** (D42): Ctrl+Shift+P lists every action with its shortcut; a button opens it.
-- **Open capture** (D59): Ctrl+O, the Windows file dialog.
+- **Window-wide bar** (D41): across the top: the command list and Open buttons, play, speed,
+  clock, capture status (or the last error), indexing progress and cancel. Cancel keeps what was
+  indexed.
+- **Command list** (D42): Ctrl+Shift+P lists every available action with its shortcut; a button
+  opens it. Typing filters by words in any order; ↑ ↓ choose, Enter runs, Escape or a click outside
+  closes. Shortcuts are dispatched from the same table, and while the list is open its search box
+  takes every key. Pane commands: "Show <pane> pane" (reopens a closed one at its default place),
+  "Close <pane> pane", "Reset layout".
+- **Open capture** (D59): Ctrl+O, the Windows file dialog (`GetOpenFileNameW` through `syscall`,
+  owned by the main window). The dialog and `Open` both run off the frame (D62); a capture that
+  fails to open leaves the current one and says why in the bar.
+- **Docking** (D40): tabs show a × to close; a press moved 6 dp starts a drag; the outer quarter of
+  a stack on each side is that side's zone, the middle the centre; a release outside every stack or
+  Escape cancels. The default layout is Graph, Matrix, Lanes above Timeline, Flows, Details (72 %
+  to the upper stack); a reopened pane joins a stack holding one of its default stack-mates, or
+  else a new stack on the right. Placeholders say "<pane> arrives in M2".
 - **v1 panes** (D14):
   - **Graph**: endpoints and conversations, with pulses following the playhead.
   - **Matrix**: endpoint × endpoint activity.

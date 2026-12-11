@@ -5,7 +5,6 @@ import (
 	"path/filepath"
 	"time"
 
-	"gioui.org/io/key"
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/unit"
@@ -20,44 +19,181 @@ var speeds = []float64{0.25, 0.5, 1, 2, 4, 8, 16, 32, 64, 128}
 // pulseTravel is how long, in wall time, a pulse takes to cross an edge.
 const pulseTravel = 800 * time.Millisecond
 
-// View is the whole window: the panes in a dock the user arranges (D7, D40).
-type View struct {
-	th       *Theme
-	capture  *engine.Capture
-	name     string
-	message  string // shown instead of the panes when there is no capture
-	playhead time.Duration
-	playing  bool
-	speedIdx int
-	lastNow  time.Time
-	started  bool
+// player is the capture and its playback: what the bar controls and every pane reads.
+type player struct {
+	capture   *engine.Capture
+	name      string
+	playhead  time.Duration
+	playing   bool
+	speedIdx  int
+	lastNow   time.Time
+	started   bool
+	cancelled bool // indexing was cancelled; what was indexed stays
+}
 
-	dock   *Dock
-	dockUI dockUI
+func (p *player) speed() float64 { return speeds[p.speedIdx] }
+
+func (p *player) changeSpeed(d int) {
+	p.speedIdx = min(max(p.speedIdx+d, 0), len(speeds)-1)
+}
+
+func (p *player) togglePlay() {
+	if p.capture == nil {
+		return
+	}
+	span := p.capture.Span()
+	if !p.playing && p.playhead >= span.End-1 && p.capture.Progress().Done {
+		p.playhead = span.Start // play again from the start
+	}
+	p.playing = !p.playing
+}
+
+func (p *player) seek(t time.Duration) {
+	if p.capture == nil {
+		return
+	}
+	span := p.capture.Span()
+	p.playhead = min(max(t, span.Start), span.End)
+}
+
+// step moves the playhead by a twentieth of the capture, forward or back.
+func (p *player) step(dir int) {
+	if p.capture == nil {
+		return
+	}
+	span := p.capture.Span()
+	p.seek(p.playhead + time.Duration(dir)*(span.End-span.Start)/20)
+}
+
+func (p *player) advance(now time.Time) {
+	if p.capture == nil {
+		return
+	}
+	span := p.capture.Span()
+	if !p.started && span.End > span.Start {
+		p.playhead, p.started = span.Start, true
+	}
+	if p.playing && !p.lastNow.IsZero() {
+		p.playhead += time.Duration(float64(now.Sub(p.lastNow)) * p.speed())
+		if p.playhead >= span.End {
+			p.playhead = span.End
+			if p.capture.Progress().Done {
+				p.playing = false
+			}
+		}
+	}
+	p.lastNow = now
+}
+
+// indexing reports whether the capture is still being indexed.
+func (p *player) indexing() bool {
+	return p.capture != nil && !p.capture.Progress().Done && !p.cancelled
+}
+
+// View is the whole window: the bar above the panes, which sit in a dock the user arranges
+// (D7, D40, D41), and the command list over them when it is open (D42).
+type View struct {
+	th *Theme
+	player
+	message string // the last error, shown in the bar until the next capture opens
+
+	dock     *Dock
+	dockUI   dockUI
+	bar      bar
+	commands []command
+	palette  palette
+
+	// Opening runs off the frame (D62); the result arrives here and wake redraws the window.
+	opened   chan openResult
+	opening  string // base name of the file being opened, if any
+	choosing bool   // the file dialog is up
+	picked   chan pickResult
+	wake     func()
+	owner    uintptr // the window handle, for the file dialog's owner
 
 	graph    Graph
 	timeline Timeline
 }
 
-func NewView(th *Theme) *View {
-	return &View{th: th, speedIdx: 2, dock: newDock(), message: "Open a capture: pulsemap <file.pcap | file.pcapng>"}
+type pickResult struct {
+	path string // "" if the user cancelled
+	err  error
 }
 
-// Open replaces the current capture. On failure the message says why.
+type openResult struct {
+	path string
+	c    *engine.Capture
+	err  error
+}
+
+func NewView(th *Theme) *View {
+	v := &View{th: th, dock: newDock(), opened: make(chan openResult, 1), picked: make(chan pickResult, 1)}
+	v.speedIdx = 2
+	v.commands = v.buildCommands()
+	return v
+}
+
+// Open replaces the current capture, waiting for engine.Open. The command line and tests use
+// it; the window uses openAsync.
 func (v *View) Open(path string) error {
 	c, err := engine.Open(path)
-	if err != nil {
-		v.message = "Couldn't open " + filepath.Base(path) + ": " + err.Error()
-		return err
+	v.opened <- openResult{path, c, err}
+	v.receive()
+	return err
+}
+
+// openAsync opens path on another goroutine, so a slow disk never stalls a frame (D62).
+func (v *View) openAsync(path string) {
+	v.opening = filepath.Base(path)
+	go func() {
+		c, err := engine.Open(path)
+		v.opened <- openResult{path, c, err}
+		v.redraw()
+	}()
+}
+
+func (v *View) redraw() {
+	if v.wake != nil {
+		v.wake()
 	}
-	if v.capture != nil {
+}
+
+// receive applies the file dialog's choice and an opened capture, if either has arrived.
+func (v *View) receive() {
+	select {
+	case r := <-v.picked:
+		v.choosing = false
+		if r.err != nil {
+			v.message = r.err.Error()
+		} else if r.path != "" {
+			v.openAsync(r.path)
+		}
+	default:
+	}
+	select {
+	case r := <-v.opened:
+		v.opening = ""
+		if r.err != nil {
+			v.message = "Couldn't open " + filepath.Base(r.path) + ": " + r.err.Error()
+			return
+		}
+		if v.capture != nil {
+			v.capture.Close()
+		}
+		v.player = player{capture: r.c, name: filepath.Base(r.path), playing: true, speedIdx: v.speedIdx}
+		v.message = ""
+		v.graph = Graph{}
+		v.timeline = Timeline{}
+	default:
+	}
+}
+
+// cancelIndexing stops indexing; what was indexed so far stays (D24).
+func (v *View) cancelIndexing() {
+	if v.indexing() {
 		v.capture.Close()
+		v.cancelled = true
 	}
-	v.capture, v.name = c, filepath.Base(path)
-	v.graph = Graph{}
-	v.timeline = Timeline{}
-	v.playhead, v.playing, v.started, v.lastNow = 0, true, false, time.Time{}
-	return nil
 }
 
 // Title is the window title.
@@ -68,120 +204,51 @@ func (v *View) Title() string {
 	return v.name + " — PulseMap"
 }
 
-func (v *View) speed() float64 { return speeds[v.speedIdx] }
-
-func (v *View) changeSpeed(d int) {
-	v.speedIdx = min(max(v.speedIdx+d, 0), len(speeds)-1)
-}
-
-func (v *View) togglePlay() {
-	if v.capture == nil {
-		return
-	}
-	span := v.capture.Span()
-	if !v.playing && v.playhead >= span.End-1 && v.capture.Progress().Done {
-		v.playhead = span.Start // play again from the start
-	}
-	v.playing = !v.playing
-}
-
-func (v *View) seek(t time.Duration) {
-	if v.capture == nil {
-		return
-	}
-	span := v.capture.Span()
-	v.playhead = min(max(t, span.Start), span.End)
-}
-
 // Frame handles input, advances the playhead and draws the window.
 func (v *View) Frame(gtx layout.Context) layout.Dimensions {
-	v.keys(gtx)
+	v.receive()
+	if !v.palette.open {
+		// Window-wide shortcuts; while the command list is open its search box takes the keys.
+		v.shortcuts(gtx)
+	}
 	v.advance(gtx.Now)
 	size := gtx.Constraints.Max
 	fillRect(gtx.Ops, image.Rectangle{Max: size}, v.th.Background)
-	if v.capture == nil {
-		l := material.Label(v.th.M, unit.Sp(16), v.message)
-		l.Color = v.th.TextMuted
-		layout.Center.Layout(gtx, l.Layout)
-		return layout.Dimensions{Size: size}
-	}
 
+	barH := v.bar.Layout(gtx, v.th, v)
+	off := op.Offset(image.Pt(0, barH)).Push(gtx.Ops)
+	dg := gtx
+	dg.Constraints = layout.Exact(image.Pt(size.X, max(size.Y-barH, 0)))
 	travel := time.Duration(float64(pulseTravel) * v.speed())
-	v.dockUI.Layout(gtx, v.th, v.dock, func(gtx layout.Context, k PaneKind) {
+	v.dockUI.Layout(dg, v.th, v.dock, func(gtx layout.Context, k PaneKind) {
 		switch k {
 		case PaneGraph:
+			if v.capture == nil {
+				hint(gtx, v.th, "No capture open. Open one with Ctrl+O.")
+				return
+			}
 			v.graph.Layout(gtx, v.th, v.capture, v.playhead, travel)
 		case PaneTimeline:
-			v.timeline.Layout(gtx, v.th, v)
+			v.timeline.Layout(gtx, v.th, &v.player)
 		default:
-			placeholder(gtx, v.th, k)
+			hint(gtx, v.th, k.Title()+" arrives in M2") // a placeholder, so docking can be tried with all six (D40)
 		}
 	})
+	off.Pop()
 
-	if v.playing || !v.capture.Progress().Done {
+	if v.palette.open {
+		v.palette.Layout(gtx, v.th, v)
+	}
+	if v.playing || v.indexing() {
 		gtx.Execute(op.InvalidateCmd{})
 	}
 	return layout.Dimensions{Size: size}
 }
 
-func (v *View) advance(now time.Time) {
-	if v.capture == nil {
-		return
-	}
-	span := v.capture.Span()
-	if !v.started && span.End > span.Start {
-		v.playhead, v.started = span.Start, true
-	}
-	if v.playing && !v.lastNow.IsZero() {
-		v.playhead += time.Duration(float64(now.Sub(v.lastNow)) * v.speed())
-		if v.playhead >= span.End {
-			v.playhead = span.End
-			if v.capture.Progress().Done {
-				v.playing = false
-			}
-		}
-	}
-	v.lastNow = now
-}
-
-// keys: Space plays or pauses, + and − change speed, ← and → step 5% of the capture, Home rewinds.
-func (v *View) keys(gtx layout.Context) {
-	for {
-		ev, ok := gtx.Event(
-			key.Filter{Name: key.NameSpace},
-			key.Filter{Name: "+"}, key.Filter{Name: "="}, key.Filter{Name: "-"},
-			key.Filter{Name: key.NameLeftArrow}, key.Filter{Name: key.NameRightArrow},
-			key.Filter{Name: key.NameHome},
-		)
-		if !ok {
-			return
-		}
-		e, ok := ev.(key.Event)
-		if !ok || e.State != key.Press || v.capture == nil {
-			continue
-		}
-		step := (v.capture.Span().End - v.capture.Span().Start) / 20
-		switch e.Name {
-		case key.NameSpace:
-			v.togglePlay()
-		case "+", "=":
-			v.changeSpeed(+1)
-		case "-":
-			v.changeSpeed(-1)
-		case key.NameLeftArrow:
-			v.seek(v.playhead - step)
-		case key.NameRightArrow:
-			v.seek(v.playhead + step)
-		case key.NameHome:
-			v.seek(v.capture.Span().Start)
-		}
-	}
-}
-
-// placeholder stands in for a pane that arrives in M2, so docking can be tried with all six (D40).
-func placeholder(gtx layout.Context, th *Theme, k PaneKind) {
+// hint fills a pane and centres a muted line of text in it.
+func hint(gtx layout.Context, th *Theme, s string) {
 	fillRect(gtx.Ops, image.Rectangle{Max: gtx.Constraints.Max}, th.Background)
-	l := material.Label(th.M, unit.Sp(14), k.Title()+" arrives in M2")
+	l := material.Label(th.M, unit.Sp(14), s)
 	l.Color = th.TextMuted
 	layout.Center.Layout(gtx, l.Layout)
 }
@@ -191,4 +258,17 @@ func (v *View) Close() {
 	if v.capture != nil {
 		v.capture.Close()
 	}
+}
+
+// chooseCapture shows the file dialog off the frame and opens what the user picks (D59).
+func (v *View) chooseCapture() {
+	if v.opening != "" || v.choosing {
+		return
+	}
+	v.choosing = true
+	go func() {
+		path, err := pickCapture(v.owner)
+		v.picked <- pickResult{path, err}
+		v.redraw()
+	}()
 }
