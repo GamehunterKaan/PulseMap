@@ -55,6 +55,8 @@ if ($Scope -eq 'all') {
     foreach ($arch in 'amd64', 'arm64') {
         Invoke-Step "build windows/$arch" { $env:GOOS = 'windows'; $env:GOARCH = $arch; go build ./... }
     }
+    # D5: the engine stays portable. Its Linux tests run in CI; this catches a Windows-only import.
+    Invoke-Step 'build linux/amd64 (engine)' { $env:GOOS = 'linux'; $env:GOARCH = 'amd64'; go build ./internal/engine/... ./cmd/pmgen/... }
     Remove-Item Env:GOOS, Env:GOARCH
 } else {
     Invoke-Step 'build engine' { go build @pkgs }

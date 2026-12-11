@@ -42,6 +42,9 @@ func TestRoundTrip(t *testing.T) {
 			if c.Start().UnixNano() != m.FirstNs {
 				t.Errorf("start = %d, want %d", c.Start().UnixNano(), m.FirstNs)
 			}
+			if last := c.Start().Add(c.Span().End - 1).UnixNano(); last != m.LastNs {
+				t.Errorf("last packet = %d, want %d", last, m.LastNs)
+			}
 		})
 	}
 }

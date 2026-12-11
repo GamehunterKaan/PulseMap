@@ -206,7 +206,7 @@ track A. PulseMap never compiles real BPF and never needs a library to filter.
 - [ ] Engine reads pcap and pcapng and decodes Ethernet, IPv4, IPv6, TCP, UDP and ICMP; malformed
       packets counted, never fatal; first fuzz tests (D25).
 - [ ] Engine–UI contract written into §2 (Q-1).
-- [ ] `pulsemap file.pcapng` opens a Gio window: Graph pane beside Timeline pane, one draggable
+- [ ] `pulsemap file.pcapng` opens a Gio window: Graph pane above Timeline pane, one draggable
       splitter between them; play, pause, speed, seek.
 - [ ] Built with `CGO_ENABLED=0`; `go list -deps ./cmd/pulsemap` shows no `gopacket/pcap` (D22).
 - [ ] Two or three visual directions rendered in Gio; the product owner picks one (D16).

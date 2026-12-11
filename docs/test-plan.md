@@ -33,14 +33,14 @@ Venue in bold is where the test *must* pass; others are optional confirmations.
 
 | Test | Proves | Venue |
 |---|---|---|
-| `pmgen` output round-trips: generated pcap and pcapng read back with the same packet count and timestamps | SPEC §3, §14 M0 | **LOCAL**; CI |
-| Reader tests: pcap and pcapng from `testdata/`, IPv4, IPv6, TCP, UDP, ICMP decoded to the expected endpoints and flows | SPEC §3, D12 | **LOCAL**; CI |
+| `pmgen` output round-trips: generated pcap and pcapng read back with the manifest's counts, endpoints, conversations and first and last timestamps | SPEC §3, §14 M0 | **LOCAL**; CI |
+| Reader tests: pcap and pcapng from `testdata/`, IPv4, IPv6, TCP, UDP, ICMP decoded to the expected endpoints and conversations (flows come in M1) | SPEC §3, D12 | **LOCAL**; CI |
 | Malformed frames in `testdata/` are counted per kind and skipped, reading continues | D25 | **LOCAL**; CI |
 | Fuzz smoke: pcap reader, pcapng reader, decoder (short, in the gate) | D25 | **LOCAL**; CI |
 | `go list -deps ./cmd/pulsemap` contains no `gopacket/pcap` | D22 | **LOCAL**; CI |
 | `CGO_ENABLED=0` builds for windows/amd64 and windows/arm64 | D5 | **LOCAL**; CI |
 | Engine builds and its tests pass on Linux | D5 | **CI** |
 | Headless render check: Graph and Timeline panes against reference images, dark and light themes | D20, D52 | **LOCAL**, **CI** (Windows; Q-2 answered) |
-| Opening a generated capture shows Graph and Timeline side by side; splitter drags; play, pause, speed, seek work | SPEC §6, §14 M0 | **HW** |
+| Opening a generated capture shows the Graph pane above the Timeline pane; splitter drags; play, pause, speed, seek work | SPEC §6, §14 M0 | **HW** |
 | Visual directions shown; the product owner picks one | D16 | **HW** |
 | Index pass timing on a generated 2M-packet pcapng, cold and warm cache | D15 | **LOCAL** (one-off, recorded) |
