@@ -93,7 +93,7 @@ type graphData struct {
 }
 
 // drawnMost is how many endpoints are drawn, busiest first (D71; spike S13). Tests lower it.
-var drawnMost = 5000
+var drawnMost = 1000
 
 const (
 	maxPulses    = 4000 // per frame; more are sampled (SPEC §6)
