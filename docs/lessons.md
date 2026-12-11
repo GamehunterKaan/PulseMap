@@ -26,7 +26,7 @@ session the same afternoon.
   conversation, and with gravity 0.1 they settled half a window apart. Gravity grows with
   √(endpoints) now.
 - **Gio's headless renderer works on Windows** (`gioui.org/gpu/headless`, exact pixels, spike S7):
-  use it for render checks. Unknown whether it works on a GPU-less CI runner (SPEC Q-2).
+  use it for render checks. It also works on GitHub's GPU-less Windows runners (SPEC Q-2, first CI run).
 
 ### Packet libraries
 - **`gopacket/pcap` loads `wpcap.dll` in `init()` and ignores the failure** (read in

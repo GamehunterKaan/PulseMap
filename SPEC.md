@@ -1,6 +1,6 @@
 # PulseMap: specification
 
-**Status:** M0 (walking skeleton) not started, 2026-12-11. Decisions: [docs/decisions.md](docs/decisions.md).
+**Status:** M0 done (D57); M1 planned (D53, D58), its design rounds under way, 2026-12-11. Decisions: [docs/decisions.md](docs/decisions.md).
 
 ## 1. Concept
 

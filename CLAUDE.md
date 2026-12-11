@@ -5,8 +5,8 @@ who talks to whom, when, how much, and what stands out. For network engineers, s
 and learners; a from-scratch remake of an earlier Python version. The Python version is preserved at the
 `python-final` tag (D50).
 
-**Status:** M0 done (D57); M1 (engine and docking) being planned: scope settled (D53), track
-round next, 2026-12-11. Update this paragraph when the status
+**Status:** M0 done (D57); M1 (engine and docking) planned (D53, D58; issues #3–#5); the
+Advisor's design rounds are being asked before the tracks start, 2026-12-11. Update this paragraph when the status
 changes.
 
 ## Read first
