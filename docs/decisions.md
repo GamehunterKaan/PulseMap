@@ -376,3 +376,74 @@ files. Tracks send decision-log entries to the main session, which appends them;
 gets one "M1 track A" and one "M1 track B" table. Track A edits SPEC §3–§5, track B §6–§7 and §9;
 §2.1 goes through the main session. Each new fuzz target adds 5 s to the gate.
 
+Round M1-2: the decisions the tracks reach later, from the Advisor's list. Numbered from the main
+session's block so the tracks keep theirs (D35–D39, D44–D49) for what they find.
+
+**D65. Window queries are exact at any size (the product owner, 2026-12-11).**
+*Decision:* the index keeps a summary per block of packets; a query adds the summaries inside the
+window and scans the partial blocks at its two edges. Spike S10 sets the cost target (candidate:
+no per-frame query over one frame, 16 ms, at 2M and 100M packets). *The price:* a few percent more
+index. Rounding to bucket edges was declined: counts would differ from Wireshark's.
+
+**D66. The index cache's lifecycle (the product owner, 2026-12-11).**
+Clarifies D23.
+*Decision:* (1) the least recently opened entry is evicted first, from a time kept in the entry;
+(2) an index larger than the whole cap is kept for the session, deleted at close, with a visible
+note; (3) a cancelled or closed index is discarded; (4) a full disk stops indexing, what is
+indexed stays queryable and `Progress().Err` reports it; (5) a corrupt or truncated entry is
+deleted and the capture indexed again, and the index reader has its own fuzz target; (6) two
+windows may index at once, each into a temporary folder renamed when done, and eviction skips an
+entry in use. The key is D23's, its header hash SHA-256 of the first 64 KiB, the folder named by a
+hash of the key, so no capture path shows. *The price:* reopening a capture larger than the cap,
+or one cancelled at 90 %, indexes it again.
+
+**D67. The filter language's v1 grammar and how a filter is applied (the product owner, 2026-12-11).**
+*Decision:* D13's primitives plus `src`/`dst` qualifiers, `ip`, `ip6`, `portrange a-b`, the
+`tcp port N` form and `&&`, `||`, `!` as aliases. Addresses are literals and CIDR only, ports
+numbers only; no service names, no host names (D19), no byte offsets, no `len`, no inherited
+qualifiers (`port 80 or 443` is an error pointing at `443`). The parser bounds length and nesting
+and is fuzzed. One evaluator over a packet's addresses, ports and protocol, so it serves live
+capture later (D13); against the index it runs once per flow and direction, giving a flow set, and
+one background pass builds the filtered summaries, progressive and cancellable. Filters see
+indexed IP packets only; `Stats` is never filtered. *The price:* applying a filter to a huge
+capture takes time proportional to its index (spike S12).
+
+**D68. Layout and settings are two versioned JSON files (the product owner, 2026-12-11).**
+*Decision:* `layout.json` and `settings.json` in `%APPDATA%\PulseMap`, written to a temporary file
+and renamed, shortly after a change and at exit. The layout holds the tree, split fractions, tab
+order, closed panes, window size and maximised state (not position). An unreadable file or
+unknown version gives the default, keeps the bad file beside it and logs one line; a pane kind the
+file doesn't know opens at its default place; "Reset layout" leaves settings alone. *The price:*
+two files to version.
+
+**D69. Keyboard focus and keys (the product owner, 2026-12-11).**
+*Decision:* one pane has focus, shown by a ring; F6 and Shift+F6 move between panes, Ctrl+Tab
+between tabs of a stack. Space, +, −, Home and End work everywhere; the arrows go to the focused
+pane (in Timeline they seek). Docking moves are commands in the command list (D42). Shortcuts are
+not configurable in v1. *The price:* seeking with the arrows needs Timeline focused.
+
+**D70. "The full Graph pane" in M1 (the product owner, 2026-12-11).**
+*Decision:* pan, zoom and fit to view by mouse and keyboard; hovering shows an endpoint's or
+conversation's address and totals; more labels as zoom allows; the protocol legend. Selecting,
+pinning and actions on a node come in M2 with the shared selection. *The price:* no selection
+until M2.
+
+**D71. The Graph pane at scale (the product owner, 2026-12-11).**
+*Decision:* a Barnes–Hut layout on its own goroutine, publishing positions per step; the busiest
+N endpoints are drawn and the rest counted in a "+k more" note (N set by spike S13); groups that
+never talk to each other are laid out alone and packed largest first into rows shaped to the pane,
+single endpoints and pairs in a strip, and groups that merge during indexing move, animated.
+*The price:* a layout goroutine to keep race-free; hidden endpoints until zoom or filters show them.
+
+**D72. The second cue is pulse shape (the product owner, 2026-12-11).**
+*Decision:* each protocol gets its own pulse shape, one batched path per protocol; the product
+owner picks the shapes from rendered variants (spike S14), as for D52. The legend sits in a corner
+of the Graph pane: shape, colour, name and packets in the current window; not clickable in M1.
+*The price:* shapes at 3.5 dp may be hard to tell apart; the variants show it.
+
+**D73. Themes follow Windows live (the product owner, 2026-12-11).**
+*Decision:* read `AppsUseLightTheme` from the registry through the standard library's `syscall`,
+follow changes through a registry change notification on a goroutine, and offer a setting
+"Theme: Follow Windows / Dark / Light"; the title bar is set dark through the window handle in
+dark mode (spike S16). *The price:* Windows-only code in the UI, behind a build tag.
+

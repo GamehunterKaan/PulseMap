@@ -117,13 +117,21 @@ caught, logged and shown in a dialog with the log path (D18).
   chunk sorted on its own and merged per query (D33). Details by M1 track A.
 - **Bounded tables** (D34): distinct endpoints, conversations and flows are capped; packets past
   the cap are counted as untracked, not drawn.
+- **Queries** (D65): exact at any window size, from per-block summaries plus a scan of the two
+  edge blocks.
+- **Cache lifecycle** (D66): least recently opened evicted first; an index over the whole cap lives
+  for the session; cancelled indexes are discarded; a full disk stops indexing with an error;
+  corrupt entries are rebuilt.
 
 ## 5. Filter language (D13)
 
 Our own small BPF-style language, implemented in Go, used for files and, later, for live capture
 too. Primitives: `host`, `net`, `port`, `tcp`, `udp`, `icmp`; operators `and`, `or`, `not`;
-parentheses. Errors point at the token at fault. Grammar and semantics are written here by M1
-track A. PulseMap never compiles real BPF and never needs a library to filter.
+parentheses. Errors point at the token at fault. v1 adds (D67) `src`/`dst` qualifiers, `ip`,
+`ip6`, `portrange a-b`, the `tcp port N` form and `&&`, `||`, `!`; addresses are literals and CIDR,
+ports numbers; no names, no inherited qualifiers. A filter is evaluated per flow and direction
+against the index, then one background pass builds the filtered summaries. The full grammar is
+written here by M1 track A. PulseMap never compiles real BPF and never needs a library to filter.
 
 ## 6. Panes and layout
 
@@ -143,14 +151,20 @@ track A. PulseMap never compiles real BPF and never needs a library to filter.
 - **Selection and filter** are shared by every pane.
 - **Hand-off** (D6, D14): "Export selection as pcap"; "Open selection in Wireshark" when Wireshark
   is installed.
-- **Layout persistence** (D17): auto-saved per user; "Reset layout" restores the default. Named
-  layouts are later.
+- **Layout persistence** (D17, D68): `layout.json` and `settings.json`, versioned; a bad file gives
+  the default and is kept; "Reset layout" restores the default. Named layouts are later.
+- **Keyboard** (D69): F6 moves focus between panes, Ctrl+Tab between tabs; Space, +, −, Home and
+  End work everywhere; arrows go to the focused pane.
+- **Graph pane in M1** (D70, D71, D72): pan, zoom, fit, hover details, labels by zoom; Barnes–Hut
+  layout off the UI goroutine; the busiest N endpoints drawn with a "+k more" note; unconnected
+  groups packed in rows; a pulse shape per protocol and a legend.
 - **Rendering:** draw each style as one batched path per frame. Spike S2: per-shape drawing ran at
   36 fps, batched at 95 fps, for 1,000 nodes, 1,500 edges and 1,500 pulses.
 
 ## 7. Look and interaction (D16)
 
-- Dark and light themes, following the Windows setting.
+- Dark and light themes, following the Windows setting live, with a "Follow Windows / Dark /
+  Light" setting and a dark title bar in dark mode (D73).
 - Colour-blind-safe palette; colour never carries meaning alone.
 - Accessible in v1 means (D43): the palette above, a second cue besides colour, full keyboard
   control and readable contrast. No screen readers and no Windows contrast themes in v1.
@@ -170,7 +184,7 @@ track A. PulseMap never compiles real BPF and never needs a library to filter.
 
 | What | Where | Notes |
 |---|---|---|
-| Settings and layout | `%APPDATA%\PulseMap\` | Kept on uninstall (D18) |
+| Settings and layout | `%APPDATA%\PulseMap\layout.json`, `settings.json` | Kept on uninstall (D18, D68) |
 | Index cache | `%LOCALAPPDATA%\PulseMap\index\` | 10 GB cap, clearable (D23) |
 | Logs | `%LOCALAPPDATA%\PulseMap\logs\` | Rotated (D18) |
 
