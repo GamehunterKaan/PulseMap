@@ -250,7 +250,8 @@ Which tests run where and when: [docs/test-plan.md](docs/test-plan.md).
 ## 16. Open questions
 
 - **Q-1. The engine–UI contract.** Answered: SPEC §2.1 (D51).
-- **Q-2. Can GitHub's Windows runners render Gio headless without a GPU?** Measured in M0.
+- **Q-2. Can GitHub's Windows runners render Gio headless without a GPU?** Answered: yes; the
+  render check runs in CI (results log, first CI run).
 - **Q-3. Code signing.** SignPath Foundation's free signing for open source is the candidate; its
   terms are unchecked. The product owner decides at M3.
 - **Q-4. Gate script contents.** It is `scripts/gate.ps1`, run with PowerShell 7 (D26); M0's first
