@@ -13,7 +13,15 @@ import (
 func Run(v *View, capture string) error {
 	w := new(app.Window)
 	title := v.Title()
-	w.Option(app.Title(title), app.Size(unit.Dp(1280), unit.Dp(800)), app.MinSize(unit.Dp(640), unit.Dp(400)))
+	size := v.prefs.window
+	if size.Width == 0 {
+		size.Width, size.Height = 1280, 800
+	}
+	w.Option(app.Title(title), app.Size(unit.Dp(size.Width), unit.Dp(size.Height)), app.MinSize(unit.Dp(640), unit.Dp(400)))
+	if size.Maximized {
+		w.Option(app.Maximized.Option())
+	}
+	var pxPerDp float32 // unknown until the first frame; a size seen before it is not kept
 	v.wake = w.Invalidate
 	if capture != "" {
 		v.openAsync(capture)
@@ -23,8 +31,17 @@ func Run(v *View, capture string) error {
 	for {
 		switch e := w.Event().(type) {
 		case app.DestroyEvent:
+			v.prefs.flush(v.dock)
 			return e.Err
+		case app.ConfigEvent:
+			// Keep the size to restore; a maximised window keeps the size it had before.
+			v.prefs.window.Maximized = e.Config.Mode == app.Maximized
+			if e.Config.Mode == app.Windowed && pxPerDp > 0 {
+				v.prefs.window.Width = float32(e.Config.Size.X) / pxPerDp
+				v.prefs.window.Height = float32(e.Config.Size.Y) / pxPerDp
+			}
 		case app.FrameEvent:
+			pxPerDp = e.Metric.PxPerDp
 			gtx := app.NewContext(&ops, e)
 			v.Frame(gtx)
 			e.Frame(gtx.Ops)

@@ -23,6 +23,11 @@ func main() {
 		os.Exit(2)
 	}
 	v := ui.NewView(ui.NewTheme(ui.DarkPalette))
+	if dir, err := ui.ConfigDir(); err == nil {
+		v.UseConfigDir(dir)
+	} else {
+		fmt.Fprintln(os.Stderr, "pulsemap: no settings folder, the layout won't be saved:", err)
+	}
 	go func() {
 		// A capture that fails to open is explained in the window, not on a console.
 		if err := ui.Run(v, flag.Arg(0)); err != nil {

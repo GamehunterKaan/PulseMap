@@ -102,6 +102,7 @@ type View struct {
 	bar      bar
 	commands []command
 	palette  palette
+	prefs    prefs
 
 	// Opening runs off the frame (D62); the result arrives here and wake redraws the window.
 	opened   chan openResult
@@ -127,7 +128,7 @@ type openResult struct {
 }
 
 func NewView(th *Theme) *View {
-	v := &View{th: th, dock: newDock(), opened: make(chan openResult, 1), picked: make(chan pickResult, 1)}
+	v := &View{th: th, dock: newDock(), prefs: prefs{settings: defaultSettings()}, opened: make(chan openResult, 1), picked: make(chan pickResult, 1)}
 	v.speedIdx = 2
 	v.commands = v.buildCommands()
 	return v
@@ -212,6 +213,7 @@ func (v *View) Frame(gtx layout.Context) layout.Dimensions {
 		v.shortcuts(gtx)
 	}
 	v.advance(gtx.Now)
+	defer v.prefs.tick(gtx.Now, v.dock)
 	size := gtx.Constraints.Max
 	fillRect(gtx.Ops, image.Rectangle{Max: size}, v.th.Background)
 
