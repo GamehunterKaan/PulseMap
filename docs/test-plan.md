@@ -58,7 +58,9 @@ Venue in bold is where the test *must* pass; others are optional confirmations.
 | Layout and settings files: round trip; missing, unparsable and other-version files give the default and are kept as `.bad`; a hand-edited file is sanitised; a change is written once settled and at exit with no temporary files left; Reset layout leaves settings alone (`TestLayout*`, `TestSettings`) | D17, D68 | **LOCAL**; CI |
 | Keyboard: F6, Shift+F6, Ctrl+Tab, Ctrl+Shift+Tab, Ctrl+W; the arrows seek only with the Timeline focused while Home and End work anywhere; a click focuses a pane; moving, resizing and closing panes by command; every available command is in the list (`TestFocusKeys`, `TestArrowsGoToTheFocusedPane`, `TestDockingByKeyboard`, `TestEveryCommandInTheList`) | D16, D43, D69 | **LOCAL**; CI |
 | Headless render check, dark and light: the focus ring on the Timeline | D69 | **LOCAL**, **CI** |
+| Theme: follows Windows' value until the setting fixes dark or light, the setting is saved, "follow" goes back to Windows (`TestThemeFollowsSetting`) | D16, D73 | **LOCAL**; CI |
 | Docking by hand: drag tabs between stacks and to each zone, splitters, close with ×, outside-the-window release cancels | D40 | **HW** |
 | By hand: rearrange, resize and maximise, quit and start again: the layout and window come back; Reset layout | D17, D68 | **HW** |
+| By hand: switch Windows between dark and light while PulseMap runs: the window and its title bar follow; the theme commands | D16, D73 | **HW** |
 | By hand, keyboard only: open a capture, play, seek, rearrange and reset the layout without the mouse | D16, D43, D69 | **HW** |
 | By hand: the bar's buttons, Cancel while a large capture indexes, the command list with the mouse, Ctrl+O's dialog (owned by the window, cancel and open) | D41, D42, D59 | **HW** |

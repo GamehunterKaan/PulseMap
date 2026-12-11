@@ -177,7 +177,11 @@ written here by M1 track A. PulseMap never compiles real BPF and never needs a l
 ## 7. Look and interaction (D16)
 
 - Dark and light themes, following the Windows setting live, with a "Follow Windows / Dark /
-  Light" setting and a dark title bar in dark mode (D73).
+  Light" setting and a dark title bar in dark mode (D73): the UI reads
+  `HKCU\…\Themes\Personalize\AppsUseLightTheme` (missing means light) and a registry change
+  notification on that key redraws the window in the new palette; the title bar is set through
+  `DwmSetWindowAttribute` (attribute 20). The command list offers "Theme: follow Windows",
+  "Theme: dark" and "Theme: light", saved in `settings.json`.
 - Colour-blind-safe palette; colour never carries meaning alone.
 - Accessible in v1 means (D43): the palette above, a second cue besides colour, full keyboard
   control and readable contrast. No screen readers and no Windows contrast themes in v1.
