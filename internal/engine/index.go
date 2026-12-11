@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"container/heap"
 	"context"
 	"errors"
 	"io"
@@ -32,11 +33,17 @@ type index struct {
 	changes   atomic.Uint64
 	cancelled atomic.Bool
 
+	file    backing
+	cache   blockCache
+	readErr atomic.Pointer[error] // the first failed read of the index by a query
+
 	mu         sync.RWMutex
 	start      time.Time
 	span       Window
 	stats      Stats
-	recs       []record
+	chunks     []chunk  // records on file, each chunk sorted on its own (D33)
+	fileEnd    int64    // bytes of the file in chunks
+	tail       []record // records not yet in a chunk, in the order read
 	endpoints  []Endpoint
 	convs      []Conversation
 	flows      []Flow
@@ -61,23 +68,22 @@ func (x *index) run(ctx context.Context, fr frameReader) {
 	convIDs := map[[2]EndpointID]ConversationID{}
 	flowIDs := map[flowKey]FlowID{}
 	var (
-		start              time.Time
-		started, unordered bool
-		last               time.Duration
-		span               Window
-		frameNo            uint64
-		recs               []record
-		newEps             []Endpoint
-		newConvs           []Conversation
-		newFlows           []Flow
-		delta              = map[uint32]Bucket{} // this batch's traffic per flow and direction
-		stats              Stats
+		start    time.Time
+		started  bool
+		span     Window
+		frameNo  uint64
+		recs     []record
+		newEps   []Endpoint
+		newConvs []Conversation
+		newFlows []Flow
+		delta    = map[uint32]Bucket{} // this batch's traffic per flow and direction
+		stats    Stats
 	)
 	publish := func(final bool, err error) {
 		x.mu.Lock()
 		defer x.mu.Unlock()
 		x.start, x.span, x.stats = start, span, stats
-		x.recs = append(x.recs, recs...)
+		x.tail = append(x.tail, recs...)
 		x.endpoints = append(x.endpoints, newEps...)
 		x.convs = append(x.convs, newConvs...)
 		x.flows = append(x.flows, newFlows...)
@@ -92,12 +98,17 @@ func (x *index) run(ctx context.Context, fr frameReader) {
 		clear(delta)
 		recs, newEps, newConvs, newFlows = recs[:0], newEps[:0], newConvs[:0], newFlows[:0]
 		if final {
-			if unordered {
-				sort.SliceStable(x.recs, func(i, j int) bool { return x.recs[i].off < x.recs[j].off })
-			}
 			x.finished, x.err = true, err
 		}
 		x.changes.Add(1)
+	}
+	// finish publishes the last batch, moves the tail into a chunk and ends indexing.
+	finish := func(err error) {
+		publish(false, nil)
+		if err == nil {
+			err = x.flush()
+		}
+		publish(true, err)
 	}
 	intern := func(a netip.Addr) EndpointID {
 		id, ok := epIDs[a]
@@ -119,12 +130,12 @@ func (x *index) run(ctx context.Context, fr frameReader) {
 			if err != nil {
 				switch {
 				case errors.Is(err, io.EOF):
-					publish(true, nil)
+					finish(nil)
 				case errors.Is(err, errDamaged): // keep what came before it (D25)
 					stats.Damaged = true
-					publish(true, nil)
+					finish(nil)
 				default: // the operating system's
-					publish(true, err)
+					finish(err)
 				}
 				return
 			}
@@ -149,10 +160,6 @@ func (x *index) run(ctx context.Context, fr frameReader) {
 				start, started = ts, true
 			}
 			off := ts.Sub(start)
-			if off < last {
-				unordered = true
-			}
-			last = off
 			if stats.IP == 1 || off < span.Start {
 				span.Start = off
 			}
@@ -189,11 +196,38 @@ func (x *index) run(ctx context.Context, fr frameReader) {
 			recs = append(recs, record{off: int64(off), frame: frameNo, size: f.size, flow: uint32(flow) | dir<<31})
 		}
 		publish(false, nil)
+		if len(x.tail) >= chunkLen {
+			if err := x.flush(); err != nil { // a full disk stops indexing (D66)
+				publish(true, err)
+				return
+			}
+		}
 		if ctx.Err() != nil {
-			publish(true, nil)
+			finish(nil)
 			return
 		}
 	}
+}
+
+// flush seals the tail into a chunk at the end of the file. Only the indexing goroutine calls it,
+// and only it writes the tail and the file's end, so it reads them without the lock; readers see
+// the chunk and lose the tail at the same moment.
+func (x *index) flush() error {
+	if len(x.tail) == 0 {
+		return nil
+	}
+	c, b := sealChunk(append([]record(nil), x.tail...))
+	c.pos = x.fileEnd
+	if _, err := x.file.WriteAt(b, c.pos); err != nil {
+		return err
+	}
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	x.chunks = append(x.chunks, c)
+	x.fileEnd += int64(len(b))
+	x.tail = x.tail[:0]
+	x.changes.Add(1)
+	return nil
 }
 
 // flowAt finds flow id among the published flows or the batch not yet published. Only the
@@ -205,12 +239,19 @@ func (x *index) flowAt(id FlowID, batch []Flow) Flow {
 	return batch[int(id)-len(x.flows)]
 }
 
-// release drops the index; afterwards every query is empty.
-func (x *index) release() {
+// release drops the index and closes its file; afterwards every query is empty.
+func (x *index) release() error {
 	x.mu.Lock()
 	defer x.mu.Unlock()
-	x.recs, x.endpoints, x.convs, x.flows, x.flowTotals = nil, nil, nil, nil, nil
+	x.chunks, x.tail, x.endpoints, x.convs, x.flows, x.flowTotals = nil, nil, nil, nil, nil, nil
+	x.span = Window{}
 	x.changes.Add(1)
+	if x.file == nil {
+		return nil
+	}
+	err := x.file.Close()
+	x.file = nil
+	return err
 }
 
 // whole reports whether w covers everything indexed, so totals answer for it. Under mu.
@@ -218,15 +259,185 @@ func (x *index) whole(w Window) bool {
 	return w.Start <= x.span.Start && w.End >= x.span.End
 }
 
-// scan calls fn for each record in w that f matches, in time order. Under mu.
+// overlap returns the range of c's blocks that may hold records in w.
+func (c *chunk) overlap(w Window) (lo, hi int) {
+	if c.max < int64(w.Start) || c.min >= int64(w.End) {
+		return 0, 0
+	}
+	lo = sort.Search(len(c.blocks), func(i int) bool { return c.blocks[i].last >= int64(w.Start) })
+	hi = sort.Search(len(c.blocks), func(i int) bool { return c.blocks[i].first >= int64(w.End) })
+	return lo, hi
+}
+
+// readBlock returns block bi of chunk ci, from the cache or the file. A failed read is recorded
+// for Progress and gives nil. Under mu.
+func (x *index) readBlock(ci, bi int) []record {
+	c := &x.chunks[ci]
+	pos := c.pos + int64(bi)*blockLen*recordSize
+	if recs := x.cache.get(pos); recs != nil {
+		return recs
+	}
+	buf := make([]byte, c.count(bi)*recordSize)
+	if _, err := x.file.ReadAt(buf, pos); err != nil {
+		x.readErr.CompareAndSwap(nil, &err)
+		x.changes.Add(1)
+		return nil
+	}
+	recs := decodeRecords(make([]record, 0, c.count(bi)), buf)
+	x.cache.put(pos, recs)
+	return recs
+}
+
+// scan calls fn for each record in w that f matches, chunk by chunk (not in time order), until
+// fn returns false. Under mu.
 func (x *index) scan(w Window, f *Filter, fn func(record) bool) {
-	i := sort.Search(len(x.recs), func(i int) bool { return x.recs[i].off >= int64(w.Start) })
-	for _, r := range x.recs[i:] {
-		if r.off >= int64(w.End) {
+	for ci := range x.chunks {
+		lo, hi := x.chunks[ci].overlap(w)
+		for bi := lo; bi < hi; bi++ {
+			for _, r := range x.readBlock(ci, bi) {
+				if r.off >= int64(w.Start) && r.off < int64(w.End) && f.matches(x, r.flow) && !fn(r) {
+					return
+				}
+			}
+		}
+	}
+	for _, r := range x.tail {
+		if r.off >= int64(w.Start) && r.off < int64(w.End) && f.matches(x, r.flow) && !fn(r) {
 			return
 		}
-		if f.matches(x, r.flow) && !fn(r) {
+	}
+}
+
+// ordered calls fn for each record in w that f matches in time order, merging the chunks that
+// overlap w (D33), until fn returns false. Under mu.
+func (x *index) ordered(w Window, f *Filter, fn func(record) bool) {
+	var h cursors
+	for ci := range x.chunks {
+		lo, hi := x.chunks[ci].overlap(w)
+		if lo < hi {
+			cu := &cursor{x: x, ci: ci, bi: lo, hi: hi, w: w, f: f}
+			if cu.next() {
+				h = append(h, cu)
+			}
+		}
+	}
+	var tail []record
+	for _, r := range x.tail {
+		if r.off >= int64(w.Start) && r.off < int64(w.End) && f.matches(x, r.flow) {
+			tail = append(tail, r)
+		}
+	}
+	if len(tail) > 0 {
+		sort.SliceStable(tail, func(i, j int) bool { return tail[i].off < tail[j].off })
+		cu := &cursor{recs: tail}
+		cu.next()
+		h = append(h, cu)
+	}
+	heap.Init(&h)
+	for len(h) > 0 {
+		cu := h[0]
+		if !fn(cu.cur) {
 			return
+		}
+		if cu.next() {
+			heap.Fix(&h, 0)
+		} else {
+			heap.Pop(&h)
+		}
+	}
+}
+
+// cursor walks one chunk's records in w (or a sorted slice, when x is nil).
+type cursor struct {
+	x          *index
+	f          *Filter
+	w          Window
+	ci, bi, hi int
+	recs       []record
+	i          int
+	cur        record
+}
+
+// next moves to the next record in w and reports whether there is one.
+func (cu *cursor) next() bool {
+	if cu.x == nil { // a sorted slice
+		if cu.i >= len(cu.recs) {
+			return false
+		}
+		cu.cur = cu.recs[cu.i]
+		cu.i++
+		return true
+	}
+	for {
+		for cu.i < len(cu.recs) {
+			r := cu.recs[cu.i]
+			cu.i++
+			if r.off >= int64(cu.w.End) {
+				return false
+			}
+			if r.off >= int64(cu.w.Start) && cu.f.matches(cu.x, r.flow) {
+				cu.cur = r
+				return true
+			}
+		}
+		if cu.bi >= cu.hi {
+			return false
+		}
+		cu.recs, cu.i = cu.x.readBlock(cu.ci, cu.bi), 0
+		cu.bi++
+	}
+}
+
+type cursors []*cursor
+
+func (h cursors) Len() int { return len(h) }
+func (h cursors) Less(i, j int) bool {
+	if h[i].cur.off != h[j].cur.off {
+		return h[i].cur.off < h[j].cur.off
+	}
+	return h[i].cur.frame < h[j].cur.frame
+}
+func (h cursors) Swap(i, j int) { h[i], h[j] = h[j], h[i] }
+func (h *cursors) Push(v any)   { *h = append(*h, v.(*cursor)) }
+func (h *cursors) Pop() any {
+	old := *h
+	v := old[len(old)-1]
+	*h = old[:len(old)-1]
+	return v
+}
+
+// activity adds the packets and bytes in w, split into len(out) buckets, to out: a block wholly
+// inside one bucket counts by its totals (D65), the rest record by record. Under mu.
+func (x *index) activity(w Window, f *Filter, out []Bucket) {
+	n := len(out)
+	add := func(r record) bool {
+		b := &out[slice(w, n, r.off)]
+		b.Packets++
+		b.Bytes += int64(r.size)
+		return true
+	}
+	for ci := range x.chunks {
+		c := &x.chunks[ci]
+		lo, hi := c.overlap(w)
+		for bi := lo; bi < hi; bi++ {
+			bl := c.blocks[bi]
+			if f == nil && bl.first >= int64(w.Start) && bl.last < int64(w.End) {
+				if s := slice(w, n, bl.first); s == slice(w, n, bl.last) {
+					out[s].Packets += c.count(bi)
+					out[s].Bytes += bl.bytes
+					continue
+				}
+			}
+			for _, r := range x.readBlock(ci, bi) {
+				if r.off >= int64(w.Start) && r.off < int64(w.End) && f.matches(x, r.flow) {
+					add(r)
+				}
+			}
+		}
+	}
+	for _, r := range x.tail {
+		if r.off >= int64(w.Start) && r.off < int64(w.End) && f.matches(x, r.flow) {
+			add(r)
 		}
 	}
 }

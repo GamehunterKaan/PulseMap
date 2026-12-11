@@ -1,0 +1,111 @@
+package engine
+
+import (
+	"bytes"
+	"math/rand/v2"
+	"sort"
+	"testing"
+	"time"
+
+	"github.com/gopacket/gopacket"
+	"github.com/gopacket/gopacket/layers"
+	"github.com/gopacket/gopacket/pcapgo"
+)
+
+// shuffledCapture writes n UDP packets over a few hosts, its timestamps locally shuffled so
+// chunks overlap in time (D33). It returns the capture and every packet's offset from the
+// earliest, in file order.
+func shuffledCapture(t testing.TB, n int, jitter time.Duration) ([]byte, []time.Duration, []int) {
+	r := rand.New(rand.NewPCG(1, 2))
+	var buf bytes.Buffer
+	w := pcapgo.NewWriterNanos(&buf)
+	if err := w.WriteFileHeader(65535, layers.LinkTypeEthernet); err != nil {
+		t.Fatal(err)
+	}
+	t0 := time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC)
+	offs := make([]time.Duration, n)
+	sizes := make([]int, n)
+	for i := range offs {
+		offs[i] = jitter + time.Duration(i)*time.Microsecond + time.Duration(r.Int64N(int64(2*jitter+1))) - jitter
+		f := v4(byte(1+r.IntN(5)), byte(6+r.IntN(5)), 17, ports(uint16(1000+r.IntN(3)), 53, 8))
+		sizes[i] = len(f) + r.IntN(100)
+		ci := gopacket.CaptureInfo{Timestamp: t0.Add(offs[i]), CaptureLength: len(f), Length: sizes[i]}
+		if err := w.WritePacket(ci, f); err != nil {
+			t.Fatal(err)
+		}
+	}
+	first := offs[0]
+	for i := range offs {
+		offs[i] -= first // offsets are from the first packet read
+	}
+	return buf.Bytes(), offs, sizes
+}
+
+// Several chunks overlapping in time: Packets merges them in time order, Activity's block totals
+// and edge scans agree with a count of every packet, and so do the keyed queries (D33, D65).
+func TestChunksOverlapAndQueriesAreExact(t *testing.T) {
+	const n = 3*chunkLen + 5000
+	b, offs, sizes := shuffledCapture(t, n, 40*time.Millisecond)
+	c := openBytes(t, b)
+	if got := len(c.x.chunks); got < 3 {
+		t.Fatalf("%d chunks, want at least 3", got)
+	}
+	sorted := append([]time.Duration(nil), offs...)
+	sort.Slice(sorted, func(i, j int) bool { return sorted[i] < sorted[j] })
+	span := c.Span()
+	if span.Start != sorted[0] || span.End != sorted[n-1]+1 {
+		t.Fatalf("span %+v, want [%v, %v]", span, sorted[0], sorted[n-1]+1)
+	}
+	var got []time.Duration
+	c.Packets(span, func(p Packet) bool { got = append(got, p.Offset); return true })
+	if len(got) != n {
+		t.Fatalf("%d packets, want %d", len(got), n)
+	}
+	for i := range got {
+		if got[i] != sorted[i] {
+			t.Fatalf("packet %d at %v, want %v: not merged in time order", i, got[i], sorted[i])
+		}
+	}
+	for _, w := range []Window{span, {span.Start + 12345, span.End - 777777}, {span.End / 3, span.End/3 + 3*time.Millisecond}} {
+		for _, buckets := range []int{1, 7, 400} {
+			want := make([]Bucket, buckets)
+			for i, o := range offs {
+				if o >= w.Start && o < w.End {
+					b := &want[slice(w, buckets, int64(o))]
+					b.Packets++
+					b.Bytes += int64(sizes[i])
+				}
+			}
+			act := c.Activity(w, buckets)
+			for i := range want {
+				if act[i] != want[i] {
+					t.Fatalf("window %+v, %d buckets: bucket %d = %+v, want %+v", w, buckets, i, act[i], want[i])
+				}
+			}
+			var pkts, flowPkts, pulsePkts int64
+			for _, a := range c.ConversationActivity(w) {
+				pkts += a.Packets
+			}
+			for _, a := range c.FlowActivity(w) {
+				flowPkts += a.Packets
+			}
+			for _, p := range c.Pulses(w, buckets) {
+				pulsePkts += p.Packets
+			}
+			var total int64
+			for _, b := range want {
+				total += b.Packets
+			}
+			if pkts != total || flowPkts != total || pulsePkts != total {
+				t.Fatalf("window %+v: conversations %d, flows %d, pulses %d packets; want %d", w, pkts, flowPkts, pulsePkts, total)
+			}
+		}
+	}
+}
+
+func TestRecordsRoundTrip(t *testing.T) {
+	recs := []record{{off: -5, frame: 1, size: 60, flow: 7 | fromB}, {off: 1 << 62, frame: 1 << 40, size: 1 << 31, flow: flowMask}}
+	if got := decodeRecords(nil, encodeRecords(nil, recs)); len(got) != 2 || got[0] != recs[0] || got[1] != recs[1] {
+		t.Fatalf("round trip: %+v", got)
+	}
+}

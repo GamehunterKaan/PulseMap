@@ -150,7 +150,7 @@ func Open(path string) (*Capture, error) {
 }
 
 func open(r io.Reader, closer io.Closer, size int64) (*Capture, error) {
-	x := &index{total: size}
+	x := &index{total: size, file: &memBacking{}}
 	fr, err := newFrameReader(countingReader{r, &x.read})
 	if err != nil {
 		return nil, err
@@ -179,9 +179,11 @@ func (c *Capture) Close() error {
 	<-c.done
 	var err error
 	c.once.Do(func() {
-		c.x.release()
+		err = c.x.release()
 		if c.closer != nil {
-			err = c.closer.Close()
+			if e := c.closer.Close(); err == nil {
+				err = e
+			}
 		}
 	})
 	return err
@@ -218,8 +220,12 @@ func (v *View) Progress() Progress {
 	x := v.x
 	x.mu.RLock()
 	defer x.mu.RUnlock()
-	return Progress{BytesRead: x.read.Load(), TotalBytes: x.total, Done: x.finished,
+	p := Progress{BytesRead: x.read.Load(), TotalBytes: x.total, Done: x.finished,
 		Cancelled: x.finished && x.cancelled.Load(), Err: x.err}
+	if e := x.readErr.Load(); p.Err == nil && e != nil {
+		p.Err = *e
+	}
+	return p
 }
 
 // Changes moves whenever any query's answer may have changed: panes ask again only then.
@@ -261,7 +267,7 @@ func (v *View) Packets(w Window, fn func(Packet) bool) {
 	x := v.x
 	x.mu.RLock()
 	defer x.mu.RUnlock()
-	x.scan(w, v.f, func(r record) bool { return fn(x.packet(r)) })
+	x.ordered(w, v.f, func(r record) bool { return fn(x.packet(r)) })
 }
 
 // Activity splits w into n equal buckets and counts the packets and bytes in each.
@@ -273,12 +279,7 @@ func (v *View) Activity(w Window, n int) []Bucket {
 	x := v.x
 	x.mu.RLock()
 	defer x.mu.RUnlock()
-	x.scan(w, v.f, func(r record) bool {
-		b := &out[slice(w, n, r.off)]
-		b.Packets++
-		b.Bytes += int64(r.size)
-		return true
-	})
+	x.activity(w, v.f, out)
 	return out
 }
 
