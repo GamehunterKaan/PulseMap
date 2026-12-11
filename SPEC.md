@@ -197,9 +197,15 @@ written here by M1 track A. PulseMap never compiles real BPF and never needs a l
 
 | What | Where | Notes |
 |---|---|---|
-| Settings and layout | `%APPDATA%\PulseMap\layout.json`, `settings.json` | Kept on uninstall (D18, D68) |
+| Layout | `%APPDATA%\PulseMap\layout.json` | Kept on uninstall (D18). Versioned JSON (D68): the dock tree (splits with fractions, stacks with tab order and active tab), the closed panes, the window's size in dp and whether it is maximised. Written through a temporary file and a rename once a change has been still for 1 s, and at exit |
+| Settings | `%APPDATA%\PulseMap\settings.json` | Kept on uninstall. Versioned JSON: `theme` ("follow", "dark", "light"; D73). "Reset layout" never touches it |
 | Index cache | `%LOCALAPPDATA%\PulseMap\index\` | 10 GB cap, clearable (D23) |
 | Logs | `%LOCALAPPDATA%\PulseMap\logs\` | Rotated (D18) |
+
+A layout or settings file that can't be read, or has another version, is renamed to `*.bad`, one
+line is logged, and the defaults are used. A layout file is sanitised: unknown pane kinds and
+repeats are dropped, fractions clamped to 10–90 %, depth capped at 16; a pane kind it never
+mentions (closed or open) opens at its default place.
 
 ## 10. Trust and security
 
