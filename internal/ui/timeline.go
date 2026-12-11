@@ -146,25 +146,32 @@ func (t *Timeline) histogram(gtx layout.Context, th *Theme, v *View) layout.Dime
 	for _, b := range t.hist {
 		peak = max(peak, b.Packets)
 	}
-	var p clip.Path
-	p.Begin(gtx.Ops)
 	bw := float32(size.X) / float32(n)
-	for i, b := range t.hist {
-		if b.Packets == 0 {
-			continue
+	bars := func() clip.Op {
+		var p clip.Path
+		p.Begin(gtx.Ops)
+		for i, b := range t.hist {
+			if b.Packets == 0 {
+				continue
+			}
+			h := float32(size.Y) * float32(b.Packets) / float32(peak)
+			x0 := float32(i) * bw
+			p.MoveTo(f32.Pt(x0, float32(size.Y)))
+			p.LineTo(f32.Pt(x0+max(bw-1, 1), float32(size.Y)))
+			p.LineTo(f32.Pt(x0+max(bw-1, 1), float32(size.Y)-h))
+			p.LineTo(f32.Pt(x0, float32(size.Y)-h))
+			p.Close()
 		}
-		h := float32(size.Y) * float32(b.Packets) / float32(peak)
-		x0 := float32(i) * bw
-		p.MoveTo(f32.Pt(x0, float32(size.Y)))
-		p.LineTo(f32.Pt(x0+max(bw-1, 1), float32(size.Y)))
-		p.LineTo(f32.Pt(x0+max(bw-1, 1), float32(size.Y)-h))
-		p.LineTo(f32.Pt(x0, float32(size.Y)-h))
-		p.Close()
+		return clip.Outline{Path: p.End()}.Op()
 	}
-	paint.FillShape(gtx.Ops, th.Bars, clip.Outline{Path: p.End()}.Op())
+	x := float32(v.playhead-span.Start) / float32(width) * float32(size.X)
+	paint.FillShape(gtx.Ops, th.Bars, bars())
+	// The part already played is drawn brighter.
+	played := clip.Rect(image.Rect(0, 0, int(x), size.Y)).Push(gtx.Ops)
+	paint.FillShape(gtx.Ops, withAlpha(th.NodeStroke, 200), bars())
+	played.Pop()
 
 	// Playhead.
-	x := float32(v.playhead-span.Start) / float32(width) * float32(size.X)
 	dp := gtx.Metric.PxPerDp
 	fillRect(gtx.Ops, image.Rect(int(x-dp), 0, int(x+dp), size.Y), th.Playhead)
 	return layout.Dimensions{Size: size}

@@ -22,9 +22,24 @@ type Palette struct {
 	Proto               [4]color.NRGBA // indexed by engine.Proto
 }
 
-// Theme is a palette plus the text shaper the panes share.
+// Style is how the Graph pane draws, independent of colour.
+type Style struct {
+	PulseRadius float32 // dp
+	PulseHalo   bool    // a faint wider disc under each pulse
+	Curved      bool    // edges bend slightly, so parallel ones separate
+	FilledNodes bool    // nodes are solid discs, not rings
+	EdgeWeight  bool    // edges get brighter and wider with their conversation's traffic
+	Labels      int     // endpoints labelled, busiest first
+	LabelSide   bool    // label beside the node rather than below it
+}
+
+// DefaultStyle is M0's first look.
+var DefaultStyle = Style{PulseRadius: 2.5, Labels: 40}
+
+// Theme is a palette and a style plus the text shaper the panes share.
 type Theme struct {
 	Palette
+	Style
 	M *material.Theme
 }
 
@@ -57,12 +72,12 @@ var DefaultPalette = Palette{
 }
 
 // NewTheme uses only the embedded Go fonts, so rendering is the same on every machine.
-func NewTheme(p Palette) *Theme {
+func NewTheme(p Palette, s Style) *Theme {
 	m := material.NewTheme()
 	m.Shaper = text.NewShaper(text.NoSystemFonts(), text.WithCollection(gofont.Collection()))
 	m.Palette.Fg = p.Text
 	m.Palette.Bg = p.Background
 	m.Palette.ContrastBg = p.Divider
 	m.Palette.ContrastFg = p.Text
-	return &Theme{Palette: p, M: m}
+	return &Theme{Palette: p, Style: s, M: m}
 }

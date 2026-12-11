@@ -22,7 +22,7 @@ func main() {
 		flag.Usage()
 		os.Exit(2)
 	}
-	v := ui.NewView(ui.NewTheme(ui.DefaultPalette))
+	v := ui.NewView(ui.NewTheme(ui.DefaultPalette, ui.DefaultStyle))
 	if flag.NArg() == 1 {
 		// A failure is shown in the window, which explains it better than a console.
 		_ = v.Open(flag.Arg(0))
