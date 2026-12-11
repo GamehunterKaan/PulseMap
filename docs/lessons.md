@@ -18,6 +18,13 @@ session the same afternoon.
 - **Two `clip.Path`s can't be open on the same `op.Ops` at once.** Calling `Begin` on a second
   path while the first is still recording panics with "cannot mix multi ops with single ones".
   Build one path, `End` it and paint it, then start the next.
+- **Don't stroke many open segments in one path (`clip.Stroke`)**: it leaves faint vertical
+  streaks below them, down to the bottom of the clip. Seen in M0 with 169 edges and with stroked
+  node rings. Draw edges as thin quads filled with `clip.Outline` (same winding for every quad, so
+  crossings stay filled under Gio's non-zero rule) and rings as a disc under a smaller disc.
+- **Unconnected groups drift apart under a fixed gravity**: IPv4 and IPv6 endpoints never share a
+  conversation, and with gravity 0.1 they settled half a window apart. Gravity grows with
+  √(endpoints) now.
 - **Gio's headless renderer works on Windows** (`gioui.org/gpu/headless`, exact pixels, spike S7):
   use it for render checks. Unknown whether it works on a GPU-less CI runner (SPEC Q-2).
 
