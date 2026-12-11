@@ -11,6 +11,8 @@ import (
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/unit"
+
+	"github.com/GamehunterKaan/PulseMap/internal/engine"
 )
 
 // gtx is a context for calling a pane's helpers directly, drawing into scratch ops.
@@ -35,7 +37,7 @@ func busiest(t *testing.T, h *harness) f32.Point {
 	t.Helper()
 	g := &h.v.graph
 	id := g.drawn[0]
-	if !g.vis[id] {
+	if !g.visible(engine.EndpointID(id)) {
 		t.Fatal("the busiest endpoint isn't drawn")
 	}
 	return g.scr[id].Add(f32.Pt(float32(graphRect(t, h).Min.X), float32(graphRect(t, h).Min.Y)))
@@ -187,7 +189,7 @@ func TestGraphWorkerPath(t *testing.T) {
 		t.Fatal("no layout goroutine")
 	}
 	deadline := time.After(10 * time.Second)
-	for g.snap == nil || !g.snap.settled || len(g.snap.pos) < len(g.eps) {
+	for g.graphData == nil || g.snap == nil || !g.snap.settled || len(g.snap.nodes) < len(g.drawn) {
 		select {
 		case <-woke:
 		case <-deadline:
@@ -195,7 +197,7 @@ func TestGraphWorkerPath(t *testing.T) {
 		}
 		h.frame()
 	}
-	if !g.vis[g.drawn[0]] {
+	if !g.visible(engine.EndpointID(g.drawn[0])) {
 		t.Fatal("the busiest endpoint isn't drawn")
 	}
 	h.v.Close()

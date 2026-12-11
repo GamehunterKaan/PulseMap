@@ -28,11 +28,12 @@ type layoutGraph struct {
 	edges [][2]int32
 }
 
-// layoutSnap is one published picture: world positions by endpoint ID, ok false where an
-// endpoint isn't drawn. It is never changed after it is published.
+// layoutSnap is one published picture: the world position of each of nodes, which are the
+// endpoint IDs of the graph it lays out. Its size follows what is drawn, not the capture. It is
+// never changed after it is published.
 type layoutSnap struct {
+	nodes   []int32
 	pos     []f32.Point
-	ok      []bool
 	settled bool
 }
 
@@ -77,6 +78,7 @@ func (w *layoutWorker) stop() {
 func (w *layoutWorker) run() {
 	defer close(w.done)
 	var l forceLayout
+	var nodes []int32
 	var last time.Time
 	for {
 		w.mu.Lock()
@@ -91,6 +93,7 @@ func (w *layoutWorker) run() {
 		}
 		if g != nil {
 			l.setGraph(g.nodes, g.edges)
+			nodes = g.nodes
 			changed = true
 		}
 		if !l.settled() {
@@ -98,7 +101,7 @@ func (w *layoutWorker) run() {
 			changed = true
 		}
 		if changed && (l.settled() || time.Since(last) >= publishEvery) {
-			w.publish(&l)
+			w.publish(&l, nodes)
 			last = time.Now()
 		}
 		if l.settled() {
@@ -117,9 +120,11 @@ func (w *layoutWorker) run() {
 	}
 }
 
-func (w *layoutWorker) publish(l *forceLayout) {
-	s := &layoutSnap{settled: l.settled()}
-	s.pos, s.ok = l.positions(nil, nil)
+func (w *layoutWorker) publish(l *forceLayout, nodes []int32) {
+	s := &layoutSnap{nodes: nodes, pos: make([]f32.Point, len(nodes)), settled: l.settled()}
+	for i, n := range nodes {
+		s.pos[i] = l.at(n)
+	}
 	w.snap.Store(s)
 	if w.wake != nil {
 		w.wake()

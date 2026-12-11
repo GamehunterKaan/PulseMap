@@ -23,31 +23,23 @@ import (
 // packets as pulses travelling along them while the playhead passes. The layout runs on its own
 // goroutine; the busiest drawnMost endpoints are drawn and the rest counted in a note.
 type Graph struct {
-	wake   func()        // asks for a frame; the layout goroutine calls it when it publishes
+	wake   func()        // asks for a frame; the layout and the counting goroutines call it
 	worker *layoutWorker // started on the first frame; nil after stop
-	still  *forceLayout  // tests only: the layout run on the frame goroutine, always settled
+	still  *forceLayout  // tests only: counting and layout run on the frame goroutine, settled
 
-	// What is drawn, recounted when the index grows (refresh).
-	dataIP     int64
-	dataDone   bool
-	dataAt     time.Time
-	eps        []engine.Endpoint
-	convs      []engine.Conversation
-	epBytes    []int64 // over the whole capture, by endpoint ID
-	epPackets  []int64
-	convBytes  []int64 // by conversation ID
-	convPacks  []int64
-	drawn      []int32 // endpoint IDs drawn, busiest first
-	slot       []int32 // endpoint ID → index in drawn, or -1 when not drawn
-	edges      []int32 // conversation IDs drawn: both ends drawn, not a loop
-	edgeOf     []int32 // conversation ID → index in edges, or -1
-	edgeTier   []uint8 // by index in edges: brighter and wider with traffic
-	hidden     int     // endpoints not drawn
+	// What is drawn: counted off the frame when the index grows, at most twice a second while
+	// indexing, as copying and sorting the tables of a large capture takes longer than a frame.
+	*graphData
+	counting   bool
+	counted    chan *graphData
+	countAt    time.Time
 	sentAspect float32
 
 	// Where the nodes are. shown eases towards the published positions, so groups that merge or
 	// are repacked move rather than jump (D71).
 	snap    *layoutSnap
+	target  []f32.Point // the snapshot's positions by endpoint ID, valid where inSnap
+	inSnap  []bool
 	shown   []f32.Point // world, by endpoint ID
 	placed  []bool
 	shownAt time.Time
@@ -66,11 +58,11 @@ type Graph struct {
 	hover    f32.Point
 
 	// scratch, reused every frame
-	scr       []f32.Point // screen position by endpoint ID, valid where vis
-	vis       []bool
-	radius    []float32 // node radius by endpoint ID
-	active    []uint32  // by index in edges: equal to gen while carrying pulses
-	gen       uint32
+	gen       uint32      // this frame's number: marks visGen and active
+	scr       []f32.Point // screen position by endpoint ID, valid where visible
+	visGen    []uint32    // by endpoint ID: gen when on screen this frame
+	radius    []float32   // node radius by endpoint ID
+	active    []uint32    // by index in edges: gen while carrying pulses
 	pulses    [4][]f32.Point
 	legend    [4]int64
 	stride    int
@@ -79,6 +71,25 @@ type Graph struct {
 	ctrs      []f32.Point
 	rads      []float32
 	labels    []image.Rectangle
+}
+
+// graphData is one count of what the Graph draws. It is never changed once counted.
+type graphData struct {
+	ip        int64 // indexed packets when counted
+	done      bool  // indexing had ended
+	eps       []engine.Endpoint
+	convs     []engine.Conversation
+	epBytes   []int64 // over the whole capture, by endpoint ID
+	epPackets []int64
+	convBytes []int64 // by conversation ID
+	convPacks []int64
+	drawn     []int32 // endpoint IDs drawn, busiest first
+	slot      []int32 // endpoint ID → index in drawn, or -1 when not drawn
+	edges     []int32 // conversation IDs drawn: both ends drawn, not a loop
+	edgeOf    []int32 // conversation ID → index in edges, or -1
+	edgeTier  []uint8 // by index in edges: brighter and wider with traffic
+	hidden    int     // endpoints not drawn
+	layout    layoutGraph
 }
 
 // drawnMost is how many endpoints are drawn, busiest first (D71; spike S13). Tests lower it.
@@ -104,16 +115,17 @@ var legendOrder = [4]engine.Proto{engine.ProtoTCP, engine.ProtoUDP, engine.Proto
 
 var protoName = [4]string{engine.ProtoOther: "Other", engine.ProtoTCP: "TCP", engine.ProtoUDP: "UDP", engine.ProtoICMP: "ICMP"}
 
-// settle makes the layout run on the frame goroutine and settle before each frame, so a test's
-// picture doesn't depend on timing.
+// settle makes counting and the layout run on the frame goroutine and settle before each frame,
+// so a test's picture doesn't depend on timing.
 func (g *Graph) settle(c *engine.Capture) {
 	g.stop()
 	g.still = &forceLayout{aspect: 1.6}
-	g.dataAt = time.Time{}
+	g.graphData, g.counting = nil, false
 	g.refresh(c, time.Time{})
 }
 
-// stop ends the layout goroutine; the capture is being replaced or the window closed.
+// stop ends the layout goroutine; the capture is being replaced or the window closed. A count
+// still running finishes on its own and is dropped.
 func (g *Graph) stop() {
 	if g.worker != nil {
 		g.worker.stop()
@@ -121,105 +133,151 @@ func (g *Graph) stop() {
 	}
 }
 
-// refresh recounts traffic and chooses what is drawn when the index has grown, at most twice a
-// second while indexing. It is the only place the tables are copied.
+// refresh takes a finished count, and starts a new one when the index has grown.
 func (g *Graph) refresh(c *engine.Capture, now time.Time) {
-	ip, done := c.Stats().IP, c.Progress().Done
-	if !g.dataAt.IsZero() && (ip == g.dataIP && done == g.dataDone || !done && now.Sub(g.dataAt) < refreshEvery) {
+	if g.counting {
+		select {
+		case d := <-g.counted:
+			g.counting = false
+			g.apply(d)
+		default:
+			return
+		}
+	}
+	if g.graphData != nil {
+		ip, done := c.Stats().IP, c.Progress().Done
+		if ip == g.ip && done == g.done || !done && now.Sub(g.countAt) < refreshEvery {
+			return
+		}
+	}
+	g.countAt = now
+	if g.still != nil {
+		g.apply(countGraph(c, drawnMost))
 		return
 	}
-	g.dataIP, g.dataDone, g.dataAt = ip, done, now
-	if g.dataAt.IsZero() {
-		g.dataAt = time.Unix(0, 1) // a test's fixed clock still counts as refreshed
+	if g.counted == nil {
+		g.counted = make(chan *graphData, 1)
 	}
-	g.eps, g.convs = c.Endpoints(), c.Conversations()
-	ne, nc := len(g.eps), len(g.convs)
-	g.epBytes, g.epPackets = resize(g.epBytes, ne), resize(g.epPackets, ne)
-	g.convBytes, g.convPacks = resize(g.convBytes, nc), resize(g.convPacks, nc)
+	g.counting = true
+	most, out, wake := drawnMost, g.counted, g.wake
+	go func() {
+		out <- countGraph(c, most)
+		if wake != nil {
+			wake()
+		}
+	}()
+}
+
+func (g *Graph) apply(d *graphData) {
+	g.graphData = d
+	if g.still != nil {
+		g.still.setGraph(d.layout.nodes, d.layout.edges)
+		g.still.run(5000)
+		g.snapStill()
+	} else if g.worker != nil {
+		g.worker.setGraph(d.layout)
+	}
+}
+
+// countGraph copies the tables, totals traffic and chooses the `most` busiest endpoints to draw.
+// It runs on its own goroutine.
+func countGraph(c *engine.Capture, most int) *graphData {
+	d := &graphData{ip: c.Stats().IP, done: c.Progress().Done}
+	d.eps, d.convs = c.Endpoints(), c.Conversations()
+	ne, nc := len(d.eps), len(d.convs)
+	d.epBytes, d.epPackets = make([]int64, ne), make([]int64, ne)
+	d.convBytes, d.convPacks = make([]int64, nc), make([]int64, nc)
 	for _, a := range c.ConversationActivity(c.Span()) {
 		if int(a.Conv) >= nc {
 			continue
 		}
-		cv := g.convs[a.Conv]
+		cv := d.convs[a.Conv]
 		if int(cv.A) >= ne || int(cv.B) >= ne {
 			continue
 		}
-		g.convBytes[a.Conv], g.convPacks[a.Conv] = a.Bytes, a.Packets
-		g.epBytes[cv.A] += a.Bytes
-		g.epPackets[cv.A] += a.Packets
+		d.convBytes[a.Conv], d.convPacks[a.Conv] = a.Bytes, a.Packets
+		d.epBytes[cv.A] += a.Bytes
+		d.epPackets[cv.A] += a.Packets
 		if cv.B != cv.A {
-			g.epBytes[cv.B] += a.Bytes
-			g.epPackets[cv.B] += a.Packets
+			d.epBytes[cv.B] += a.Bytes
+			d.epPackets[cv.B] += a.Packets
 		}
 	}
 
 	// The busiest endpoints, by bytes, then by ID so the choice is stable.
-	g.drawn = g.drawn[:0]
+	d.drawn = make([]int32, ne)
 	for id := range ne {
-		g.drawn = append(g.drawn, int32(id))
+		d.drawn[id] = int32(id)
 	}
-	slices.SortStableFunc(g.drawn, func(a, b int32) int {
+	slices.SortStableFunc(d.drawn, func(a, b int32) int {
 		switch {
-		case g.epBytes[a] > g.epBytes[b]:
+		case d.epBytes[a] > d.epBytes[b]:
 			return -1
-		case g.epBytes[a] < g.epBytes[b]:
+		case d.epBytes[a] < d.epBytes[b]:
 			return 1
 		}
 		return 0
 	})
-	g.drawn = g.drawn[:min(ne, drawnMost)]
-	g.hidden = ne - len(g.drawn)
-	g.slot = resize(g.slot, ne)
-	for i := range g.slot {
-		g.slot[i] = -1
+	d.drawn = d.drawn[:min(ne, most)]
+	d.hidden = ne - len(d.drawn)
+	d.slot = make([]int32, ne)
+	for i := range d.slot {
+		d.slot[i] = -1
 	}
-	for i, id := range g.drawn {
-		g.slot[id] = int32(i)
+	for i, id := range d.drawn {
+		d.slot[id] = int32(i)
 	}
 
-	g.edges, g.edgeTier = g.edges[:0], g.edgeTier[:0]
-	g.edgeOf = resize(g.edgeOf, nc)
+	d.edgeOf = make([]int32, nc)
 	var peak int64 = 1
-	for i, cv := range g.convs {
-		g.edgeOf[i] = -1
-		if cv.A != cv.B && g.drawnID(int32(cv.A)) && g.drawnID(int32(cv.B)) {
-			g.edgeOf[i] = int32(len(g.edges))
-			g.edges = append(g.edges, int32(i))
-			peak = max(peak, g.convBytes[i])
+	for i, cv := range d.convs {
+		d.edgeOf[i] = -1
+		if cv.A != cv.B && d.drawnID(int32(cv.A)) && d.drawnID(int32(cv.B)) {
+			d.edgeOf[i] = int32(len(d.edges))
+			d.edges = append(d.edges, int32(i))
+			peak = max(peak, d.convBytes[i])
 		}
 	}
-	lg := layoutGraph{nodes: slices.Sorted(slices.Values(g.drawn))}
-	for _, ci := range g.edges {
-		f := math.Log1p(float64(g.convBytes[ci])) / math.Log1p(float64(peak))
-		g.edgeTier = append(g.edgeTier, uint8(min(int(f*3), 2)))
-		cv := g.convs[ci]
-		lg.edges = append(lg.edges, [2]int32{int32(cv.A), int32(cv.B)})
+	d.layout.nodes = slices.Sorted(slices.Values(d.drawn))
+	for _, ci := range d.edges {
+		f := math.Log1p(float64(d.convBytes[ci])) / math.Log1p(float64(peak))
+		d.edgeTier = append(d.edgeTier, uint8(min(int(f*3), 2)))
+		cv := d.convs[ci]
+		d.layout.edges = append(d.layout.edges, [2]int32{int32(cv.A), int32(cv.B)})
 	}
-	if g.still != nil {
-		g.still.setGraph(lg.nodes, lg.edges)
-		g.still.run(5000)
-		g.snapStill()
-	} else if g.worker != nil {
-		g.worker.setGraph(lg)
-	}
+	return d
 }
+
+func (d *graphData) drawnID(id int32) bool { return int(id) < len(d.slot) && d.slot[id] >= 0 }
 
 func (g *Graph) snapStill() {
-	s := &layoutSnap{settled: true}
-	s.pos, s.ok = g.still.positions(nil, nil)
-	g.snap = s
+	nodes := g.still.nodesOf()
+	s := &layoutSnap{nodes: nodes, pos: make([]f32.Point, len(nodes)), settled: true}
+	for i, n := range nodes {
+		s.pos[i] = g.still.at(n)
+	}
+	g.setSnap(s)
 }
 
-func (g *Graph) drawnID(id int32) bool { return int(id) < len(g.slot) && g.slot[id] >= 0 }
-
-// resize returns s with length n, zeroed, reusing its storage.
-func resize[T any](s []T, n int) []T {
-	if cap(s) < n {
-		return make([]T, n)
+// setSnap takes a newly published layout.
+func (g *Graph) setSnap(s *layoutSnap) {
+	if g.snap != nil {
+		for _, id := range g.snap.nodes {
+			g.inSnap[id] = false
+		}
 	}
-	s = s[:n]
-	clear(s)
-	return s
+	g.snap = s
+	if s == nil {
+		return
+	}
+	for _, id := range s.nodes {
+		if int(id) >= len(g.inSnap) {
+			g.inSnap, g.target = grow(g.inSnap, int(id)+1), grow(g.target, int(id)+1)
+		}
+	}
+	for i, id := range s.nodes {
+		g.inSnap[id], g.target[id] = true, s.pos[i]
+	}
 }
 
 // setAspect repacks the groups when the pane's shape changes materially (D71).
@@ -256,20 +314,20 @@ func (g *Graph) easing(now time.Time) float32 {
 // ease moves shown positions by k towards the published ones; it reports whether any still
 // moves.
 func (g *Graph) ease(k float32) bool {
-	s := g.snap
-	g.shown, g.placed = grow(g.shown, len(s.pos)), grow(g.placed, len(s.pos))
+	g.shown, g.placed = grow(g.shown, len(g.target)), grow(g.placed, len(g.target))
 	moving := false
 	for _, id := range g.drawn {
-		if int(id) >= len(s.pos) || !s.ok[id] {
+		if int(id) >= len(g.inSnap) || !g.inSnap[id] {
 			continue
 		}
+		t := g.target[id]
 		if !g.placed[id] {
-			g.shown[id], g.placed[id] = s.pos[id], true
+			g.shown[id], g.placed[id] = t, true
 			continue
 		}
-		d := s.pos[id].Sub(g.shown[id])
+		d := t.Sub(g.shown[id])
 		if d.X*d.X+d.Y*d.Y < 1e-6 {
-			g.shown[id] = s.pos[id]
+			g.shown[id] = t
 			continue
 		}
 		g.shown[id] = g.shown[id].Add(d.Mul(k))
@@ -280,16 +338,20 @@ func (g *Graph) ease(k float32) bool {
 
 // grow extends s to at least n, keeping what it holds.
 func grow[T any](s []T, n int) []T {
-	for len(s) < n {
-		var zero T
-		s = append(s, zero)
+	if n > len(s) {
+		s = append(s, make([]T, n-len(s))...)
 	}
 	return s
 }
 
 // isShown reports whether an endpoint is drawn and has a position.
 func (g *Graph) isShown(id int32) bool {
-	return g.drawnID(id) && int(id) < len(g.placed) && g.placed[id] && int(id) < len(g.snap.ok) && g.snap.ok[id]
+	return g.drawnID(id) && int(id) < len(g.inSnap) && g.inSnap[id] && g.placed[id]
+}
+
+// visible reports whether an endpoint is on screen this frame.
+func (g *Graph) visible(id engine.EndpointID) bool {
+	return int(id) < len(g.visGen) && g.visGen[id] == g.gen
 }
 
 // fitView eases the view towards one that shows every drawn endpoint, unless the user has panned
@@ -417,9 +479,14 @@ func (g *Graph) Layout(gtx layout.Context, th *Theme, c *engine.Capture, playhea
 		g.worker = startLayoutWorker(g.wake)
 	}
 	g.refresh(c, gtx.Now)
+	if g.graphData == nil {
+		return layout.Dimensions{Size: size}
+	}
 	g.setAspect(size)
 	if g.worker != nil {
-		g.snap = g.worker.snap.Load()
+		if s := g.worker.snap.Load(); s != g.snap {
+			g.setSnap(s)
+		}
 	}
 	if g.snap == nil {
 		return layout.Dimensions{Size: size}
@@ -435,18 +502,17 @@ func (g *Graph) Layout(gtx layout.Context, th *Theme, c *engine.Capture, playhea
 
 	dp := gtx.Metric.PxPerDp
 	ne := len(g.eps)
-	g.scr, g.vis, g.radius = grow(g.scr, ne)[:ne], grow(g.vis, ne)[:ne], grow(g.radius, ne)[:ne]
-	clear(g.vis)
+	g.scr, g.visGen, g.radius = grow(g.scr, ne), grow(g.visGen, ne), grow(g.radius, ne)
+	g.gen++
 	for _, id := range g.drawn {
 		if g.isShown(id) {
-			g.scr[id], g.vis[id] = g.toScreen(g.shown[id]), true
+			g.scr[id], g.visGen[id] = g.toScreen(g.shown[id]), g.gen
 			g.radius[id] = min(4+1.6*float32(math.Log2(1+float64(g.epBytes[id])/2000)), 16) * dp
 		}
 	}
 
 	// Pulses: packets sent in the last `travel`, where they are along their edge. Their
 	// conversations' edges are drawn brightest.
-	g.gen++
 	g.active = grow(g.active, len(g.edges))
 	for i := range g.pulses {
 		g.pulses[i] = g.pulses[i][:0]
@@ -462,7 +528,7 @@ func (g *Graph) Layout(gtx layout.Context, th *Theme, c *engine.Capture, playhea
 				return
 			}
 			cv := g.convs[p.Conv]
-			if !g.vis[cv.A] || !g.vis[cv.B] {
+			if !g.visible(cv.A) || !g.visible(cv.B) {
 				return
 			}
 			g.active[g.edgeOf[p.Conv]] = g.gen
@@ -487,7 +553,7 @@ func (g *Graph) Layout(gtx layout.Context, th *Theme, c *engine.Capture, playhea
 	g.segActive = g.segActive[:0]
 	for i, ci := range g.edges {
 		cv := g.convs[ci]
-		if !g.vis[cv.A] || !g.vis[cv.B] {
+		if !g.visible(cv.A) || !g.visible(cv.B) {
 			continue
 		}
 		a, b := g.scr[cv.A], g.scr[cv.B]
@@ -514,7 +580,7 @@ func (g *Graph) Layout(gtx layout.Context, th *Theme, c *engine.Capture, playhea
 	// circles in one path leaves streaks (lessons: Gio).
 	g.ctrs, g.rads = g.ctrs[:0], g.rads[:0]
 	for _, id := range g.drawn {
-		if g.vis[id] {
+		if g.visible(engine.EndpointID(id)) {
 			g.ctrs, g.rads = append(g.ctrs, g.scr[id]), append(g.rads, g.radius[id])
 		}
 	}
@@ -551,7 +617,7 @@ func (g *Graph) hovered(gtx layout.Context, th *Theme) []string {
 	dp := gtx.Metric.PxPerDp
 	best, bestD := int32(-1), float32(math.MaxFloat32)
 	for _, id := range g.drawn {
-		if !g.vis[id] {
+		if !g.visible(engine.EndpointID(id)) {
 			continue
 		}
 		d := g.scr[id].Sub(g.hover)
@@ -570,7 +636,7 @@ func (g *Graph) hovered(gtx layout.Context, th *Theme) []string {
 	edge, edgeD := -1, 4*dp
 	for i, ci := range g.edges {
 		cv := g.convs[ci]
-		if !g.vis[cv.A] || !g.vis[cv.B] {
+		if !g.visible(cv.A) || !g.visible(cv.B) {
 			continue
 		}
 		if d := segDist(g.hover, g.scr[cv.A], g.scr[cv.B]); d < edgeD {
@@ -635,7 +701,7 @@ func (g *Graph) drawLabels(gtx layout.Context, th *Theme) {
 		if len(g.labels) == labelMost {
 			break
 		}
-		if !g.vis[id] {
+		if !g.visible(engine.EndpointID(id)) {
 			continue
 		}
 		s := g.eps[id].Addr.String()

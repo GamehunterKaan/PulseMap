@@ -25,10 +25,8 @@ func TestLayoutWorker(t *testing.T) {
 			default:
 			}
 			if s := w.snap.Load(); s != nil {
-				for i := range s.pos {
-					if s.ok[i] {
-						_ = s.pos[i].X + s.pos[i].Y
-					}
+				for i := range s.nodes {
+					_ = s.pos[i].X + s.pos[i].Y + float32(s.nodes[i])
 				}
 			}
 		}
@@ -43,7 +41,7 @@ func TestLayoutWorker(t *testing.T) {
 
 	deadline := time.Now().Add(10 * time.Second)
 	for {
-		if s := w.snap.Load(); s != nil && s.settled && len(s.pos) == len(nodes) {
+		if s := w.snap.Load(); s != nil && s.settled && len(s.nodes) == len(nodes) {
 			break
 		}
 		if time.Now().After(deadline) {
@@ -54,10 +52,8 @@ func TestLayoutWorker(t *testing.T) {
 	close(stopRead)
 	<-readDone
 	s := w.snap.Load()
-	for _, n := range nodes {
-		if !s.ok[n] {
-			t.Fatalf("endpoint %d has no position", n)
-		}
+	if len(s.pos) != len(nodes) {
+		t.Fatalf("%d positions for %d endpoints", len(s.pos), len(nodes))
 	}
 	if wakes.Load() == 0 {
 		t.Fatal("the worker never woke the window")

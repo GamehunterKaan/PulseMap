@@ -303,6 +303,20 @@ func (l *forceLayout) pack() {
 	}
 }
 
+// nodesOf lists the drawn endpoint IDs, ascending.
+func (l *forceLayout) nodesOf() []int32 {
+	var out []int32
+	for id, c := range l.compOf {
+		if c >= 0 {
+			out = append(out, int32(id))
+		}
+	}
+	return out
+}
+
+// at is a drawn endpoint's world position.
+func (l *forceLayout) at(id int32) f32.Point { return l.local[id].Add(l.comps[l.compOf[id]].offset) }
+
 // positions writes every drawn endpoint's world position into out, indexed by endpoint ID,
 // with ok false for those not drawn. It reuses out's storage.
 func (l *forceLayout) positions(out []f32.Point, ok []bool) ([]f32.Point, []bool) {
