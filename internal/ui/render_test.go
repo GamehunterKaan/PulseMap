@@ -18,14 +18,14 @@ import (
 var update = flag.Bool("update", false, "rewrite the reference images in testdata/render")
 
 // render draws the whole window for a capture with the playhead at frac of the span.
-func render(t *testing.T, p Palette, s Style, capture string, size image.Point, frac float64) *image.RGBA {
+func render(t *testing.T, p Palette, capture string, size image.Point, frac float64) *image.RGBA {
 	t.Helper()
 	win, err := headless.NewWindow(size.X, size.Y)
 	if err != nil {
 		t.Skipf("no headless renderer here (SPEC Q-2): %v", err)
 	}
 	defer win.Release()
-	v := NewView(NewTheme(p, s))
+	v := NewView(NewTheme(p))
 	if err := v.Open(capture); err != nil {
 		t.Fatal(err)
 	}
@@ -57,8 +57,14 @@ func render(t *testing.T, p Palette, s Style, capture string, size image.Point, 
 // TestRenderGraphAndTimeline compares the M0 window against a reference image (D20).
 // Rerun with -update after an intended visual change, and look at the new image before committing.
 func TestRenderGraphAndTimeline(t *testing.T) {
-	img := render(t, DefaultPalette, DefaultStyle, "../../testdata/small.pcap", image.Pt(1000, 640), 0.5)
-	ref := filepath.Join("testdata", "render", "graph_timeline.png")
+	for _, p := range []Palette{DarkPalette, LightPalette} {
+		t.Run(p.Name, func(t *testing.T) { checkRender(t, p) })
+	}
+}
+
+func checkRender(t *testing.T, p Palette) {
+	img := render(t, p, "../../testdata/small.pcap", image.Pt(1000, 640), 0.5)
+	ref := filepath.Join("testdata", "render", "graph_timeline-"+p.Name+".png")
 	if *update {
 		writePNG(t, ref, img)
 		return

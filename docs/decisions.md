@@ -189,3 +189,14 @@ selection and export are added later as additions. *The price:* `Packets` takes 
 the read lock, so a slow or re-entrant UI callback would stall indexing; M0's in-memory index
 answers window queries in time proportional to the window, which track A must remove for
 unlimited sizes (D15).
+
+**D52. Visual direction: Observatory, refined variant (the product owner, 2026-12-11).**
+*Decision:* of three directions rendered in Gio (A Observatory, B Ink, C Signal;
+`docs/design/m0-directions.png`), the product owner chose A and rejected B and C outright. Of three
+ways of drawing A (`docs/design/m0-looks-a.png`), they chose A1: blue-black (dark) or pale
+blue-grey (light) with cool blue structure and a warm playhead; straight edges whose brightness
+and width grow with the conversation's traffic; ring nodes sized by traffic; pulses with a soft
+halo; labels beside the 20 busiest endpoints; the played part of the timeline brighter. Protocol
+colours are Okabe–Ito (TCP sky or blue, UDP orange or vermillion, ICMP reddish purple). *The
+price:* edges and nodes share one hue, so protocol is told only by pulse colour; a legend or a
+second cue is needed before D16's "colour never carries meaning alone" holds.

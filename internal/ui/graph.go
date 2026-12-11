@@ -37,8 +37,11 @@ type Graph struct {
 	pulseR     []float32
 }
 
-// maxPulses is the most pulses drawn per frame; more are sampled (SPEC §6).
-const maxPulses = 4000
+const (
+	maxPulses    = 4000 // per frame; more are sampled (SPEC §6)
+	pulseRadius  = 3.5  // dp
+	labelledMost = 20   // endpoints with an address label, busiest first
+)
 
 // settle runs the layout for n steps; tests use it to reach a stable picture.
 func (g *Graph) settle(c *engine.Capture, n int) {
@@ -118,39 +121,17 @@ func (g *Graph) Layout(gtx layout.Context, th *Theme, c *engine.Capture, playhea
 	}
 
 	toScreen := g.fit(size, float32(gtx.Dp(32)))
-	st := th.Style
 	dp := gtx.Metric.PxPerDp
 	centres := make([]f32.Point, len(g.pos))
 	for i := range g.pos {
 		centres[i] = toScreen(g.pos[i])
 	}
-	// edgeAt is the point a fraction t along conversation cv, from A to B.
-	edgeAt := func(cv engine.Conversation, t float32) f32.Point {
-		a, b := centres[cv.A], centres[cv.B]
-		if !st.Curved {
-			return a.Add(b.Sub(a).Mul(t))
-		}
-		d := b.Sub(a)
-		ctrl := a.Add(d.Mul(0.5)).Add(f32.Pt(-d.Y, d.X).Mul(0.12))
-		u := 1 - t
-		return a.Mul(u * u).Add(ctrl.Mul(2 * u * t)).Add(b.Mul(t * t))
-	}
-	segments := 1
-	if st.Curved {
-		segments = 10
-	}
 	addEdge := func(segs []f32.Point, cv engine.Conversation) []f32.Point {
-		prev := edgeAt(cv, 0)
-		for k := 1; k <= segments; k++ {
-			next := edgeAt(cv, float32(k)/float32(segments))
-			segs = append(segs, prev, next)
-			prev = next
-		}
-		return segs
+		return append(segs, centres[cv.A], centres[cv.B])
 	}
 
-	// Edges: quiet by default, brighter with more traffic (if weighted), brightest while
-	// carrying pulses.
+	// Edges: brighter and wider with their conversation's traffic, brightest while carrying
+	// pulses.
 	win := engine.Window{Start: playhead - travel, End: playhead + 1}
 	active := map[engine.ConversationID]bool{}
 	for _, a := range c.ConversationActivity(win) {
@@ -164,7 +145,7 @@ func (g *Graph) Layout(gtx layout.Context, th *Theme, c *engine.Capture, playhea
 	}
 	for _, cv := range convs {
 		tier := 0
-		if st.EdgeWeight && int(cv.ID) < len(g.convBytes) {
+		if int(cv.ID) < len(g.convBytes) {
 			f := math.Log1p(float64(g.convBytes[cv.ID])) / math.Log1p(float64(peak))
 			tier = min(int(f*3), 2)
 		}
@@ -198,7 +179,9 @@ func (g *Graph) Layout(gtx layout.Context, th *Theme, c *engine.Capture, playhea
 			if !p.AtoB {
 				f = 1 - f
 			}
-			g.pulses[p.Proto] = append(g.pulses[p.Proto], edgeAt(convs[p.Conv], f))
+			cv := convs[p.Conv]
+			a, b := centres[cv.A], centres[cv.B]
+			g.pulses[p.Proto] = append(g.pulses[p.Proto], a.Add(b.Sub(a).Mul(f)))
 			return true
 		})
 	}
@@ -214,10 +197,8 @@ func (g *Graph) Layout(gtx layout.Context, th *Theme, c *engine.Capture, playhea
 		return rs
 	}
 	for proto, pts := range g.pulses {
-		if st.PulseHalo {
-			dots(gtx.Ops, pts, radius(len(pts), 2.6*st.PulseRadius*dp), withAlpha(th.Proto[proto], 45))
-		}
-		dots(gtx.Ops, pts, radius(len(pts), st.PulseRadius*dp), th.Proto[proto])
+		dots(gtx.Ops, pts, radius(len(pts), 2.6*pulseRadius*dp), withAlpha(th.Proto[proto], 45)) // halo
+		dots(gtx.Ops, pts, radius(len(pts), pulseRadius*dp), th.Proto[proto])
 	}
 
 	// Nodes, sized by their traffic. A ring is a disc under a smaller disc: stroking many
@@ -228,13 +209,8 @@ func (g *Graph) Layout(gtx layout.Context, th *Theme, c *engine.Capture, playhea
 		radii[i] = min(4+1.6*float32(math.Log2(1+float64(g.byteOf(i))/2000)), 16) * dp
 		inner[i] = radii[i] - 1.5*dp
 	}
-	if st.FilledNodes {
-		dots(gtx.Ops, centres, radii, th.Node)
-		dots(gtx.Ops, centres, inner, th.NodeStroke)
-	} else {
-		dots(gtx.Ops, centres, radii, th.NodeStroke)
-		dots(gtx.Ops, centres, inner, th.Node)
-	}
+	dots(gtx.Ops, centres, radii, th.NodeStroke)
+	dots(gtx.Ops, centres, inner, th.Node)
 
 	// Labels for the busiest endpoints.
 	order := make([]int, len(eps))
@@ -242,13 +218,10 @@ func (g *Graph) Layout(gtx layout.Context, th *Theme, c *engine.Capture, playhea
 		order[i] = i
 	}
 	sort.SliceStable(order, func(i, j int) bool { return g.byteOf(order[i]) > g.byteOf(order[j]) })
-	for _, i := range order[:min(len(order), st.Labels)] {
+	for _, i := range order[:min(len(order), labelledMost)] {
 		l := material.Label(th.M, unit.Sp(11), eps[i].Addr.String())
 		l.Color = th.TextMuted
-		pt := centres[i].Add(f32.Pt(-radii[i], radii[i]+2*dp))
-		if st.LabelSide {
-			pt = centres[i].Add(f32.Pt(radii[i]+4*dp, -7*dp))
-		}
+		pt := centres[i].Add(f32.Pt(radii[i]+4*dp, -7*dp)) // beside the node
 		off := op.Offset(pt.Round()).Push(gtx.Ops)
 		lg := gtx
 		lg.Constraints = layout.Constraints{Max: size}

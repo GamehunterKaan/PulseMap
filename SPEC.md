@@ -138,7 +138,10 @@ track A. PulseMap never compiles real BPF and never needs a library to filter.
 - Dark and light themes, following the Windows setting.
 - Colour-blind-safe palette; colour never carries meaning alone.
 - Every action reachable from the keyboard.
-- Visual direction: two or three directions rendered in Gio in M0; the product owner picks one.
+- Visual direction: **Observatory** (D52). Dark: blue-black with cool blue structure; light: pale
+  blue-grey with navy. A warm playhead. Edges grow brighter and wider with their conversation's
+  traffic; nodes are rings sized by traffic; pulses carry the protocol colour (Okabe–Ito) with a
+  soft halo; the 20 busiest endpoints are labelled beside their node.
 
 ## 8. Command line (D9)
 

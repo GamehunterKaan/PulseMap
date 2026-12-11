@@ -8,7 +8,7 @@ this file says *which tests at which step*. Add a row whenever a feature lands, 
 | Venue | What it is | Use it for | It can't do |
 |---|---|---|---|
 | **LOCAL** | The dev machine: Windows 11 (build 26300), x64, Go 1.27.3, Npcap installed (non-admin capture allowed), GPU present. Checked by spikes S1–S7. | Unit, race, fuzz, cross-builds, headless render checks, timing | Prove "works without Npcap" by absence (Npcap is installed): use `go list -deps` instead; a clean Windows 10 or arm64 machine |
-| **CI** | GitHub Actions on `GamehunterKaan/PulseMap` (public; Actions enabled, all actions allowed: checked 2026-12-11 via the API). Windows and Ubuntu runners. No workflow has run yet: M0's first run checks it. | Every-push gate on a clean machine; Linux engine build and tests | GPU rendering (unknown, SPEC Q-2); anything visual |
+| **CI** | GitHub Actions on `GamehunterKaan/PulseMap` (public; Actions enabled, all actions allowed: checked 2026-12-11 via the API). Windows and Ubuntu runners. First run passed 2026-12-11 (results log). | Every-push gate on a clean machine; Linux engine build and tests | Judging how anything looks (the render check only compares against references) |
 | **HW** | The product owner at the keyboard on their own machine | Visual direction choice, manual visual pass before a release | Automation: keep it to a checklist |
 
 Rules of thumb: anything visual is judged on **HW**; whether a build is clean of a dependency is
@@ -40,7 +40,7 @@ Venue in bold is where the test *must* pass; others are optional confirmations.
 | `go list -deps ./cmd/pulsemap` contains no `gopacket/pcap` | D22 | **LOCAL**; CI |
 | `CGO_ENABLED=0` builds for windows/amd64 and windows/arm64 | D5 | **LOCAL**; CI |
 | Engine builds and its tests pass on Linux | D5 | **CI** |
-| Headless render check: Graph and Timeline panes against reference images | D20 | **LOCAL**; CI if SPEC Q-2 allows |
+| Headless render check: Graph and Timeline panes against reference images, dark and light themes | D20, D52 | **LOCAL**, **CI** (Windows; Q-2 answered) |
 | Opening a generated capture shows Graph and Timeline side by side; splitter drags; play, pause, speed, seek work | SPEC §6, §14 M0 | **HW** |
 | Visual directions shown; the product owner picks one | D16 | **HW** |
 | Index pass timing on a generated 2M-packet pcapng, cold and warm cache | D15 | **LOCAL** (one-off, recorded) |

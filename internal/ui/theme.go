@@ -10,7 +10,7 @@ import (
 	"github.com/GamehunterKaan/PulseMap/internal/engine"
 )
 
-// Palette is every colour the panes draw with. The visual direction (D16) is a Palette.
+// Palette is every colour the panes draw with.
 type Palette struct {
 	Name                string
 	Background, Surface color.NRGBA
@@ -22,24 +22,9 @@ type Palette struct {
 	Proto               [4]color.NRGBA // indexed by engine.Proto
 }
 
-// Style is how the Graph pane draws, independent of colour.
-type Style struct {
-	PulseRadius float32 // dp
-	PulseHalo   bool    // a faint wider disc under each pulse
-	Curved      bool    // edges bend slightly, so parallel ones separate
-	FilledNodes bool    // nodes are solid discs, not rings
-	EdgeWeight  bool    // edges get brighter and wider with their conversation's traffic
-	Labels      int     // endpoints labelled, busiest first
-	LabelSide   bool    // label beside the node rather than below it
-}
-
-// DefaultStyle is M0's first look.
-var DefaultStyle = Style{PulseRadius: 2.5, Labels: 40}
-
-// Theme is a palette and a style plus the text shaper the panes share.
+// Theme is a palette plus the text shaper the panes share.
 type Theme struct {
 	Palette
-	Style
 	M *material.Theme
 }
 
@@ -49,35 +34,37 @@ func rgb(c uint32) color.NRGBA {
 
 func withAlpha(c color.NRGBA, a uint8) color.NRGBA { c.A = a; return c }
 
-// DefaultPalette is a neutral dark palette used until the product owner picks a direction (D16).
-var DefaultPalette = Palette{
-	Name:       "default",
-	Background: rgb(0x0f1419),
-	Surface:    rgb(0x161c23),
-	Divider:    rgb(0x2a323c),
-	Text:       rgb(0xe6e9ee),
-	TextMuted:  rgb(0x8a94a3),
-	Edge:       withAlpha(rgb(0x5b6b80), 90),
-	EdgeActive: withAlpha(rgb(0x9fb3cc), 200),
-	Node:       rgb(0x1f2933),
-	NodeStroke: rgb(0x9fb3cc),
-	Bars:       rgb(0x4a5a6e),
-	Playhead:   rgb(0xf5c451),
-	Proto: [4]color.NRGBA{
-		engine.ProtoOther: rgb(0xb0b8c4),
-		engine.ProtoTCP:   rgb(0x4cc9f0),
-		engine.ProtoUDP:   rgb(0xf4a259),
-		engine.ProtoICMP:  rgb(0xe56b9f),
-	},
+// The visual direction is Observatory (D52): blue-black or pale blue-grey, cool light for
+// structure and a warm playhead. Protocol colours are Okabe–Ito, which stay distinct under the
+// common colour-vision deficiencies.
+var (
+	okBlue, okSky, okOrange = rgb(0x0072b2), rgb(0x56b4e9), rgb(0xe69f00)
+	okPurple, okVermillion  = rgb(0xcc79a7), rgb(0xd55e00)
+)
+
+// DarkPalette is Observatory's dark theme.
+var DarkPalette = Palette{
+	Name: "observatory-dark", Background: rgb(0x0b1220), Surface: rgb(0x101a2c), Divider: rgb(0x1e2b42),
+	Text: rgb(0xdbe6f5), TextMuted: rgb(0x7f91ab), Edge: withAlpha(rgb(0x3d5a80), 110), EdgeActive: withAlpha(rgb(0x8fb8e8), 220),
+	Node: rgb(0x13223a), NodeStroke: rgb(0x8fb8e8), Bars: rgb(0x2f4a6e), Playhead: rgb(0xffb547),
+	Proto: [4]color.NRGBA{engine.ProtoOther: rgb(0xa3aec2), engine.ProtoTCP: okSky, engine.ProtoUDP: okOrange, engine.ProtoICMP: okPurple},
+}
+
+// LightPalette is Observatory's light theme.
+var LightPalette = Palette{
+	Name: "observatory-light", Background: rgb(0xf3f6fb), Surface: rgb(0xe6ecf5), Divider: rgb(0xc9d4e4),
+	Text: rgb(0x14213a), TextMuted: rgb(0x5a6b85), Edge: withAlpha(rgb(0x7d93b5), 120), EdgeActive: withAlpha(rgb(0x2a5596), 220),
+	Node: rgb(0xffffff), NodeStroke: rgb(0x2a5596), Bars: rgb(0x9fb2cf), Playhead: rgb(0xd55e00),
+	Proto: [4]color.NRGBA{engine.ProtoOther: rgb(0x6b7689), engine.ProtoTCP: okBlue, engine.ProtoUDP: okVermillion, engine.ProtoICMP: okPurple},
 }
 
 // NewTheme uses only the embedded Go fonts, so rendering is the same on every machine.
-func NewTheme(p Palette, s Style) *Theme {
+func NewTheme(p Palette) *Theme {
 	m := material.NewTheme()
 	m.Shaper = text.NewShaper(text.NoSystemFonts(), text.WithCollection(gofont.Collection()))
 	m.Palette.Fg = p.Text
 	m.Palette.Bg = p.Background
 	m.Palette.ContrastBg = p.Divider
 	m.Palette.ContrastFg = p.Text
-	return &Theme{Palette: p, Style: s, M: m}
+	return &Theme{Palette: p, M: m}
 }
