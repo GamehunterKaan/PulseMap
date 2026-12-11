@@ -172,7 +172,22 @@ written here by M1 track A. PulseMap never compiles real BPF and never needs a l
 - **Graph pane in M1** (D70, D71, D72): pan, zoom, fit, hover details, labels by zoom; Barnes–Hut
   layout off the UI goroutine; the busiest N endpoints drawn with a "+k more" note; unconnected
   groups packed in rows; a pulse shape per protocol (D74: TCP circle, UDP square, ICMP diamond,
-  other triangle, 3.5 dp with halo) and a legend.
+  other triangle, 3.5 dp with halo) and a legend. In detail:
+  - The tables are counted off the frame, at most twice a second while indexing. The 1,000
+    busiest endpoints by bytes are drawn (N, spike S13); a note in the top left counts the rest,
+    "+k more endpoints, not drawn". An edge is drawn when both its endpoints are.
+  - The layout runs on its own goroutine and publishes positions about every 15 ms; drawn
+    positions ease towards them, so merging or repacked groups move. The packing follows the
+    pane's shape when it changes by more than 10 %.
+  - The view fits every drawn endpoint, easing, until the user drags to pan or turns the wheel to
+    zoom about the pointer; "Fit to view" fits again.
+  - Hovering an endpoint rings it and shows its address with packets and bytes over the capture;
+    hovering an edge shows "A ↔ B" with the conversation's totals.
+  - Address labels go beside the busiest endpoints where they fit without overlapping, at most
+    200, so zooming in shows more of them.
+  - The legend, bottom left, lists TCP, UDP, ICMP and Other with their shape, colour and the
+    packets in the pulse window (the last pulse-travel time up to the playhead), hidden endpoints
+    included.
 - **Rendering:** draw each style as one batched path per frame. Spike S2: per-shape drawing ran at
   36 fps, batched at 95 fps, for 1,000 nodes, 1,500 edges and 1,500 pulses.
 
@@ -193,7 +208,9 @@ written here by M1 track A. PulseMap never compiles real BPF and never needs a l
   or on its tab focuses it. F6 / Shift+F6 move focus between visible panes in reading order;
   Ctrl+Tab / Ctrl+Shift+Tab switch tabs in the focused pane's stack. Window-wide: Space play or
   pause, + and − speed, Home and End, Ctrl+O, Ctrl+Shift+P, Ctrl+W close the focused pane.
-  The arrows belong to the focused pane: in the Timeline ← and → step a twentieth of the capture.
+  The arrows belong to the focused pane: in the Timeline ← and → step a twentieth of the capture;
+  in the Graph the four arrows pan a tenth of the pane. While the Graph is open, Ctrl+= (or
+  Ctrl++) and Ctrl+− zoom about the pane's centre and Ctrl+0 fits to view.
   A shortcut listens only while its command is available, so a key a pane doesn't want stays free.
   Docking by keyboard is in the command list: "Move pane left/right/up/down" (into the nearest
   stack on that side, else a new stack split off that side), "Move pane to next stack", "Grow
