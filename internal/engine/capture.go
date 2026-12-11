@@ -378,9 +378,11 @@ type PulseSlices struct {
 
 // Pulses counts the packets of each conversation, direction and protocol in slices first to
 // first+n-1 of a fixed grid: slice k is [k×width, (k+1)×width) from Start (Pulse.Slice is k), so
-// a slice that has ended never changes and a caller keeps the slices it has (D35). Zeros are left
-// out; sorted by slice, then conversation, direction (B to A first) and protocol. Counts may be
-// sampled: numbers shown to the user come from the other queries.
+// a slice that has ended never changes and a caller keeps the slices it has (D35). A packet at
+// offset o is in slice floor(o / width), rounded down, not toward zero: an out-of-order capture
+// has packets before Start (Span().Start < 0), so first and Pulse.Slice may be negative. Zeros
+// are left out; sorted by slice, then conversation, direction (B to A first) and protocol. Counts
+// may be sampled: numbers shown to the user come from the other queries.
 func (v *View) Pulses(width time.Duration, first, n int) PulseSlices {
 	none := PulseSlices{Sample: 1}
 	if width <= 0 || n <= 0 {

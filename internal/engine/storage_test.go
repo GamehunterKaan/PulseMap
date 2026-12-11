@@ -240,6 +240,23 @@ func TestPulsesOnTheGrid(t *testing.T) {
 	if all.Sample != 1 {
 		t.Fatalf("sample %d under the ceiling", all.Sample)
 	}
+	// Packets before the first one read have negative offsets: their slices are negative,
+	// rounded down, so slice -1 holds [-width, 0).
+	if span.Start >= -width || first >= -1 || all.Pulses[0].Slice != first {
+		t.Fatalf("span %+v, first slice %d, first pulse %+v: want packets well before Start", span, first, all.Pulses[0])
+	}
+	var minus1 int64
+	c.Packets(Window{-width, 0}, func(Packet) bool { minus1++; return true })
+	var got1 int64
+	for _, p := range c.Pulses(width, -1, 1).Pulses {
+		if p.Slice != -1 {
+			t.Fatalf("asked for slice -1, got %+v", p)
+		}
+		got1 += p.Packets
+	}
+	if got1 != minus1 || minus1 == 0 {
+		t.Fatalf("slice -1 has %d packets, want %d", got1, minus1)
+	}
 	want := map[pulseKey]int64{}
 	c.Packets(span, func(p Packet) bool {
 		want[pulseKey{int(floorDiv(int64(p.Offset), int64(width))), p.Conv, p.AtoB, p.Proto}]++
