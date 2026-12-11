@@ -151,7 +151,7 @@ func TestCancelKeepsIndexed(t *testing.T) {
 	if h.v.cancelled {
 		t.Fatal("cancelled a finished capture")
 	}
-	h.v.capture.Close() // what the bar's Cancel does while indexing (D24)
+	h.v.capture.Cancel() // what the bar's Cancel does while indexing (D24)
 	h.v.cancelled = true
 	h.frame()
 	if s, _ := h.v.status(); !strings.Contains(s, "490 packets") || !strings.Contains(s, "indexing cancelled") {
