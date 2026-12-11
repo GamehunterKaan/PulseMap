@@ -116,7 +116,8 @@ caught, logged and shown in a dialog with the log path (D18).
   number, wire size, flow and direction (D32). Our own chunked files read with `ReadAt`, each
   chunk sorted on its own and merged per query (D33). Details by M1 track A.
 - **Bounded tables** (D34): distinct endpoints, conversations and flows are capped; packets past
-  the cap are counted as untracked, not drawn.
+  the cap are counted as untracked, not drawn. Defaults (D75): 1M endpoints, 1.5M conversations,
+  3M flows, about 0.9 GiB at most.
 - **Queries** (D65): exact at any window size, from per-block summaries plus a scan of the two
   edge blocks.
 - **Cache lifecycle** (D66): least recently opened evicted first; an index over the whole cap lives
@@ -170,7 +171,8 @@ written here by M1 track A. PulseMap never compiles real BPF and never needs a l
   End work everywhere; arrows go to the focused pane.
 - **Graph pane in M1** (D70, D71, D72): pan, zoom, fit, hover details, labels by zoom; Barnes–Hut
   layout off the UI goroutine; the busiest N endpoints drawn with a "+k more" note; unconnected
-  groups packed in rows; a pulse shape per protocol and a legend.
+  groups packed in rows; a pulse shape per protocol (D74: TCP circle, UDP square, ICMP diamond,
+  other triangle, 3.5 dp with halo) and a legend.
 - **Rendering:** draw each style as one batched path per frame. Spike S2: per-shape drawing ran at
   36 fps, batched at 95 fps, for 1,000 nodes, 1,500 edges and 1,500 pulses.
 

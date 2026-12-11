@@ -447,3 +447,17 @@ follow changes through a registry change notification on a goroutine, and offer 
 "Theme: Follow Windows / Dark / Light"; the title bar is set dark through the window handle in
 dark mode (spike S16). *The price:* Windows-only code in the UI, behind a build tag.
 
+**D74. Pulse shapes: circle, square, diamond, triangle at 3.5 dp with halo (the product owner, 2026-12-11).**
+Settles D72's pick from spike S14 (`PulseMap-notes/s14-pulse-shapes.png`).
+*Decision:* TCP a circle, UDP a square, ICMP a diamond, other a triangle, at today's 3.5 dp with
+D52's halo (variant A). Variant B (4.5 dp, recommended by track B and the main session) and C
+(4 dp, rimmed, no halo) were declined. *The price:* at 100 % scale the square and the diamond are
+hard to tell apart; the legend and colour carry them there.
+
+**D75. Default table caps: about 0.9 GiB at most (the product owner, 2026-12-11).**
+Sets D34's memory budget from spike S17 (about 138 B per endpoint, 87 B per conversation, 213 B
+per flow at peak while indexing).
+*Decision:* the defaults are 1M endpoints, 1.5M conversations and 3M flows. A lower budget (about
+256 MiB) was declined. *The price:* a crafted or scan-heavy capture can make PulseMap use about
+0.9 GiB before its tail is counted as untracked.
+
