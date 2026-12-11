@@ -99,6 +99,15 @@ caught, logged and shown in a dialog with the log path (D18).
   IP header, truncated transport, unsupported link, bad timestamp (missing, as in a pcapng Simple
   Packet Block, or outside 1970–2262) and damaged block (a pcapng block the reader skips; after 64
   in a row the rest of the file counts as damaged). pcapng interfaces may mix link types.
+- **Readers** (D30): each record's headers and at most the first 64 KiB of its frame are read, so
+  a record claiming any length costs bounded memory; a record up to 1 MiB is read whole so a file
+  cut inside it counts as damaged. Timestamps are computed in 64 bits (pcap) or 128 bits (pcapng
+  `if_tsresol`, `if_tsoffset`); a classic pcap's link type is its lower 16 bits. pcapng sections
+  each carry their own byte order and interfaces; a block whose trailing length disagrees, or that
+  names an interface the section lacks, is skipped as damaged. `Open` reads only the magic and the
+  fixed header (D62); a pcapng with no interface block ends as damaged.
+- **Flows** (D31): keyed by IP protocol number and the two endpoint:port pairs, ports 0 where the
+  protocol has none (ICMP, later fragments); side A sent the first packet seen.
 
 ## 4. Index and cache
 
@@ -114,25 +123,71 @@ caught, logged and shown in a dialog with the log path (D18).
   Reopening a capture uses its cached index at once.
 - **Format:** versioned, internal, not a public interface. 24 bytes per packet: time offset, frame
   number, wire size, flow and direction (D32). Our own chunked files read with `ReadAt`, each
-  chunk sorted on its own and merged per query (D33). Details by M1 track A.
-- **Bounded tables** (D34): distinct endpoints, conversations and flows are capped; packets past
-  the cap are counted as untracked, not drawn. Defaults (D75): 1M endpoints, 1.5M conversations,
-  3M flows, about 0.9 GiB at most.
-- **Queries** (D65): exact at any window size, from per-block summaries plus a scan of the two
-  edge blocks.
+  chunk sorted on its own and merged per query (D33):
+  - `records`: chunks of 64K records (plus at most one indexing batch), each sorted by time on its
+    own, cut into blocks of 1,024 records. Readers see a chunk once it is sealed; the records not
+    yet in one (the tail) are kept in memory and scanned.
+  - `meta`, written when indexing ends: format version, the capture's key, start, span, stats,
+    the endpoint, conversation and flow tables, per-flow totals per direction, and the directory
+    of chunks with each block's time range and totals; a SHA-256 of it all at the end.
+  - Decoded blocks are kept in a bounded cache (2,048 blocks, 48 MiB). An uncached `Open` keeps
+    the same file in memory.
+- **Bounded tables** (D34, D75): distinct endpoints, conversations and flows are capped at 1,048,576,
+  1,572,864 and 3,145,728: spike S17 measured the heap while indexing at about 138, 87 and 213
+  bytes each, so the tables stay under about 0.9 GiB. A packet that needs a new entry past a cap
+  is counted in `Stats.Untracked`, not indexed and not drawn.
+- **Queries** (D65, D35 provisional): exact at any window size. Each block keeps its packet and
+  byte totals: `Activity` adds the totals of blocks wholly inside one bucket and scans the rest.
+  Whole-capture `ConversationActivity` and `FlowActivity` come from per-flow totals. Windowed
+  per-conversation, per-flow and pulse queries scan the records in the window: keyed per-block
+  summaries were measured at 0.9–1.0 entries per packet, no cheaper than the records. Spike S10
+  on a 100M-packet index: `Activity(span, 400)` 8 ms cold, 2.4 ms warm (2M packets: 6 and 1 ms);
+  windowed queries about 9M packets per second in the window.
 - **Cache lifecycle** (D66): least recently opened evicted first; an index over the whole cap lives
   for the session; cancelled indexes are discarded; a full disk stops indexing with an error;
   corrupt entries are rebuilt.
+  - An entry is a folder named by the first 16 bytes, in hex, of a SHA-256 over the capture's
+    absolute path (case-folded), size, modification time and the SHA-256 of its first 64 KiB.
+    It holds `records`, `meta` and `opened` (the last time it was opened).
+  - A new index is built in a `tmp-` folder and renamed into place when indexing ends; if the
+    rename fails (another window won), the index is used for the session and deleted at close.
+  - Reopening reads `meta` and checks every length, count, ID and the checksum; on any doubt the
+    entry is deleted and the capture indexed again. A block found damaged later is reported
+    through `Progress().Err`.
 
 ## 5. Filter language (D13)
 
 Our own small BPF-style language, implemented in Go, used for files and, later, for live capture
-too. Primitives: `host`, `net`, `port`, `tcp`, `udp`, `icmp`; operators `and`, `or`, `not`;
-parentheses. Errors point at the token at fault. v1 adds (D67) `src`/`dst` qualifiers, `ip`,
-`ip6`, `portrange a-b`, the `tcp port N` form and `&&`, `||`, `!`; addresses are literals and CIDR,
-ports numbers; no names, no inherited qualifiers. A filter is evaluated per flow and direction
-against the index, then one background pass builds the filtered summaries. The full grammar is
-written here by M1 track A. PulseMap never compiles real BPF and never needs a library to filter.
+too. PulseMap never compiles real BPF and never needs a library to filter. v1's grammar (D67):
+
+```
+expr      = and { ("or" | "||") and }
+and       = unary { ("and" | "&&") unary }
+unary     = ("not" | "!") unary | "(" expr ")" | primitive
+primitive = "ip" | "ip6" | "icmp"
+          | ["tcp" | "udp"] [dir] ("port" N | "portrange" N "-" N)
+          | "tcp" | "udp"
+          | [dir] "host" ADDR | [dir] "net" CIDR | dir (ADDR | CIDR)
+dir       = "src" | "dst"
+```
+
+- `and` binds tighter than `or`; `not` tighter than both.
+- ADDR is an IPv4 or IPv6 literal, CIDR an address with a prefix length, N a number 0–65535.
+  Host names and service names are not accepted (no lookups, D19). A v4-mapped IPv6 address
+  matches its IPv4 form.
+- Without `src` or `dst`, `host`, `net`, `port` and `portrange` match either side.
+- `port` and `portrange` match TCP and UDP packets only; `tcp port 80` limits them to one.
+  `icmp` matches ICMP and ICMPv6; `ip` IPv4 packets, `ip6` IPv6 packets.
+- No inherited qualifiers: `port 80 or 443` is an error at `443`. No byte offsets, `len` or
+  link-layer primitives.
+- An error names the token at fault by its byte offsets (`FilterError`). Expressions are at most
+  4,096 bytes and nest at most 64 deep.
+- **Applying a filter** (D67): it sees a packet's addresses, ports and IP protocol, which are fixed
+  per flow and direction, so against the index it is evaluated twice per flow, giving a flow set.
+  Every query of the filtered view masks by it. One background pass per filtered view builds the
+  filter's block totals, so its `Activity` is as cheap as unfiltered once passed; before that it
+  scans, and is exact either way. The view's `Progress` reports the pass. Spike S12: about 10M
+  records per second from disk, about 110M from the block cache. `Stats` is never filtered.
 
 ## 6. Panes and layout
 
