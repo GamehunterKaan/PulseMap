@@ -171,6 +171,7 @@ func FuzzOpen(f *testing.F) {
 		b := mustReadF(f, "../../testdata/"+name)
 		f.Add(b[:min(len(b), 4096)])
 	}
+	f.Add(pcapAt(f, time.Unix(0, 0), time.Unix(1e9, 0))) // a span of 31 years
 	f.Fuzz(func(t *testing.T, data []byte) {
 		c, err := open(bytes.NewReader(data), nil, int64(len(data)))
 		if err != nil {
@@ -181,6 +182,15 @@ func FuzzOpen(f *testing.F) {
 		if s.IP+s.NonIP+s.MalformedTotal() != s.Frames {
 			t.Fatalf("frames %d != ip %d + nonIP %d + malformed %d", s.Frames, s.IP, s.NonIP, s.MalformedTotal())
 		}
+		// The queries the UI makes must hold up too: every indexed packet lands in a bucket.
+		var n int64
+		for _, b := range c.Activity(c.Span(), 400) {
+			n += b.Packets
+		}
+		if n != s.IP {
+			t.Fatalf("activity counts %d packets, want %d", n, s.IP)
+		}
+		c.ConversationActivity(c.Span())
 	})
 }
 

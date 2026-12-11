@@ -91,7 +91,10 @@ caught, logged and shown in a dialog with the log path (D18).
 - **Endpoints:** IP addresses only. Non-IP frames (ARP, LLDP, …) are counted in statistics but not
   drawn in v1 (D12).
 - **Untrusted input:** every capture may be hostile (D25): readers, decoders and the filter parser
-  have Go fuzz tests; malformed packets are counted per kind.
+  have Go fuzz tests; malformed packets are counted per kind: truncated link, truncated IP, bad
+  IP header, truncated transport, unsupported link, bad timestamp (missing, as in a pcapng Simple
+  Packet Block, or outside 1970–2262) and damaged block (a pcapng block the reader skips; after 64
+  in a row the rest of the file counts as damaged). pcapng interfaces may mix link types.
 
 ## 4. Index and cache
 

@@ -49,10 +49,12 @@ const (
 	MalformedBadIPHeader
 	MalformedTruncatedTransport
 	MalformedUnsupportedLink
+	MalformedTimestamp // missing, or outside what time.Duration offsets can hold (1970–2262)
+	MalformedBlock     // a pcapng block the reader skipped
 	numMalformed
 )
 
-var malformedNames = [numMalformed]string{"", "truncated-link", "truncated-ip", "bad-ip-header", "truncated-transport", "unsupported-link"}
+var malformedNames = [numMalformed]string{"", "truncated-link", "truncated-ip", "bad-ip-header", "truncated-transport", "unsupported-link", "bad-timestamp", "damaged-block"}
 
 func (m Malformed) String() string { return malformedNames[m] }
 

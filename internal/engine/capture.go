@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"math"
 	"net/netip"
 	"os"
 	"sort"
@@ -202,7 +203,9 @@ func (c *Capture) Activity(w Window, n int) []Bucket {
 		return out
 	}
 	c.Packets(w, func(p Packet) bool {
-		i := int(int64(p.Offset-w.Start) * int64(n) / int64(width))
+		// In float64: Offset×n overflows int64 once the span passes 2^63/n ns (267 days for 400
+		// buckets). Clamped, because packets indexed out of order may lie outside w mid-indexing.
+		i := min(max(int(float64(p.Offset-w.Start)/float64(width)*float64(n)), 0), n-1)
 		out[i].Packets++
 		out[i].Bytes += int64(p.Size)
 		return true
@@ -284,6 +287,11 @@ func (c *Capture) index(ctx context.Context, fr frameReader) {
 	for {
 		for i := 0; i < batchSize; i++ {
 			data, ci, link, err := fr.next()
+			if errors.Is(err, errSkippedBlock) {
+				stats.Frames++
+				stats.Malformed[MalformedBlock]++
+				continue
+			}
 			if err != nil {
 				switch {
 				case errors.Is(err, io.EOF):
@@ -304,6 +312,10 @@ func (c *Capture) index(ctx context.Context, fr frameReader) {
 				continue
 			case d.nonIP:
 				stats.NonIP++
+				continue
+			}
+			if ci.Timestamp.Before(minTime) || ci.Timestamp.After(maxTime) {
+				stats.Malformed[MalformedTimestamp]++
 				continue
 			}
 			stats.IP++
@@ -341,6 +353,10 @@ func (c *Capture) index(ctx context.Context, fr frameReader) {
 }
 
 // isIOError tells an operating-system read failure from a malformed file.
+// Timestamps outside [minTime, maxTime] are malformed: offsets between any two inside it fit a
+// time.Duration, so spans and their arithmetic can't saturate or wrap.
+var minTime, maxTime = time.Unix(0, 0), time.Unix(0, math.MaxInt64)
+
 func isIOError(err error) bool {
 	var pe *os.PathError
 	return errors.As(err, &pe)

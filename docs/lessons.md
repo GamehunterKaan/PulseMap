@@ -41,6 +41,18 @@ session the same afternoon.
 - **Gio needs cgo on Linux** (`gioui.org/internal/vk` is excluded without it, spike S8); only the
   engine is built for Linux (D5).
 
+- **pcapgo's `NgReader` drops packets silently unless `WantMixedLinkType` is set**: with the
+  default options, a packet from an interface whose link type differs from the first interface's
+  never reaches the caller, so it can't be counted. Found in the M0 input review.
+- **pcapgo's `NgReader` skips some damaged blocks itself and still returns an error** (block too
+  short, unknown interface): reading can go on after it. Classic pcap can't resync.
+- **`time.Time.Sub` saturates, and a pcapng Simple Packet Block has no timestamp** (`time.Time{}`):
+  one such packet next to a 2020 one gives a saturated offset, and `off+1` wraps. Keep timestamps
+  within 1970–2262 (what `UnixNano` holds) and duration arithmetic stays exact.
+- **`offset × buckets` overflows int64 at modest spans**: 2^63 ns / 400 buckets is 267 days.
+  Scale in float64. The fuzz targets must call the queries the UI makes, not only open the file:
+  `FuzzOpen` missed this until it called `Activity`.
+
 ### Go tooling
 - **`go get github.com/gopacket/gopacket` leaves `go.sum` without `golang.org/x/sys`**: the
   build then fails with "missing go.sum entry". Run `go mod tidy` after adding it.

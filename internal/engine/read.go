@@ -27,13 +27,31 @@ func (p pcapReader) next() ([]byte, gopacket.CaptureInfo, int, error) {
 	return data, ci, int(p.r.LinkType()), err
 }
 
-type ngReader struct{ r *pcapgo.NgReader }
+// errSkippedBlock means the reader skipped one damaged pcapng block and can go on (D25).
+var errSkippedBlock = errors.New("damaged pcapng block skipped")
+
+// maxSkipsInARow bounds how long a reader may go on skipping without reading a packet: past it,
+// the rest of the file is treated as damaged.
+const maxSkipsInARow = 64
+
+type ngReader struct {
+	r     *pcapgo.NgReader
+	skips *int
+}
 
 func (p ngReader) next() ([]byte, gopacket.CaptureInfo, int, error) {
 	data, ci, err := p.r.ZeroCopyReadPacketData()
 	if err != nil {
+		// pcapgo skips past a block that is too short or names a missing interface and
+		// returns an error for it; any other error ends the file. Bounded, in case a damaged
+		// file yields errors without consuming anything.
+		if !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrUnexpectedEOF) && !isIOError(err) && *p.skips < maxSkipsInARow {
+			*p.skips++
+			return nil, ci, 0, errSkippedBlock
+		}
 		return nil, ci, 0, err
 	}
+	*p.skips = 0
 	intf, err := p.r.Interface(ci.InterfaceIndex)
 	if err != nil {
 		return data, ci, -1, nil // unknown interface: decode reports an unsupported link
@@ -56,11 +74,13 @@ func newFrameReader(r io.Reader) (frameReader, error) {
 		}
 		return pcapReader{pr}, nil
 	case 0x0a0d0d0a:
-		nr, err := pcapgo.NewNgReader(br, pcapgo.DefaultNgReaderOptions)
+		// Mixed link types: by default pcapgo drops, uncounted, every packet whose interface's
+		// link type differs from the first's. The link type comes from the interface below.
+		nr, err := pcapgo.NewNgReader(br, pcapgo.NgReaderOptions{WantMixedLinkType: true})
 		if err != nil {
 			return nil, fmt.Errorf("%w: %v", ErrNotCapture, err)
 		}
-		return ngReader{nr}, nil
+		return ngReader{nr, new(int)}, nil
 	}
 	return nil, ErrNotCapture
 }
