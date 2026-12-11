@@ -565,3 +565,14 @@ traffic is seen moving only through its pulses.
 hubs (with spacing that makes room for larger nodes, keeping D78), and the layout pulls endpoints
 of the same subnet together; the product owner picks, as in D80. *The price:* one more round trip
 before the Graph pane is done.
+
+**D84. Graph structure: variant 2, shaded subnets, quieter halos, a stable layout (the product owner, 2026-12-11).**
+Settles D83's pick (`PulseMap-notes/d83/`) and amends D74.
+*Decision:* (1) variant 2: node size by area of bytes with 3× room for hubs, a subnet pull of 1
+with a push between subnets, and the pull along a hub's many edges softened (track B's addition:
+without it shared servers drag every client to the middle). (2) Each subnet group (/24 for IPv4,
+/64 for IPv6) gets a faint shaded area behind it, labelled with its prefix. (3) Pulse halos shrink
+and fade as the drawn view gets denser (amends D74's fixed halo). (4) The layout keeps placing
+every drawable endpoint (D44), not only those shown, so nodes don't move on zoom.
+*The price:* a new visual element (the subnet shading) for the legend and themes to cover; the
+pane looks emptier when zoomed out, since shown endpoints sit in groups spaced for 500.
