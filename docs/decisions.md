@@ -485,3 +485,36 @@ the unfiltered records it must read, so a narrow filter over dense traffic is sa
 no filter; a keyed query over a very large window (11 s per 100M records) needs a pass off the
 frame, which M2 designs with Lanes and Matrix; `Pulses`' signature changes for track B. The
 key-repeat measurements are of generated captures only.
+
+Round M1-3: the Graph pane's look, after the product owner's hand check of a large capture
+failed on looks (results log, 389d0b1).
+
+**D76. The Graph is judged on network-shaped test traffic (the product owner, 2026-12-11).**
+*Decision:* `pmgen` gets a network-shaped mode behind a new flag (D64): clients grouped in
+subnets talk mostly to a few servers, with some host-to-host traffic, scans and noise. Small,
+medium and large captures from it are what the Graph's look is judged on; random traffic, where
+almost every host talks to every other, stays for engine tests. *The price:* a second generator
+mode to keep; it is still generated traffic, not a real capture.
+
+**D77. Drawn endpoints are limited by readability as well as speed (the product owner, 2026-12-11).**
+Amends D71's "busiest N" (N was set by GPU cost alone in S13).
+*Decision:* each drawn endpoint gets room in proportion to the pane, so the busiest
+roughly 150–300 are drawn at the default size; the rest are counted in "+k more" and zooming in
+draws more. Folding endpoints into subnet nodes that expand on zoom is M2 work (issue). *The
+price:* most endpoints of a large capture are hidden until zoom, filters (D67) or M2's folding.
+
+**D78. Nodes never overlap, and labels never collide (the product owner, 2026-12-11).**
+*Decision:* the layout keeps nodes apart and their size shrinks with crowding; a label is drawn
+only where it collides with nothing else drawn, busiest endpoints first; hover always shows the
+address. *The price:* many endpoints show no label until zoom or hover.
+
+**D79. Inactive edges fade with density (the product owner, 2026-12-11).**
+*Decision:* edges not active at the playhead get fainter as the drawn graph gets denser; edges
+active at the playhead stay bright. Edge bundling was declined as too much work for M1.
+*The price:* in a dense graph the quiet structure is hard to see until the playhead reaches it.
+
+**D80. The product owner picks the Graph's look from rendered variants before it is built (the product owner, 2026-12-11).**
+*Decision:* track B renders variants of D77–D79 on D76's small, medium and large captures, dark
+and light, zoomed out and in; the product owner picks, as for D52 and D74, and track B builds the
+pick. *The price:* one round trip before the Graph work resumes.
+

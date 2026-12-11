@@ -241,8 +241,10 @@ dir       = "src" | "dst"
   the default and is kept; "Reset layout" restores the default. Named layouts are later.
 - **Keyboard** (D69): F6 moves focus between panes, Ctrl+Tab between tabs; Space, +, −, Home and
   End work everywhere; arrows go to the focused pane.
-- **Graph pane in M1** (D70, D71, D72): pan, zoom, fit, hover details, labels by zoom; Barnes–Hut
-  layout off the UI goroutine; the busiest N endpoints drawn with a "+k more" note; unconnected
+- **Graph pane in M1** (D70, D71, D72, D77–D79): pan, zoom, fit, hover details; Barnes–Hut
+  layout off the UI goroutine; the busiest endpoints that fit the pane readably drawn (about
+  150–300 at default size) with a "+k more" note; nodes never overlap and shrink with crowding;
+  labels only where they collide with nothing; inactive edges fade with density; unconnected
   groups packed in rows; a pulse shape per protocol (D74: TCP circle, UDP square, ICMP diamond,
   other triangle, 3.5 dp with halo) and a legend. In detail:
   - The tables are counted off the frame, at most twice a second while indexing. The 1,000
