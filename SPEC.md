@@ -137,14 +137,23 @@ caught, logged and shown in a dialog with the log path (D18).
   1,572,864 and 3,145,728: spike S17 measured the heap while indexing at about 138, 87 and 213
   bytes each, so the tables stay under about 0.9 GiB. A packet that needs a new entry past a cap
   is counted in `Stats.Untracked`, not indexed and not drawn.
-- **Queries** (D65, D35 provisional): exact at any window size. Each block keeps its packet and
+- **Queries** (D65, D35 provisional): exact at any window size, except `Pulses` (below). Each
+  block keeps its packet and
   byte totals per protocol: `Activity` adds the totals of blocks wholly inside one bucket and
   scans the rest; `ProtocolActivity` (D72's legend) does the same for one window.
   Whole-capture `ConversationActivity` and `FlowActivity` come from per-flow totals. Windowed
-  per-conversation, per-flow and pulse queries scan the records in the window: keyed per-block
+  per-conversation and per-flow queries scan the records in the window: keyed per-block
   summaries were measured at 0.9–1.0 entries per packet, no cheaper than the records. Spike S10
   on a 100M-packet index: `Activity(span, 400)` 8 ms cold, 2.4 ms warm (2M packets: 6 and 1 ms);
   windowed queries about 9M packets per second in the window.
+- **Pulses** (D35 provisional): counted on a fixed grid, slice k being [k×width, (k+1)×width)
+  from `Start`, so a slice that has ended never changes and the Graph pane keeps the slices it has.
+  When the slices asked for lie in blocks holding more than 65,536 records (about 7 ms of
+  scanning; counted from block totals before reading, unfiltered even for a filtered view), the
+  call reads one block in k of each run of blocks lying in one slice, weights it by the blocks it
+  stands for, and returns k as `Sample`; blocks crossing a slice's edge and the unsealed tail are
+  read whole, so no slice with packets comes back empty. No number shown to the user comes from
+  `Pulses`.
 - **Cache lifecycle** (D66): least recently opened evicted first; an index over the whole cap lives
   for the session; cancelled indexes are discarded; a full disk stops indexing with an error;
   corrupt entries are rebuilt.

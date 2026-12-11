@@ -7,6 +7,7 @@ package engine
 import (
 	"context"
 	"io"
+	"math"
 	"net/netip"
 	"os"
 	"sync"
@@ -367,17 +368,60 @@ func (v *View) FlowActivity(w Window) []FlowActivity {
 	return out
 }
 
-// Pulses splits w into `slices` equal slices and counts the packets of each conversation,
-// direction and protocol in each, leaving out zeros; sorted by slice, then conversation,
-// direction (B to A first) and protocol. At most conversations × 2 × 4 × slices entries.
-func (v *View) Pulses(w Window, slices int) []Pulse {
-	if slices <= 0 || w.End <= w.Start {
-		return nil
+// PulseSlices is what Pulses returns.
+type PulseSlices struct {
+	Pulses []Pulse
+	// Sample is 1 when the counts are exact. When the slices asked for hold more records than
+	// one call reads, it is k: about one block in k was read and the counts are scaled up (D35).
+	Sample int
+}
+
+// Pulses counts the packets of each conversation, direction and protocol in slices first to
+// first+n-1 of a fixed grid: slice k is [k×width, (k+1)×width) from Start (Pulse.Slice is k), so
+// a slice that has ended never changes and a caller keeps the slices it has (D35). Zeros are left
+// out; sorted by slice, then conversation, direction (B to A first) and protocol. Counts may be
+// sampled: numbers shown to the user come from the other queries.
+func (v *View) Pulses(width time.Duration, first, n int) PulseSlices {
+	none := PulseSlices{Sample: 1}
+	if width <= 0 || n <= 0 {
+		return none
 	}
 	x := v.x
 	x.mu.RLock()
 	defer x.mu.RUnlock()
-	return x.pulses(w, slices, v.sel.of(x))
+	if x.span.End <= x.span.Start {
+		return none
+	}
+	wd := int64(width)
+	lo := max(int64(first), floorDiv(int64(x.span.Start), wd))
+	hi := floorDiv(int64(x.span.End)-1, wd) + 1
+	if int64(first) <= math.MaxInt64-int64(n) {
+		hi = min(hi, int64(first)+int64(n))
+	}
+	if lo >= hi {
+		return none
+	}
+	return x.pulses(Window{time.Duration(satMul(lo, wd)), time.Duration(satMul(hi, wd))}, wd, v.sel.of(x))
+}
+
+// floorDiv is a/b rounded down, for b > 0: offsets before Start are negative.
+func floorDiv(a, b int64) int64 {
+	q := a / b
+	if a%b < 0 {
+		q--
+	}
+	return q
+}
+
+// satMul is a×b for b > 0, held at the int64 limits instead of overflowing.
+func satMul(a, b int64) int64 {
+	switch {
+	case a > math.MaxInt64/b:
+		return math.MaxInt64
+	case a < math.MinInt64/b:
+		return math.MinInt64
+	}
+	return a * b
 }
 
 // slice is the index of the slice of w, split into n, that holds off. In float64: off×n

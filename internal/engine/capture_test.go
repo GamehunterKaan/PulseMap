@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"io"
+	"math"
 	"os"
 	"testing"
 	"time"
@@ -195,7 +196,9 @@ func FuzzOpen(f *testing.F) {
 		}
 		c.ConversationActivity(c.Span())
 		c.FlowActivity(Window{c.Span().Start, c.Span().End - 1})
-		c.Pulses(c.Span(), 64)
+		c.Pulses(c.Span().End/64+1, -2, 68)
+		c.Pulses(1, math.MaxInt-2, 5)
+		c.Pulses(time.Duration(math.MaxInt64), math.MinInt, math.MaxInt)
 	})
 }
 

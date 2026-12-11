@@ -93,15 +93,27 @@ func TestChunksOverlapAndQueriesAreExact(t *testing.T) {
 			for _, a := range c.FlowActivity(w) {
 				flowPkts += a.Packets
 			}
-			for _, p := range c.Pulses(w, buckets) {
+			// Pulses counts on its grid: the slices of width from the one holding w.Start.
+			width := (w.End-w.Start)/time.Duration(buckets) + 1
+			first := int(floorDiv(int64(w.Start), int64(width)))
+			var gridPkts int64
+			for _, o := range offs {
+				if s := floorDiv(int64(o), int64(width)); s >= int64(first) && s < int64(first+buckets) {
+					gridPkts++
+				}
+			}
+			for _, p := range c.Pulses(width, first, buckets).Pulses {
 				pulsePkts += p.Packets
+			}
+			if pulsePkts != gridPkts {
+				t.Fatalf("window %+v: pulses %d packets on the grid, want %d", w, pulsePkts, gridPkts)
 			}
 			var total int64
 			for _, b := range want {
 				total += b.Packets
 			}
-			if pkts != total || flowPkts != total || pulsePkts != total {
-				t.Fatalf("window %+v: conversations %d, flows %d, pulses %d packets; want %d", w, pkts, flowPkts, pulsePkts, total)
+			if pkts != total || flowPkts != total {
+				t.Fatalf("window %+v: conversations %d, flows %d packets; want %d", w, pkts, flowPkts, total)
 			}
 		}
 	}
@@ -196,4 +208,115 @@ func TestProtocolActivityIsExact(t *testing.T) {
 		time.Sleep(time.Millisecond)
 	}
 	check("after the pass", v)
+}
+
+// pulseKey is one count of Pulses.
+type pulseKey struct {
+	slice int
+	conv  ConversationID
+	atoB  bool
+	proto Proto
+}
+
+func pulseCounts(ps []Pulse) map[pulseKey]int64 {
+	m := map[pulseKey]int64{}
+	for _, p := range ps {
+		m[pulseKey{p.Slice, p.Conv, p.AtoB, p.Proto}] += p.Packets
+	}
+	return m
+}
+
+// Under the ceiling, Pulses is exact on its fixed grid, and adjacent calls add up to one (D35).
+func TestPulsesOnTheGrid(t *testing.T) {
+	defer func(c int64) { pulseCeiling = c }(pulseCeiling)
+	pulseCeiling = 1 << 40
+	b, _, _ := shuffledCapture(t, 3*chunkLen+777, 40*time.Millisecond)
+	c := openBytes(t, b)
+	span := c.Span()
+	const width = 7 * time.Millisecond
+	first := int(floorDiv(int64(span.Start), int64(width)))
+	n := int(floorDiv(int64(span.End-1), int64(width))) + 1 - first
+	all := c.Pulses(width, first, n)
+	if all.Sample != 1 {
+		t.Fatalf("sample %d under the ceiling", all.Sample)
+	}
+	want := map[pulseKey]int64{}
+	c.Packets(span, func(p Packet) bool {
+		want[pulseKey{int(floorDiv(int64(p.Offset), int64(width))), p.Conv, p.AtoB, p.Proto}]++
+		return true
+	})
+	got := pulseCounts(all.Pulses)
+	if len(got) != len(want) {
+		t.Fatalf("%d counts, want %d", len(got), len(want))
+	}
+	for k, v := range want {
+		if got[k] != v {
+			t.Fatalf("%+v: %d packets, want %d", k, got[k], v)
+		}
+	}
+	for i := 1; i < len(all.Pulses); i++ {
+		if all.Pulses[i].Slice < all.Pulses[i-1].Slice {
+			t.Fatal("not sorted by slice")
+		}
+	}
+	m := n / 3
+	a, z := c.Pulses(width, first, m), c.Pulses(width, first+m, n-m)
+	joined := append(append([]Pulse(nil), a.Pulses...), z.Pulses...)
+	if len(joined) != len(all.Pulses) {
+		t.Fatalf("two calls give %d pulses, one gives %d", len(joined), len(all.Pulses))
+	}
+	for i := range joined {
+		if joined[i] != all.Pulses[i] {
+			t.Fatalf("pulse %d: %+v, one call gives %+v", i, joined[i], all.Pulses[i])
+		}
+	}
+}
+
+// Over the ceiling, Pulses reads about one block in Sample, deterministically, scales its counts,
+// and leaves no slice with packets empty (D35).
+func TestPulsesSampled(t *testing.T) {
+	defer func(c int64) { pulseCeiling = c }(pulseCeiling)
+	b, _, _ := shuffledCapture(t, 3*chunkLen+777, 40*time.Millisecond)
+	c := openBytes(t, b)
+	span := c.Span()
+	const width = 3 * time.Millisecond
+	first := int(floorDiv(int64(span.Start), int64(width)))
+	n := int(floorDiv(int64(span.End-1), int64(width))) + 1 - first
+	pulseCeiling = 1 << 40
+	exact := c.Pulses(width, first, n)
+	pulseCeiling = 4 * blockLen
+	sampled := c.Pulses(width, first, n)
+	if sampled.Sample < 10 {
+		t.Fatalf("sample %d, want about %d", sampled.Sample, c.Stats().IP/pulseCeiling)
+	}
+	if again := c.Pulses(width, first, n); len(again.Pulses) != len(sampled.Pulses) || again.Sample != sampled.Sample {
+		t.Fatal("sampling is not deterministic")
+	} else {
+		for i := range again.Pulses {
+			if again.Pulses[i] != sampled.Pulses[i] {
+				t.Fatal("sampling is not deterministic")
+			}
+		}
+	}
+	perSlice := func(ps []Pulse) map[int]int64 {
+		m := map[int]int64{}
+		for _, p := range ps {
+			m[p.Slice] += p.Packets
+		}
+		return m
+	}
+	es, ss := perSlice(exact.Pulses), perSlice(sampled.Pulses)
+	var et, st int64
+	for s, v := range es {
+		if ss[s] == 0 {
+			t.Fatalf("slice %d has %d packets but none sampled", s, v)
+		}
+		et += v
+	}
+	for _, v := range ss {
+		st += v
+	}
+	if st < et*95/100 || st > et*105/100 {
+		t.Fatalf("sampled %d packets, exact %d", st, et)
+	}
 }

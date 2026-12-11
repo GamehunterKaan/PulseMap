@@ -34,7 +34,7 @@ type summary struct {
 	Activity []Bucket
 	ConvAct  []ConversationActivity
 	FlowAct  []FlowActivity
-	Pulses   []Pulse
+	Pulses   PulseSlices
 	Packets  []Packet
 }
 
@@ -43,7 +43,7 @@ func summarise(c *Capture) summary {
 	s.Activity = c.Activity(s.Span, 97)
 	s.ConvAct = c.ConversationActivity(s.Span)
 	s.FlowAct = c.FlowActivity(Window{s.Span.Start, s.Span.End / 2})
-	s.Pulses = c.Pulses(Window{s.Span.End / 4, s.Span.End / 2}, 13)
+	s.Pulses = c.Pulses(s.Span.End/13+1, 3, 5)
 	c.Packets(s.Span, func(p Packet) bool { s.Packets = append(s.Packets, p); return true })
 	return s
 }
@@ -271,7 +271,7 @@ func FuzzReadMeta(f *testing.F) {
 		span := v.Span()
 		v.Activity(span, 50)
 		v.ConversationActivity(Window{span.Start, span.End / 2})
-		v.Pulses(span, 9)
+		v.Pulses(span.End/9+1, -1, 11)
 		v.Packets(span, func(p Packet) bool { return true })
 	})
 }

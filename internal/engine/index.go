@@ -61,6 +61,10 @@ type index struct {
 // 213 B per flow, so these defaults keep the tables under about 0.9 GiB.
 var tableCaps = struct{ endpoints, conversations, flows int }{1 << 20, 3 << 19, 3 << 20}
 
+// pulseCeiling is the most records one Pulses call reads before it samples (D35). Spike S10
+// scanned about 9M records per second, so this is about 7 ms: under half a frame at 60 fps.
+var pulseCeiling int64 = 1 << 16
+
 // batchSize is how many frames the indexer handles between publishing to readers.
 const batchSize = 4096
 
@@ -572,7 +576,17 @@ var pulseScratch sync.Pool
 // conversations seen in it (slot[conv] is its place + 1), flushed to the output whenever the slice
 // changes; overlapping chunks and the tail may repeat a slice, so the output is sorted and merged
 // at the end. Under mu.
-func (x *index) pulses(w Window, n int, sel flowSet) []Pulse {
+func (x *index) pulses(w Window, width int64, sel flowSet) PulseSlices {
+	// The ceiling: the records of the blocks to read, known before reading any (D35).
+	var records int64
+	for ci := range x.chunks {
+		lo, hi := x.chunks[ci].overlap(w)
+		for bi := lo; bi < hi; bi++ {
+			records += x.chunks[ci].count(bi)
+		}
+	}
+	every := max(1, (records+pulseCeiling-1)/pulseCeiling)
+
 	var slot []int32
 	if p, _ := pulseScratch.Get().(*[]int32); p != nil && cap(*p) >= len(x.convs) {
 		slot = (*p)[:len(x.convs)]
@@ -613,8 +627,8 @@ func (x *index) pulses(w Window, n int, sel flowSet) []Pulse {
 		runs = append(runs, run{cur, from, len(out)})
 		list = list[:0]
 	}
-	x.scan(w, sel, func(r record) bool {
-		if s := slice(w, n, r.off); s != cur {
+	x.sampled(w, width, every, sel, func(r record, weight int64) {
+		if s := int(floorDiv(r.off, width)); s != cur {
 			flush()
 			cur = s
 		}
@@ -633,8 +647,7 @@ func (x *index) pulses(w Window, n int, sel flowSet) []Pulse {
 			i = int32(len(list))
 			slot[fl.Conv] = i
 		}
-		list[i-1].n[k]++
-		return true
+		list[i-1].n[k] += weight
 	})
 	flush()
 	pulseScratch.Put(&slot)
@@ -645,7 +658,7 @@ func (x *index) pulses(w Window, n int, sel flowSet) []Pulse {
 		ordered = ordered && runs[i].slice > runs[i-1].slice
 	}
 	if ordered {
-		return out
+		return PulseSlices{Pulses: out, Sample: int(every)}
 	}
 	slices.SortStableFunc(runs, func(a, b run) int { return cmp.Compare(a.slice, b.slice) })
 	merged := make([]Pulse, 0, len(out))
@@ -685,5 +698,41 @@ func (x *index) pulses(w Window, n int, sel flowSet) []Pulse {
 		}
 		i = j
 	}
-	return merged
+	return PulseSlices{Pulses: merged, Sample: int(every)}
+}
+
+// sampled calls fn for each record in w that sel matches, with the number of records it stands
+// for. With every = 1 it reads every record at weight 1. Otherwise, chunk by chunk, of each run of
+// blocks lying wholly in one grid slice it reads one block in every, weighted by the blocks it
+// stands for; blocks crossing a slice's edge and the tail are read whole, so no slice with packets
+// comes back empty. w's edges are on the grid. Under mu.
+func (x *index) sampled(w Window, width, every int64, sel flowSet, fn func(r record, weight int64)) {
+	read := func(recs []record, weight int64) {
+		for _, r := range recs {
+			if r.off >= int64(w.Start) && r.off < int64(w.End) && sel.has(r.flow) {
+				fn(r, weight)
+			}
+		}
+	}
+	for ci := range x.chunks {
+		c := &x.chunks[ci]
+		lo, hi := c.overlap(w)
+		for bi := lo; bi < hi; {
+			s := floorDiv(c.blocks[bi].first, width)
+			end := bi
+			for end < hi && floorDiv(c.blocks[end].first, width) == s && floorDiv(c.blocks[end].last, width) == s {
+				end++
+			}
+			if end == bi { // crosses a slice's edge
+				read(x.readBlock(ci, bi), 1)
+				bi++
+				continue
+			}
+			for j := bi; j < end; j += int(every) {
+				read(x.readBlock(ci, j), min(every, int64(end-j)))
+			}
+			bi = end
+		}
+	}
+	read(x.tail, 1)
 }

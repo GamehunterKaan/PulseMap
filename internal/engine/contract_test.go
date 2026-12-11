@@ -144,7 +144,11 @@ func TestActivityTotalsMatchScan(t *testing.T) {
 func TestPulses(t *testing.T) {
 	c := openBytes(t, flowCapture(t))
 	span := c.Span()
-	ps := c.Pulses(span, 7)
+	res := c.Pulses(time.Millisecond, 0, 100)
+	ps := res.Pulses
+	if res.Sample != 1 {
+		t.Fatalf("sample %d on a tiny capture", res.Sample)
+	}
 	var n int64
 	for i, p := range ps {
 		n += p.Packets
@@ -155,12 +159,17 @@ func TestPulses(t *testing.T) {
 	if n != c.Stats().IP {
 		t.Fatalf("pulses count %d packets, want %d", n, c.Stats().IP)
 	}
-	// Frames 1 and 2 are 1 ms apart, so in different slices of a 6 ms span split in 7.
-	if ps[0].Slice != 0 || !ps[0].AtoB || ps[1].Slice == 0 || ps[1].AtoB {
+	// Frames 1 and 2 are 1 ms apart, so in slices 0 and 1 of a 1 ms grid.
+	if ps[0].Slice != 0 || !ps[0].AtoB || ps[1].Slice != 1 || ps[1].AtoB {
 		t.Errorf("first pulses %+v", ps[:2])
 	}
-	if c.Pulses(span, 0) != nil || c.Pulses(Window{5, 5}, 3) != nil {
-		t.Error("empty windows and zero slices give no pulses")
+	for _, r := range []PulseSlices{c.Pulses(time.Millisecond, 0, 0), c.Pulses(0, 0, 3), c.Pulses(time.Millisecond, 1000, 3), c.Pulses(time.Millisecond, -5, 5)} {
+		if len(r.Pulses) != 0 || r.Sample != 1 {
+			t.Errorf("no slices, no width or slices outside the span: %+v", r)
+		}
+	}
+	if span.End > 6*time.Millisecond+1 {
+		t.Fatalf("span %+v", span)
 	}
 }
 
@@ -230,7 +239,7 @@ func TestQueriesWhileIndexing(t *testing.T) {
 				_ = c.Activity(span, 50)
 				_ = c.ConversationActivity(span)
 				_ = c.FlowActivity(Window{span.Start, span.End / 2})
-				_ = c.Pulses(span, 16)
+				_ = c.Pulses(span.End/16+1, 0, 16)
 				c.Packets(span, func(Packet) bool { return true })
 				_ = c.Changes()
 			}
