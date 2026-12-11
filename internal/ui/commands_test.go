@@ -2,6 +2,7 @@ package ui
 
 import (
 	"image"
+	"strings"
 	"testing"
 	"time"
 
@@ -127,5 +128,24 @@ func TestRenderCommandListAndNoCapture(t *testing.T) {
 			h = newHarness(t, p, "", image.Pt(800, 500), 0)
 			checkRender(t, "no_capture", p, h.screenshot())
 		})
+	}
+}
+
+// Cancelling indexing keeps what was indexed: the bar and panes keep answering.
+func TestCancelKeepsIndexed(t *testing.T) {
+	h := newHarness(t, DarkPalette, "../../testdata/small.pcap", image.Pt(800, 500), 0.5)
+	h.v.cancelled = false
+	h.v.cancelIndexing() // indexing is already done: nothing to cancel
+	if h.v.cancelled {
+		t.Fatal("cancelled a finished capture")
+	}
+	h.v.capture.Close() // what the bar's Cancel does while indexing (D24)
+	h.v.cancelled = true
+	h.frame()
+	if s, _ := h.v.status(); !strings.Contains(s, "490 packets") || !strings.Contains(s, "indexing cancelled") {
+		t.Fatalf("status after cancel: %q", s)
+	}
+	if span := h.v.capture.Span(); span.End <= span.Start || len(h.v.capture.Endpoints()) == 0 {
+		t.Fatal("a cancelled capture stopped answering")
 	}
 }

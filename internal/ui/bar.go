@@ -16,6 +16,9 @@ import (
 // closing the Timeline never takes playback away.
 type bar struct {
 	commands, open, play, slower, faster, cancel widget.Clickable
+
+	countedAt                int64 // Stats().IP when the tables below were counted
+	endpoints, conversations int
 }
 
 const barDp = 40
@@ -143,7 +146,10 @@ func (v *View) status() (string, colorRole) {
 		return "No capture open", roleMuted
 	}
 	s := v.capture.Stats()
-	out := fmt.Sprintf("%s · %d packets · %d endpoints · %d conversations", v.name, s.IP, len(v.capture.Endpoints()), len(v.capture.Conversations()))
+	if s.IP != v.bar.countedAt || v.bar.endpoints == 0 { // the tables are copied: count them only when they grow
+		v.bar.countedAt, v.bar.endpoints, v.bar.conversations = s.IP, len(v.capture.Endpoints()), len(v.capture.Conversations())
+	}
+	out := fmt.Sprintf("%s · %d packets · %d endpoints · %d conversations", v.name, s.IP, v.bar.endpoints, v.bar.conversations)
 	if m := s.MalformedTotal(); m > 0 {
 		out += fmt.Sprintf(" · %d malformed", m)
 	}

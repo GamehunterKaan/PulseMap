@@ -172,7 +172,6 @@ type prefs struct {
 	saved     []byte // the layout as last written
 	pending   []byte // a changed layout waiting to settle
 	changedAt time.Time
-	checkedAt time.Time
 	writes    chan []byte
 	done      chan struct{}
 }
@@ -195,13 +194,19 @@ func (p *prefs) start(dir string, d *Dock) {
 	}()
 }
 
-// tick checks the layout a few times a second and hands a settled change to the writer.
-func (p *prefs) tick(now time.Time, d *Dock) {
-	if p.dir == "" || now.Sub(p.checkedAt) < 250*time.Millisecond {
+// tick compares the layout with what was written and hands a settled change to the writer. While
+// a change waits it returns the time it will have settled, when the window must draw a frame
+// even if nothing else happens.
+func (p *prefs) tick(now time.Time, d *Dock) (wake time.Time) {
+	if p.dir == "" {
 		return
 	}
-	p.checkedAt = now
-	b := layoutData(d, p.window)
+	defer func() {
+		if p.pending != nil {
+			wake = p.changedAt.Add(settleTime)
+		}
+	}()
+	b := layoutData(d, p.window) // a few hundred bytes: cheap enough for every frame
 	switch {
 	case bytes.Equal(b, p.saved):
 		p.pending = nil
@@ -215,6 +220,7 @@ func (p *prefs) tick(now time.Time, d *Dock) {
 		p.writes <- b
 		p.saved, p.pending = b, nil
 	}
+	return
 }
 
 // flush writes the layout now and waits for the writer: at exit.

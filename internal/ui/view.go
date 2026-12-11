@@ -270,7 +270,11 @@ func (v *View) Frame(gtx layout.Context) layout.Dimensions {
 	}
 	v.advance(gtx.Now)
 	v.applyTheme()
-	defer v.prefs.tick(gtx.Now, v.dock)
+	defer func() {
+		if at := v.prefs.tick(gtx.Now, v.dock); !at.IsZero() {
+			gtx.Execute(op.InvalidateCmd{At: at})
+		}
+	}()
 	size := gtx.Constraints.Max
 	fillRect(gtx.Ops, image.Rectangle{Max: size}, v.th.Background)
 
@@ -329,8 +333,9 @@ func (v *View) chooseCapture() {
 		return
 	}
 	v.choosing = true
+	owner := v.owner
 	go func() {
-		path, err := pickCapture(v.owner)
+		path, err := pickCapture(owner)
 		v.picked <- pickResult{path, err}
 		v.redraw()
 	}()

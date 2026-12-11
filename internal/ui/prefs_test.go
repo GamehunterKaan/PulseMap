@@ -78,9 +78,14 @@ func TestLayoutSaved(t *testing.T) {
 	v.UseConfigDir(dir)
 	now := time.Unix(0, 0)
 	v.dock.Close(PaneLanes)
-	for i := 0; i < 8; i++ { // 2 s of frames at 4 Hz
-		now = now.Add(250 * time.Millisecond)
-		v.prefs.tick(now, v.dock)
+	// A change asks for a frame when it will have settled, so it is written even if nothing
+	// else draws one.
+	wake := v.prefs.tick(now, v.dock)
+	if !wake.Equal(now.Add(settleTime)) {
+		t.Fatalf("wake at %v", wake)
+	}
+	if v.prefs.tick(wake, v.dock); !v.prefs.tick(wake, v.dock).IsZero() {
+		t.Fatal("still waiting after the settled write")
 	}
 	v.dock.Close(PaneFlows) // changed again, not yet settled
 	v.prefs.tick(now.Add(300*time.Millisecond), v.dock)
