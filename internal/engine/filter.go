@@ -435,13 +435,13 @@ type selection struct {
 	f        *Filter
 	mu       sync.Mutex
 	set      flowSet
-	blocks   [][]Bucket // per chunk passed: the filter's totals per block
+	blocks   [][]protoTotals // per chunk passed: the filter's totals per block
 	passed   atomic.Int64
 	finished atomic.Bool
 }
 
 // filtered returns the pass's block totals of chunk ci, or nil if it hasn't got there.
-func (s *selection) filtered(ci int) []Bucket {
+func (s *selection) filtered(ci int) []protoTotals {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if ci < len(s.blocks) {
@@ -461,12 +461,13 @@ func (s *selection) run(x *index) {
 		if next < len(x.chunks) {
 			sel := s.of(x)
 			c := &x.chunks[next]
-			bt := make([]Bucket, len(c.blocks))
+			bt := make([]protoTotals, len(c.blocks))
 			for bi := range c.blocks {
 				for _, r := range x.readBlock(next, bi) {
 					if sel.has(r.flow) {
-						bt[bi].Packets++
-						bt[bi].Bytes += int64(r.size)
+						t := &bt[bi][x.flows[r.flow&flowMask].Proto]
+						t.Packets++
+						t.Bytes += int64(r.size)
 					}
 				}
 			}

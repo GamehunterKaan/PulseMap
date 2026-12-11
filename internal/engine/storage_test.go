@@ -12,7 +12,7 @@ import (
 	"github.com/gopacket/gopacket/pcapgo"
 )
 
-// shuffledCapture writes n UDP packets over a few hosts, its timestamps locally shuffled so
+// shuffledCapture writes n packets of all four protocols over a few hosts, its timestamps locally shuffled so
 // chunks overlap in time (D33). It returns the capture and every packet's offset from the
 // earliest, in file order.
 func shuffledCapture(t testing.TB, n int, jitter time.Duration) ([]byte, []time.Duration, []int) {
@@ -27,7 +27,11 @@ func shuffledCapture(t testing.TB, n int, jitter time.Duration) ([]byte, []time.
 	sizes := make([]int, n)
 	for i := range offs {
 		offs[i] = jitter + time.Duration(i)*time.Microsecond + time.Duration(r.Int64N(int64(2*jitter+1))) - jitter
-		f := v4(byte(1+r.IntN(5)), byte(6+r.IntN(5)), 17, ports(uint16(1000+r.IntN(3)), 53, 8))
+		l4 := []struct {
+			proto byte
+			n     int
+		}{{17, 8}, {6, 20}, {1, 8}, {47, 4}}[r.IntN(4)]
+		f := v4(byte(1+r.IntN(5)), byte(6+r.IntN(5)), l4.proto, ports(uint16(1000+r.IntN(3)), 53, l4.n))
 		sizes[i] = len(f) + r.IntN(100)
 		ci := gopacket.CaptureInfo{Timestamp: t0.Add(offs[i]), CaptureLength: len(f), Length: sizes[i]}
 		if err := w.WritePacket(ci, f); err != nil {
@@ -155,4 +159,41 @@ func TestFilteredActivityAcrossChunks(t *testing.T) {
 	if total := want(span, 1)[0].Packets; n != total || n == 0 || n == c.Stats().IP {
 		t.Fatalf("filtered flow totals %d, packets %d of %d", n, total, c.Stats().IP)
 	}
+}
+
+// ProtocolActivity adds block totals and scans the edges: it equals a count of every packet, with
+// and without a filter, before and after the filter's pass (D35, D72).
+func TestProtocolActivityIsExact(t *testing.T) {
+	b, _, _ := shuffledCapture(t, 3*chunkLen+777, 40*time.Millisecond)
+	c := openBytes(t, b)
+	f, err := ParseFilter("src host 192.0.2.3 or udp")
+	if err != nil {
+		t.Fatal(err)
+	}
+	v := c.Filter(f)
+	check := func(when string, v *View) {
+		span := v.Span()
+		for _, w := range []Window{span, {span.Start + 999, span.End - 54321}, {span.End / 2, span.End/2 + 5*time.Millisecond}} {
+			var want [ProtoICMP + 1]Bucket
+			v.Packets(w, func(p Packet) bool {
+				want[p.Proto].Packets++
+				want[p.Proto].Bytes += int64(p.Size)
+				return true
+			})
+			if got := v.ProtocolActivity(w); got != want {
+				t.Fatalf("%s: window %+v: %+v, want %+v", when, w, got, want)
+			}
+		}
+	}
+	check("unfiltered", c.View)
+	for p, b := range c.ProtocolActivity(c.Span()) {
+		if b.Packets == 0 {
+			t.Fatalf("no %v packets: the capture should hold every protocol", Proto(p))
+		}
+	}
+	check("before the pass", v)
+	for !v.Progress().Done {
+		time.Sleep(time.Millisecond)
+	}
+	check("after the pass", v)
 }

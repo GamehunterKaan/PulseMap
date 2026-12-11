@@ -313,6 +313,19 @@ func (v *View) Activity(w Window, n int) []Bucket {
 	return out
 }
 
+// ProtocolActivity counts the packets and bytes of each protocol in w, indexed by Proto (D72's
+// legend). Exact, and cheap at any window size (D35).
+func (v *View) ProtocolActivity(w Window) (out [ProtoICMP + 1]Bucket) {
+	if w.End <= w.Start {
+		return out
+	}
+	x := v.x
+	x.mu.RLock()
+	defer x.mu.RUnlock()
+	x.protocols(w, v.sel.of(x), v.sel.filtered, &out)
+	return out
+}
+
 // ConversationActivity counts each conversation's traffic in w, in ID order; conversations
 // without any are left out. Over the whole span it is answered from precomputed totals.
 func (v *View) ConversationActivity(w Window) []ConversationActivity {

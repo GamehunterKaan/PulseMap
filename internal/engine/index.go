@@ -248,7 +248,8 @@ func (x *index) flush() error {
 	if len(x.tail) == 0 {
 		return nil
 	}
-	c, b := sealChunk(append([]record(nil), x.tail...))
+	// Every flow in the tail was published before flush runs, so x.flows has it.
+	c, b := sealChunk(append([]record(nil), x.tail...), func(f uint32) Proto { return x.flows[f&flowMask].Proto })
 	c.pos = x.fileEnd
 	if _, err := x.file.WriteAt(b, c.pos); err != nil {
 		return err
@@ -450,7 +451,7 @@ func (h *cursors) Pop() any {
 // activity adds the packets and bytes in w, split into len(out) buckets, to out: a block wholly
 // inside one bucket counts by its totals (D65), the rest record by record. Under mu.
 // filtered gives a filter pass's per-block totals of chunk ci, or nil where the pass hasn't been.
-func (x *index) activity(w Window, sel flowSet, filtered func(ci int) []Bucket, out []Bucket) {
+func (x *index) activity(w Window, sel flowSet, filtered func(ci int) []protoTotals, out []Bucket) {
 	n := len(out)
 	add := func(r record) bool {
 		b := &out[slice(w, n, r.off)]
@@ -461,21 +462,21 @@ func (x *index) activity(w Window, sel flowSet, filtered func(ci int) []Bucket, 
 	for ci := range x.chunks {
 		c := &x.chunks[ci]
 		lo, hi := c.overlap(w)
-		var ft []Bucket
+		var ft []protoTotals
 		if sel != nil {
 			ft = filtered(ci)
 		}
 		for bi := lo; bi < hi; bi++ {
-			bl := c.blocks[bi]
+			bl := &c.blocks[bi]
 			if (sel == nil || ft != nil) && bl.first >= int64(w.Start) && bl.last < int64(w.End) {
 				if s := slice(w, n, bl.first); s == slice(w, n, bl.last) {
+					t := &bl.totals
 					if ft != nil {
-						out[s].Packets += ft[bi].Packets
-						out[s].Bytes += ft[bi].Bytes
-					} else {
-						out[s].Packets += c.count(bi)
-						out[s].Bytes += bl.bytes
+						t = &ft[bi]
 					}
+					b := total(t)
+					out[s].Packets += b.Packets
+					out[s].Bytes += b.Bytes
 					continue
 				}
 			}
@@ -490,6 +491,46 @@ func (x *index) activity(w Window, sel flowSet, filtered func(ci int) []Bucket, 
 		if r.off >= int64(w.Start) && r.off < int64(w.End) && sel.has(r.flow) {
 			add(r)
 		}
+	}
+}
+
+// protocols adds the packets and bytes per protocol in w to out: a block wholly inside w counts by
+// its totals (D35), the edge blocks record by record. Under mu.
+func (x *index) protocols(w Window, sel flowSet, filtered func(ci int) []protoTotals, out *protoTotals) {
+	add := func(r record) {
+		if r.off >= int64(w.Start) && r.off < int64(w.End) && sel.has(r.flow) {
+			t := &out[x.flows[r.flow&flowMask].Proto]
+			t.Packets++
+			t.Bytes += int64(r.size)
+		}
+	}
+	for ci := range x.chunks {
+		c := &x.chunks[ci]
+		lo, hi := c.overlap(w)
+		var ft []protoTotals
+		if sel != nil {
+			ft = filtered(ci)
+		}
+		for bi := lo; bi < hi; bi++ {
+			bl := &c.blocks[bi]
+			if (sel == nil || ft != nil) && bl.first >= int64(w.Start) && bl.last < int64(w.End) {
+				t := &bl.totals
+				if ft != nil {
+					t = &ft[bi]
+				}
+				for p := range out {
+					out[p].Packets += t[p].Packets
+					out[p].Bytes += t[p].Bytes
+				}
+				continue
+			}
+			for _, r := range x.readBlock(ci, bi) {
+				add(r)
+			}
+		}
+	}
+	for _, r := range x.tail {
+		add(r)
 	}
 }
 

@@ -15,7 +15,9 @@ import (
 
 const (
 	metaMagic   = "PMIX"
-	metaVersion = 1
+	metaVersion = 2
+	// blockMetaSize is one block's entry: its first and last offsets and per-protocol totals.
+	blockMetaSize = 16 + 16*int(ProtoICMP+1)
 )
 
 var errBadMeta = errors.New("damaged index")
@@ -72,7 +74,10 @@ func writeMeta(x *index, key [32]byte) []byte {
 		for _, bl := range c.blocks {
 			i64(bl.first)
 			i64(bl.last)
-			i64(bl.bytes)
+			for _, t := range bl.totals {
+				i64(t.Packets)
+				i64(t.Bytes)
+			}
 		}
 	}
 	sum := sha256.Sum256(b)
@@ -182,14 +187,23 @@ func readMeta(b []byte, key [32]byte, fileSize int64) (*index, error) {
 			return nil, errBadMeta
 		}
 		nb := (c.n + blockLen - 1) / blockLen
-		if nb > len(r.b)/24 {
+		if nb > len(r.b)/blockMetaSize {
 			return nil, errBadMeta
 		}
 		c.blocks = make([]block, nb)
 		prev := c.min
 		for j := range c.blocks {
-			bl := block{r.i64(), r.i64(), r.i64()}
-			if bl.first < prev || bl.last < bl.first || bl.last > c.max || bl.bytes < 0 {
+			bl := block{first: r.i64(), last: r.i64()}
+			var n int64
+			for p := range bl.totals {
+				t := Bucket{r.i64(), r.i64()}
+				if t.Packets < 0 || t.Bytes < 0 {
+					return nil, errBadMeta
+				}
+				bl.totals[p] = t
+				n += t.Packets
+			}
+			if bl.first < prev || bl.last < bl.first || bl.last > c.max || n != int64(min(blockLen, c.n-j*blockLen)) {
 				return nil, errBadMeta
 			}
 			prev = bl.last

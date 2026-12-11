@@ -69,10 +69,23 @@ type chunk struct {
 	blocks   []block
 }
 
-// block is blockLen records of a chunk (fewer for its last) and their totals (D65).
+// block is blockLen records of a chunk (fewer for its last) and their totals per protocol (D65,
+// D35).
 type block struct {
 	first, last int64 // time offsets of its first and last record
-	bytes       int64
+	totals      protoTotals
+}
+
+// protoTotals is packets and bytes per protocol, indexed by Proto.
+type protoTotals = [ProtoICMP + 1]Bucket
+
+// total adds up t's protocols.
+func total(t *protoTotals) (b Bucket) {
+	for _, p := range t {
+		b.Packets += p.Packets
+		b.Bytes += p.Bytes
+	}
+	return b
 }
 
 func (c *chunk) count(bi int) int64 { return int64(min(blockLen, c.n-bi*blockLen)) }
@@ -140,14 +153,16 @@ func decodeRecords(dst []record, b []byte) []record {
 
 // sealChunk sorts recs by time and returns the chunk's directory entry (without pos) and its
 // bytes. recs is reordered in place.
-func sealChunk(recs []record) (chunk, []byte) {
+func sealChunk(recs []record, proto func(flow uint32) Proto) (chunk, []byte) {
 	sort.SliceStable(recs, func(i, j int) bool { return recs[i].off < recs[j].off })
 	c := chunk{n: len(recs), min: recs[0].off, max: recs[len(recs)-1].off}
 	for i := 0; i < len(recs); i += blockLen {
 		b := recs[i:min(i+blockLen, len(recs))]
 		bl := block{first: b[0].off, last: b[len(b)-1].off}
 		for _, r := range b {
-			bl.bytes += int64(r.size)
+			t := &bl.totals[proto(r.flow)]
+			t.Packets++
+			t.Bytes += int64(r.size)
 		}
 		c.blocks = append(c.blocks, bl)
 	}

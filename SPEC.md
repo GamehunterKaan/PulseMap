@@ -129,7 +129,8 @@ caught, logged and shown in a dialog with the log path (D18).
     yet in one (the tail) are kept in memory and scanned.
   - `meta`, written when indexing ends: format version, the capture's key, start, span, stats,
     the endpoint, conversation and flow tables, per-flow totals per direction, and the directory
-    of chunks with each block's time range and totals; a SHA-256 of it all at the end.
+    of chunks with each block's time range and packet and byte totals per protocol; a SHA-256 of it
+    all at the end.
   - Decoded blocks are kept in a bounded cache (2,048 blocks, 48 MiB). An uncached `Open` keeps
     the same file in memory.
 - **Bounded tables** (D34, D75): distinct endpoints, conversations and flows are capped at 1,048,576,
@@ -137,7 +138,8 @@ caught, logged and shown in a dialog with the log path (D18).
   bytes each, so the tables stay under about 0.9 GiB. A packet that needs a new entry past a cap
   is counted in `Stats.Untracked`, not indexed and not drawn.
 - **Queries** (D65, D35 provisional): exact at any window size. Each block keeps its packet and
-  byte totals: `Activity` adds the totals of blocks wholly inside one bucket and scans the rest.
+  byte totals per protocol: `Activity` adds the totals of blocks wholly inside one bucket and
+  scans the rest; `ProtocolActivity` (D72's legend) does the same for one window.
   Whole-capture `ConversationActivity` and `FlowActivity` come from per-flow totals. Windowed
   per-conversation, per-flow and pulse queries scan the records in the window: keyed per-block
   summaries were measured at 0.9–1.0 entries per packet, no cheaper than the records. Spike S10
