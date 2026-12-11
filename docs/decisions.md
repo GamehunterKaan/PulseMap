@@ -538,3 +538,10 @@ pulse window, hidden endpoints included (from `ProtocolActivity`); while the Gra
 Ctrl+= and Ctrl+− zoom and Ctrl+0 fits to view, and with the Graph focused the arrows pan.
 *The price:* none worth a round; recorded so later panes follow the same rules.
 
+
+**D36. pmgen's network mode gives each host a few fixed partners (track A, 2026-12-11).**
+*Decision:* in `pmgen -network` (D76) each host keeps to a few fixed partners: its subnet's DNS
+and file server, two web servers, one or two neighbours; outside hosts 1–3 targets. Picking
+partners per packet made the small capture nearly all-to-all (645 conversations among 48
+endpoints), which is what D76 set out to avoid. *The price:* no host's partners change over a
+capture, which real traffic does; the Graph's look is judged on steadier structure than reality.
