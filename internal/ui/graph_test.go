@@ -282,3 +282,26 @@ func TestGraphBrightEdges(t *testing.T) {
 		}
 	}
 }
+
+// Render check, dark and light: the Graph zoomed far out, where the halos have shrunk and faded
+// (D84). A subnet is still shaded, and the halo is smaller than D74's full size. The fitted view
+// with both subnets shaded and named is graph_timeline's.
+func TestRenderGraphDense(t *testing.T) {
+	for _, p := range palettes {
+		t.Run(p.Name, func(t *testing.T) {
+			h := newHarness(t, p, "../../testdata/small.pcap", image.Pt(1000, 640), 0.5)
+			g := &h.v.graph
+			full := g.haloR
+			r := graphRect(t, h)
+			h.scroll(f32.Pt(float32(r.Min.X+r.Max.X)/2, float32(r.Min.Y+r.Max.Y)/2), -3)
+			h.frame()
+			if g.haloR >= full {
+				t.Fatalf("halo radius %.1f zoomed out, %.1f fitted: want smaller", g.haloR, full)
+			}
+			if len(g.subOrder) == 0 {
+				t.Fatal("no subnet shaded")
+			}
+			checkRender(t, "graph_dense", p, h.screenshot())
+		})
+	}
+}

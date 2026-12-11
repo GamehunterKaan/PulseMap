@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"gioui.org/f32"
+	"gioui.org/font"
 	"gioui.org/io/event"
 	"gioui.org/io/pointer"
 	"gioui.org/layout"
@@ -77,7 +78,18 @@ type Graph struct {
 	segActive []f32.Point
 	ctrs      []f32.Point
 	rads      []float32
-	labels    []image.Rectangle // placed this frame: the legend, the note, then address labels
+	labels    []image.Rectangle // placed this frame: the legend, the note, subnet names, then address labels
+	subN      []int32           // by subnet: endpoints shown this frame
+	subMin    []f32.Point       // by subnet: its shaded area's bounds
+	subMax    []f32.Point
+	subOrder  []int32 // the shaded subnets, the most endpoints first
+	reach     []float32
+	haloR     float32    // this frame's halo radius, px
+	links     [][2]int32 // scratch for a subnet's area: the bands between its discs
+	linkW     []float32
+	inTree    []bool
+	best      []float32
+	from      []int32
 	nodeRects []image.Rectangle
 	inked     edgeGrid // which cells of the pane edges cross, for labels to keep off
 }
@@ -99,6 +111,8 @@ type graphData struct {
 	edgeTier  []uint8   // by index in edges: brighter and wider with traffic
 	hidden    int       // endpoints not drawn
 	share     []float32 // by slot: the square root of bytes over the busiest's
+	groupOf   []int32   // by slot: the endpoint's subnet
+	prefix    []string  // by subnet: its name, such as 10.1.7.0/24
 	layout    layoutGraph
 }
 
@@ -117,8 +131,8 @@ const (
 	zoomStep     = 1.25
 )
 
-// graphLook holds the Graph's tunable look (D77–D83), in one place so variants can be rendered
-// for the product owner (D80, D83). Density is D81's pick.
+// graphLook holds the Graph's tunable look (D77–D84), in one place so variants can be rendered
+// for the product owner (D80, D83). Density is D81's pick, structure D84's (variant 2).
 type graphLook struct {
 	minSep     float32 // world units the layout keeps between two quiet nodes (D78); an edge is about 1
 	cellDp     float32 // pane room per endpoint shown at the fitted view: the readable limit (D77)
@@ -132,12 +146,18 @@ type graphLook struct {
 	fade       float32 // how fast edges fade further as they cover more of the pane (D82)
 	fadeFloor  float32 // the faintest an edge gets, as a share of its tier's alpha
 	brightMost int     // edges with the most packets in the pulse window drawn bright (D82)
+	shadeReach float32 // a node's part of its subnet's area reaches this share of the way to its nearest same-subnet neighbour (D84)
+	shadeMaxDp float32 // but no further than this past the node
+	shadeMin   int     // shown endpoints a subnet needs to be shaded and labelled
+	haloRoom   float32 // a pulse halo's radius at most this share of minSep on screen (D84)
+	haloFade   float32 // how fast halos fade as they cover more of the pane (D84)
 	labelPad   float32 // dp of clear space a label keeps around it (D78)
 	edgeFree   bool    // labels keep off edges too, not only nodes, labels and boxes
 }
 
-var look = graphLook{minSep: 1, cellDp: 64, fill: 0.7, sizeMinDp: 3, sizeMaxDp: 12, hub: 1, pull: 0,
-	edgeDim: 0.6, fade: 3, fadeFloor: 0.2, brightMost: 12, labelPad: 2, edgeFree: true}
+var look = graphLook{minSep: 1, cellDp: 64, fill: 0.7, sizeMinDp: 3, sizeMaxDp: 22, hub: 3, pull: 1, soften: 1,
+	edgeDim: 0.6, fade: 3, fadeFloor: 0.2, brightMost: 12, shadeReach: 0.6, shadeMaxDp: 40, shadeMin: 3, haloRoom: 0.35,
+	haloFade: 2, labelPad: 2, edgeFree: true}
 
 // pulseShape is each protocol's second cue besides colour (D72, D74), indexed by engine.Proto.
 var pulseShape = [4]shape{engine.ProtoOther: shapeTriangle, engine.ProtoTCP: shapeCircle, engine.ProtoUDP: shapeSquare, engine.ProtoICMP: shapeDiamond}
@@ -288,6 +308,7 @@ func countGraph(c *engine.Capture, most int) *graphData {
 	d.layout.nodes = slices.Sorted(slices.Values(d.drawn))
 	d.layout.sep, d.layout.pull, d.layout.soften = look.minSep, look.pull, look.soften
 	subnets := map[[8]byte]int32{}
+	d.groupOf = make([]int32, len(d.drawn))
 	for _, id := range d.layout.nodes {
 		d.layout.weight = append(d.layout.weight, 1+(look.hub-1)*d.share[d.slot[id]])
 		k := subnet(d.eps[id].Addr)
@@ -295,8 +316,10 @@ func countGraph(c *engine.Capture, most int) *graphData {
 		if !ok {
 			g = int32(len(subnets))
 			subnets[k] = g
+			d.prefix = append(d.prefix, prefixOf(d.eps[id].Addr))
 		}
 		d.layout.group = append(d.layout.group, g)
+		d.groupOf[d.slot[id]] = g
 	}
 	for _, ci := range d.edges {
 		f := math.Log1p(float64(d.convBytes[ci])) / math.Log1p(float64(peak))
@@ -318,6 +341,17 @@ func subnet(a netip.Addr) (k [8]byte) {
 	b := a.As16()
 	copy(k[:], b[:8])
 	return k
+}
+
+// prefixOf names an address's subnet: its /24 or /64.
+func prefixOf(a netip.Addr) string {
+	a = a.Unmap()
+	bits := 64
+	if a.Is4() {
+		bits = 24
+	}
+	p, _ := a.Prefix(bits)
+	return p.String()
 }
 
 func (d *graphData) drawnID(id int32) bool { return int(id) < len(d.slot) && d.slot[id] >= 0 }
@@ -660,6 +694,8 @@ func (g *Graph) Layout(gtx layout.Context, th *Theme, c *engine.Capture, playhea
 	}
 	g.stride = max(1, seen/maxPulses+1)
 
+	g.shadeSubnets(gtx, th)
+
 	// Edges, dim in three tiers by traffic over the capture, then bright the few with the most
 	// packets in the pulse window (D82): the pulses show the rest of the activity.
 	for i := range g.segs {
@@ -701,8 +737,17 @@ func (g *Graph) Layout(gtx layout.Context, th *Theme, c *engine.Capture, playhea
 	}
 	lines(gtx.Ops, g.segActive, 1.6*dp, th.EdgeActive)
 
+	// Halos shrink with the room between nodes and fade as they cover more of the pane (D84).
+	haloR := min(2.6*pulseRadius*dp, max(1.3*pulseRadius*dp, look.haloRoom*look.minSep*g.scale))
+	n := 0
+	for _, pts := range g.pulses {
+		n += len(pts)
+	}
+	haloCover := float32(n) * math.Pi * haloR * haloR / max(float32(size.X*size.Y), 1)
+	haloA := uint8(max(45*haloR/(2.6*pulseRadius*dp)/(1+look.haloFade*haloCover), 12))
+	g.haloR = haloR
 	for proto, pts := range g.pulses {
-		shapes(gtx.Ops, pts, shapeCircle, 2.6*pulseRadius*dp, withAlpha(th.Proto[proto], 45)) // halo
+		shapes(gtx.Ops, pts, shapeCircle, haloR, withAlpha(th.Proto[proto], haloA)) // halo
 		shapes(gtx.Ops, pts, pulseShape[proto], pulseRadius*dp, th.Proto[proto])
 	}
 
@@ -834,6 +879,11 @@ func (g *Graph) drawLabels(gtx layout.Context, th *Theme) {
 		}
 	}
 	bounds := image.Rectangle{Max: g.size}
+	free := func(box image.Rectangle) bool {
+		r := box.Inset(-pad)
+		return box.In(bounds) && !overlaps(g.labels, r) && !overlaps(g.nodeRects, r) && !g.inked.any(r)
+	}
+	g.drawSubnetLabels(gtx, th, free)
 	lg := gtx
 	lg.Constraints = layout.Constraints{Max: g.size}
 	placed := 0
@@ -856,8 +906,7 @@ func (g *Graph) drawLabels(gtx layout.Context, th *Theme) {
 			f32.Pt(c.X-gap-float32(sz.X), c.Y-float32(sz.Y)/2).Round(),
 		} {
 			box := image.Rectangle{Min: at, Max: at.Add(sz)}
-			clear := box.Inset(-pad)
-			if !box.In(bounds) || overlaps(g.labels, clear) || overlaps(g.nodeRects, clear) || g.inked.any(clear) {
+			if !free(box) {
 				continue
 			}
 			g.labels = append(g.labels, box)
@@ -865,6 +914,124 @@ func (g *Graph) drawLabels(gtx layout.Context, th *Theme) {
 			text.Add(gtx.Ops)
 			off.Pop()
 			placed++
+			break
+		}
+	}
+}
+
+// shadeSubnets draws a faint area behind each subnet's shown endpoints, one group at a time so
+// where two meet reads darker, and keeps where to name it (D84).
+func (g *Graph) shadeSubnets(gtx layout.Context, th *Theme) {
+	dp := gtx.Metric.PxPerDp
+	ng := len(g.prefix)
+	g.subN, g.subMin, g.subMax = grow(g.subN[:0], ng)[:ng], grow(g.subMin[:0], ng)[:ng], grow(g.subMax[:0], ng)[:ng]
+	clear(g.subN)
+	for _, id := range g.drawn[:g.shownN] {
+		if g.visible(engine.EndpointID(id)) {
+			g.subN[g.groupOf[g.slot[id]]]++
+		}
+	}
+	g.subOrder = g.subOrder[:0]
+	for grp := range ng {
+		if int(g.subN[grp]) < look.shadeMin {
+			continue
+		}
+		g.subOrder = append(g.subOrder, int32(grp))
+		g.ctrs, g.rads = g.ctrs[:0], g.rads[:0]
+		lo, hi := f32.Pt(math.MaxFloat32, math.MaxFloat32), f32.Pt(-math.MaxFloat32, -math.MaxFloat32)
+		for _, id := range g.drawn[:g.shownN] {
+			if !g.visible(engine.EndpointID(id)) || g.groupOf[g.slot[id]] != int32(grp) {
+				continue
+			}
+			g.ctrs, g.rads = append(g.ctrs, g.scr[id]), append(g.rads, g.radius[id])
+		}
+		// Each node's disc reaches most of the way to its nearest neighbour in the subnet, so the
+		// discs merge into one area.
+		g.reach = grow(g.reach[:0], len(g.ctrs))[:len(g.ctrs)]
+		for i, a := range g.ctrs {
+			near := float32(math.MaxFloat32)
+			for j, b := range g.ctrs {
+				if j != i {
+					d := a.Sub(b)
+					near = min(near, d.X*d.X+d.Y*d.Y)
+				}
+			}
+			g.reach[i] = g.rads[i] + min(max(look.shadeReach*float32(math.Sqrt(float64(near))), 4*dp), look.shadeMaxDp*dp)
+		}
+		for i, c := range g.ctrs {
+			r := g.reach[i]
+			lo = f32.Pt(min(lo.X, c.X-r), min(lo.Y, c.Y-r))
+			hi = f32.Pt(max(hi.X, c.X+r), max(hi.Y, c.Y+r))
+		}
+		g.joinSubnet()
+		area(gtx.Ops, g.ctrs, g.reach, g.links, g.linkW, th.Subnet)
+		g.subMin[grp], g.subMax[grp] = lo, hi
+	}
+	slices.SortStableFunc(g.subOrder, func(a, b int32) int { return cmp.Compare(g.subN[b], g.subN[a]) })
+}
+
+// joinSubnet links the discs in g.ctrs by a minimum spanning tree (Prim's), so a subnet's area
+// is one shape even where its discs don't touch; a link much longer than its discs' reach is left
+// out, so a stray endpoint doesn't draw a band across the pane.
+func (g *Graph) joinSubnet() {
+	n := len(g.ctrs)
+	g.links, g.linkW = g.links[:0], g.linkW[:0]
+	if n < 2 {
+		return
+	}
+	g.inTree, g.best, g.from = grow(g.inTree[:0], n)[:n], grow(g.best[:0], n)[:n], grow(g.from[:0], n)[:n]
+	for i := range n {
+		g.inTree[i], g.best[i], g.from[i] = false, math.MaxFloat32, -1
+	}
+	cur := 0
+	for range n - 1 {
+		g.inTree[cur] = true
+		next := -1
+		for j := range n {
+			if g.inTree[j] {
+				continue
+			}
+			d := g.ctrs[cur].Sub(g.ctrs[j])
+			if dd := d.X*d.X + d.Y*d.Y; dd < g.best[j] {
+				g.best[j], g.from[j] = dd, int32(cur)
+			}
+			if next < 0 || g.best[j] < g.best[next] {
+				next = j
+			}
+		}
+		f := g.from[next]
+		if l := float32(math.Sqrt(float64(g.best[next]))); l <= 3*(g.reach[next]+g.reach[f]) {
+			g.links = append(g.links, [2]int32{f, int32(next)})
+			g.linkW = append(g.linkW, 0.6*min(g.reach[next], g.reach[f]))
+		}
+		cur = next
+	}
+}
+
+// drawSubnetLabels names the shaded subnets, the largest first, above their area or else below
+// it, where the name collides with nothing (D78, D84).
+func (g *Graph) drawSubnetLabels(gtx layout.Context, th *Theme, free func(image.Rectangle) bool) {
+	lg := gtx
+	lg.Constraints = layout.Constraints{Max: g.size}
+	for _, grp := range g.subOrder {
+		l := material.Label(th.M, unit.Sp(11), g.prefix[grp])
+		l.Color = th.TextMuted
+		l.Font.Weight = font.Bold
+		m := op.Record(gtx.Ops)
+		sz := l.Layout(lg).Size
+		text := m.Stop()
+		lo, hi := g.subMin[grp], g.subMax[grp]
+		x := (lo.X+hi.X)/2 - float32(sz.X)/2
+		for _, y := range []float32{lo.Y - float32(sz.Y), hi.Y} {
+			at := f32.Pt(x, y).Round()
+			box := image.Rectangle{Min: at, Max: at.Add(sz)}
+			if !free(box) {
+				continue
+			}
+			g.labels = append(g.labels, box)
+			off := op.Offset(at).Push(gtx.Ops)
+			text.Add(gtx.Ops)
+			off.Pop()
 			break
 		}
 	}
@@ -929,12 +1096,20 @@ func (g *Graph) drawLegend(gtx layout.Context, th *Theme) image.Rectangle {
 	for _, p := range legendOrder {
 		rows = append(rows, fmt.Sprintf("%s  %d", protoName[p], g.legend[p]))
 	}
+	rows = append(rows, "Subnet") // the shaded area (D84)
 	rowH := gtx.Dp(18)
 	h := len(rows)*rowH + gtx.Dp(12)
 	return box(gtx, th, image.Pt(gtx.Dp(8), g.size.Y-h-gtx.Dp(8)), rows, func(i int, at image.Point) {
-		p := legendOrder[i]
 		c := layout.FPt(at).Add(f32.Pt(0, float32(rowH)/2))
-		shapes(gtx.Ops, []f32.Point{c}, pulseShape[p], pulseRadius*gtx.Metric.PxPerDp, th.Proto[p])
+		r := pulseRadius * gtx.Metric.PxPerDp
+		if i == len(legendOrder) {
+			sub := th.Subnet
+			sub.A = uint8(min(int(sub.A)*3, 255)) // a swatch is small: stronger than the area
+			dots(gtx.Ops, []f32.Point{c}, []float32{1.6 * r}, sub)
+			return
+		}
+		p := legendOrder[i]
+		shapes(gtx.Ops, []f32.Point{c}, pulseShape[p], r, th.Proto[p])
 	})
 }
 

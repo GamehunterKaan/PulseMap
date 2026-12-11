@@ -77,6 +77,34 @@ func dots(ops *op.Ops, centres []f32.Point, radii []float32, c color.NRGBA) {
 	paint.FillShape(ops, c, clip.Outline{Path: p.End()}.Op())
 }
 
+// area fills discs and the bands joining pairs of them as one shape, so overlaps don't darken:
+// every part winds the same way. links pairs disc indices; width is each band's half-width.
+func area(ops *op.Ops, centres []f32.Point, radii []float32, links [][2]int32, width []float32, c color.NRGBA) {
+	if len(centres) == 0 {
+		return
+	}
+	var p clip.Path
+	p.Begin(ops)
+	for i, ctr := range centres {
+		circle(&p, ctr, radii[i])
+	}
+	for i, l := range links {
+		a, b := centres[l[0]], centres[l[1]]
+		d := b.Sub(a)
+		n := float32(math.Hypot(float64(d.X), float64(d.Y)))
+		if n == 0 {
+			continue
+		}
+		w := f32.Pt(-d.Y, d.X).Mul(width[i] / n)
+		p.MoveTo(a.Sub(w))
+		p.LineTo(b.Sub(w))
+		p.LineTo(b.Add(w))
+		p.LineTo(a.Add(w))
+		p.Close()
+	}
+	paint.FillShape(ops, c, clip.Outline{Path: p.End()}.Op())
+}
+
 // circle adds a closed circle to p from four cubic Béziers.
 func circle(p *clip.Path, c f32.Point, r float32) {
 	const k = 0.5523
