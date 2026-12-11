@@ -2,6 +2,7 @@ package ui
 
 import (
 	"image"
+	"math"
 	"testing"
 	"time"
 
@@ -219,4 +220,46 @@ func TestRenderGraphZoomHover(t *testing.T) {
 			checkRender(t, "graph_zoom_hover", p, h.screenshot())
 		})
 	}
+}
+
+// The readable limit shows fewer endpoints than drawn on a small pane and more on zooming in
+// (D77); shown nodes never overlap, and labels collide with no node, label or box (D78).
+func TestGraphReadable(t *testing.T) {
+	h := newHarness(t, DarkPalette, "../../testdata/small.pcap", image.Pt(600, 400), 0.5)
+	g := &h.v.graph
+	check := func() {
+		t.Helper()
+		var shown []int32
+		for _, id := range g.drawn[:g.shownN] {
+			if g.visible(engine.EndpointID(id)) {
+				shown = append(shown, id)
+			}
+		}
+		for i, a := range shown {
+			for _, b := range shown[i+1:] {
+				d := g.scr[a].Sub(g.scr[b])
+				if dist := float32(math.Hypot(float64(d.X), float64(d.Y))); dist < g.radius[a]+g.radius[b] {
+					t.Fatalf("nodes %d and %d overlap: %.1f apart, radii %.1f and %.1f", a, b, dist, g.radius[a], g.radius[b])
+				}
+			}
+		}
+		for i, l := range g.labels {
+			if overlaps(g.labels[i+1:], l) || i >= 2 && overlaps(g.nodeRects, l) {
+				t.Fatalf("label %v collides", l)
+			}
+		}
+	}
+	before := g.shownN
+	if before >= len(g.drawn) || before < 5 {
+		t.Fatalf("%d of %d drawn shown at the fitted view, want a readable subset", before, len(g.drawn))
+	}
+	if len(g.labels) < 3 {
+		t.Fatalf("%d boxes and labels placed, want the legend, the note and labels", len(g.labels))
+	}
+	check()
+	h.scroll(f32.Pt(300, 150), 4)
+	if g.shownN <= before {
+		t.Fatalf("zooming in shows %d endpoints, was %d", g.shownN, before)
+	}
+	check()
 }

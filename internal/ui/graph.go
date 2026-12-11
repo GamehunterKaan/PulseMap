@@ -46,13 +46,15 @@ type Graph struct {
 	shownAt time.Time
 
 	// The view: the world point at the pane's centre and pixels per world unit.
-	centre  f32.Point
-	scale   float32
-	hasView bool
-	manual  bool // panned or zoomed: the view stops fitting until "Fit to view"
-	size    image.Point
-	dp      float32 // pixels per dp, last frame
+	centre   f32.Point
+	scale    float32
+	fitScale float32 // the scale that fits every drawn endpoint: zoom is scale / fitScale
+	hasView  bool
+	manual   bool // panned or zoomed: the view stops fitting until "Fit to view"
+	size     image.Point
+	dp       float32 // pixels per dp, last frame
 
+	shownN   int // endpoints shown this frame: the busiest of drawn that the zoom has room for
 	dragging bool
 	last     f32.Point
 	hovering bool
@@ -71,7 +73,9 @@ type Graph struct {
 	segActive []f32.Point
 	ctrs      []f32.Point
 	rads      []float32
-	labels    []image.Rectangle
+	labels    []image.Rectangle // placed this frame: the legend, the note, then address labels
+	nodeRects []image.Rectangle
+	inked     edgeGrid // which cells of the pane edges cross, for labels to keep off
 }
 
 // graphData is one count of what the Graph draws. It is never changed once counted.
@@ -107,6 +111,22 @@ const (
 	maxFitScale  = 60 // a small graph isn't blown up to fill the pane
 	zoomStep     = 1.25
 )
+
+// graphLook holds the Graph's tunable look (D77–D79), in one place so variants can be rendered
+// for the product owner (D80).
+type graphLook struct {
+	minSep    float32 // world units the layout keeps between two nodes (D78); an edge is about 1
+	cellDp    float32 // pane room per endpoint shown at the fitted view: the readable limit (D77)
+	fill      float32 // a node's diameter as a share of minSep on screen, so nodes never overlap
+	sizeMinDp float32 // node radius for the quietest shown endpoint, crowding allowing
+	sizeMaxDp float32 // and for the busiest
+	fade      float32 // how fast inactive edges fade as edges cover more of the pane (D79)
+	fadeFloor float32 // the faintest an inactive edge gets, as a share of its tier's alpha
+	labelPad  float32 // dp of clear space a label keeps around it (D78)
+	edgeFree  bool    // labels keep off edges too, not only nodes, labels and boxes
+}
+
+var look = graphLook{minSep: 1, cellDp: 64, fill: 0.7, sizeMinDp: 3, sizeMaxDp: 12, fade: 3, fadeFloor: 0.2, labelPad: 2, edgeFree: true}
 
 // pulseShape is each protocol's second cue besides colour (D72, D74), indexed by engine.Proto.
 var pulseShape = [4]shape{engine.ProtoOther: shapeTriangle, engine.ProtoTCP: shapeCircle, engine.ProtoUDP: shapeSquare, engine.ProtoICMP: shapeDiamond}
@@ -172,6 +192,7 @@ func (g *Graph) refresh(c *engine.Capture, now time.Time) {
 func (g *Graph) apply(d *graphData) {
 	g.graphData = d
 	if g.still != nil {
+		g.still.sep = d.layout.sep
 		g.still.setGraph(d.layout.nodes, d.layout.edges)
 		g.still.run(5000)
 		g.snapStill()
@@ -240,6 +261,7 @@ func countGraph(c *engine.Capture, most int) *graphData {
 		}
 	}
 	d.layout.nodes = slices.Sorted(slices.Values(d.drawn))
+	d.layout.sep = look.minSep
 	for _, ci := range d.edges {
 		f := math.Log1p(float64(d.convBytes[ci])) / math.Log1p(float64(peak))
 		d.edgeTier = append(d.edgeTier, uint8(min(int(f*3), 2)))
@@ -345,6 +367,23 @@ func grow[T any](s []T, n int) []T {
 	return s
 }
 
+// readable is how many of the drawn endpoints, busiest first, the pane has room for at this zoom:
+// one per cellDp² of the pane at the fitted view, more as the user zooms in (D77).
+func (g *Graph) readable() int {
+	z := float32(1)
+	if g.fitScale > 0 {
+		z = g.scale / g.fitScale
+	}
+	return g.readableAt(z)
+}
+
+// readableAt is readable at zoom z, the scale over the fitted view's.
+func (g *Graph) readableAt(z float32) int {
+	cell := float64(look.cellDp * g.dp)
+	n := float64(g.size.X) * float64(g.size.Y) / (cell * cell) * float64(z*z)
+	return min(len(g.drawn), max(int(n), 1))
+}
+
 // isShown reports whether an endpoint is drawn and has a position.
 func (g *Graph) isShown(id int32) bool {
 	return g.drawnID(id) && int(id) < len(g.inSnap) && g.inSnap[id] && g.placed[id]
@@ -355,13 +394,13 @@ func (g *Graph) visible(id engine.EndpointID) bool {
 	return int(id) < len(g.visGen) && g.visGen[id] == g.gen
 }
 
-// fitView eases the view towards one that shows every drawn endpoint, unless the user has panned
-// or zoomed; it reports whether it still moves.
+// fitView works out the view that shows the endpoints readable at the fitted view (D77) and eases
+// towards it, unless the user has panned or zoomed; it reports whether it still moves.
 func (g *Graph) fitView(gtx layout.Context, k float32) bool {
 	minP := f32.Pt(math.MaxFloat32, math.MaxFloat32)
 	maxP := f32.Pt(-math.MaxFloat32, -math.MaxFloat32)
 	found := false
-	for _, id := range g.drawn {
+	for _, id := range g.drawn[:g.readableAt(1)] {
 		if !g.isShown(id) {
 			continue
 		}
@@ -380,6 +419,10 @@ func (g *Graph) fitView(gtx layout.Context, k float32) bool {
 	scale := min(sw/w, sh/h, maxFitScale*dp)
 	scale = max(scale, minScale*dp)
 	centre := minP.Add(maxP).Mul(0.5)
+	g.fitScale = scale
+	if g.manual && g.hasView {
+		return false
+	}
 	if !g.hasView || k >= 1 {
 		g.centre, g.scale, g.hasView = centre, scale, true
 		return false
@@ -494,7 +537,7 @@ func (g *Graph) Layout(gtx layout.Context, th *Theme, c *engine.Capture, playhea
 	}
 	k := g.easing(gtx.Now)
 	moving := g.ease(k)
-	if !g.manual && g.fitView(gtx, k) {
+	if g.fitView(gtx, k) {
 		moving = true
 	}
 	if moving {
@@ -505,10 +548,19 @@ func (g *Graph) Layout(gtx layout.Context, th *Theme, c *engine.Capture, playhea
 	ne := len(g.eps)
 	g.scr, g.visGen, g.radius = grow(g.scr, ne), grow(g.visGen, ne), grow(g.radius, ne)
 	g.gen++
-	for _, id := range g.drawn {
+	// The busiest endpoints the pane has room for at this zoom are shown (D77). A node is sized by
+	// its traffic but never wider than the layout's spacing allows, so none overlap (D78).
+	g.shownN = g.readable()
+	limit := look.fill * look.minSep * g.scale / 2
+	var peak int64 = 1
+	if len(g.drawn) > 0 {
+		peak = max(peak, g.epBytes[g.drawn[0]])
+	}
+	for _, id := range g.drawn[:g.shownN] {
 		if g.isShown(id) {
 			g.scr[id], g.visGen[id] = g.toScreen(g.shown[id]), g.gen
-			g.radius[id] = min(4+1.6*float32(math.Log2(1+float64(g.epBytes[id])/2000)), 16) * dp
+			f := float32(math.Log1p(float64(g.epBytes[id])) / math.Log1p(float64(peak)))
+			g.radius[id] = min((look.sizeMinDp+(look.sizeMaxDp-look.sizeMinDp)*f)*dp, limit)
 		}
 	}
 
@@ -573,11 +625,21 @@ func (g *Graph) Layout(gtx layout.Context, th *Theme, c *engine.Capture, playhea
 			g.segActive = append(g.segActive, a, b)
 		}
 	}
+	// Inactive edges fade as they cover more of the pane; those carrying pulses stay bright (D79).
 	tierAlpha := [3]float32{0.45, 0.8, 1.3}
 	tierWidth := [3]float32{0.8, 1.1, 1.6}
+	var ink float32
+	for i, segs := range g.segs {
+		for j := 0; j+1 < len(segs); j += 2 {
+			d := segs[j+1].Sub(segs[j])
+			ink += float32(math.Hypot(float64(d.X), float64(d.Y))) * tierWidth[i] * dp
+		}
+	}
+	cover := ink / max(float32(size.X*size.Y), 1)
+	fade := max(1/(1+look.fade*cover), look.fadeFloor)
 	for i, segs := range g.segs {
 		col := th.Edge
-		col.A = uint8(min(float32(col.A)*tierAlpha[i], 255))
+		col.A = uint8(min(float32(col.A)*tierAlpha[i]*fade, 255))
 		lines(gtx.Ops, segs, tierWidth[i]*dp, col)
 	}
 	lines(gtx.Ops, g.segActive, 1.6*dp, th.EdgeActive)
@@ -597,17 +659,17 @@ func (g *Graph) Layout(gtx layout.Context, th *Theme, c *engine.Capture, playhea
 	}
 	dots(gtx.Ops, g.ctrs, g.rads, th.NodeStroke)
 	for i := range g.rads {
-		g.rads[i] -= 1.5 * dp
+		g.rads[i] = max(g.rads[i]-min(1.5*dp, g.rads[i]/3), 0)
 	}
 	dots(gtx.Ops, g.ctrs, g.rads, th.Node)
 
 	tip := g.hovered(gtx, th)
-	g.drawLabels(gtx, th)
-	g.drawLegend(gtx, th)
-	if g.hidden > 0 {
-		note := fmt.Sprintf("+%d more endpoints, not drawn", g.hidden)
-		box(gtx, th, image.Pt(gtx.Dp(8), gtx.Dp(8)), []string{note}, nil)
+	g.labels = append(g.labels[:0], g.drawLegend(gtx, th))
+	if more := len(g.eps) - g.shownN; more > 0 {
+		note := fmt.Sprintf("+%d more endpoints, not drawn", more)
+		g.labels = append(g.labels, box(gtx, th, image.Pt(gtx.Dp(8), gtx.Dp(8)), []string{note}, nil))
 	}
+	g.drawLabels(gtx, th)
 	if tip != nil {
 		g.drawTip(gtx, th, tip)
 	}
@@ -694,34 +756,104 @@ func sizeText(n int64) string {
 	return ""
 }
 
-// drawLabels writes the addresses of the busiest endpoints where they fit beside their node,
-// so zooming in shows more of them (D70).
+// drawLabels writes the addresses of the busiest shown endpoints, beside their node, only where
+// a label collides with nothing else drawn: no node, no other label, not the legend or the note
+// (D78). g.labels holds what is already placed; zooming in makes room for more.
 func (g *Graph) drawLabels(gtx layout.Context, th *Theme) {
 	dp := gtx.Metric.PxPerDp
-	g.labels = g.labels[:0]
+	pad := int(look.labelPad * dp)
+	g.nodeRects = g.nodeRects[:0]
+	g.inked.reset(g.size, int(6*dp))
+	if look.edgeFree {
+		for _, segs := range g.segs {
+			g.inked.mark(segs)
+		}
+		g.inked.mark(g.segActive)
+	}
+	for _, id := range g.drawn[:g.shownN] {
+		if g.visible(engine.EndpointID(id)) {
+			c, r := g.scr[id], g.radius[id]
+			g.nodeRects = append(g.nodeRects, image.Rect(int(c.X-r), int(c.Y-r), int(c.X+r)+1, int(c.Y+r)+1))
+		}
+	}
 	bounds := image.Rectangle{Max: g.size}
 	lg := gtx
 	lg.Constraints = layout.Constraints{Max: g.size}
-	for _, id := range g.drawn {
-		if len(g.labels) == labelMost {
+	placed := 0
+	for _, id := range g.drawn[:g.shownN] {
+		if placed == labelMost {
 			break
 		}
 		if !g.visible(engine.EndpointID(id)) {
 			continue
 		}
-		s := g.eps[id].Addr.String()
-		pt := g.scr[id].Add(f32.Pt(g.radius[id]+4*dp, -7*dp)).Round()
-		r := image.Rectangle{Min: pt, Max: pt.Add(image.Pt(int(float32(len(s))*6.5*dp), int(14*dp)))}
-		if !r.In(bounds) || overlaps(g.labels, r) {
-			continue
-		}
-		g.labels = append(g.labels, r)
-		l := material.Label(th.M, unit.Sp(11), s)
+		l := material.Label(th.M, unit.Sp(11), g.eps[id].Addr.String())
 		l.Color = th.TextMuted
-		off := op.Offset(pt).Push(gtx.Ops)
-		l.Layout(lg)
-		off.Pop()
+		m := op.Record(gtx.Ops)
+		sz := l.Layout(lg).Size
+		text := m.Stop()
+		c, r := g.scr[id], g.radius[id]
+		gap := r + 3*dp
+		for _, at := range []image.Point{ // right of the node, else left of it
+			f32.Pt(c.X+gap, c.Y-float32(sz.Y)/2).Round(),
+			f32.Pt(c.X-gap-float32(sz.X), c.Y-float32(sz.Y)/2).Round(),
+		} {
+			box := image.Rectangle{Min: at, Max: at.Add(sz)}
+			clear := box.Inset(-pad)
+			if !box.In(bounds) || overlaps(g.labels, clear) || overlaps(g.nodeRects, clear) || g.inked.any(clear) {
+				continue
+			}
+			g.labels = append(g.labels, box)
+			off := op.Offset(at).Push(gtx.Ops)
+			text.Add(gtx.Ops)
+			off.Pop()
+			placed++
+			break
+		}
 	}
+}
+
+// edgeGrid marks the cells of the pane that edges cross.
+type edgeGrid struct {
+	cell       int
+	cols, rows int
+	on         []bool
+}
+
+func (e *edgeGrid) reset(size image.Point, cell int) {
+	e.cell = max(cell, 1)
+	e.cols, e.rows = size.X/e.cell+1, size.Y/e.cell+1
+	e.on = grow(e.on[:0], e.cols*e.rows)[:e.cols*e.rows]
+	clear(e.on)
+}
+
+// mark marks every cell the segments (pairs of points) pass through, in half-cell steps.
+func (e *edgeGrid) mark(segs []f32.Point) {
+	c := float32(e.cell)
+	for i := 0; i+1 < len(segs); i += 2 {
+		a, b := segs[i], segs[i+1]
+		d := b.Sub(a)
+		n := int(math.Hypot(float64(d.X), float64(d.Y))/float64(c/2)) + 1
+		for k := 0; k <= n; k++ {
+			p := a.Add(d.Mul(float32(k) / float32(n)))
+			x, y := int(p.X/c), int(p.Y/c)
+			if x >= 0 && y >= 0 && x < e.cols && y < e.rows {
+				e.on[y*e.cols+x] = true
+			}
+		}
+	}
+}
+
+// any reports whether r touches a marked cell.
+func (e *edgeGrid) any(r image.Rectangle) bool {
+	for y := max(r.Min.Y/e.cell, 0); y <= min((r.Max.Y-1)/e.cell, e.rows-1); y++ {
+		for x := max(r.Min.X/e.cell, 0); x <= min((r.Max.X-1)/e.cell, e.cols-1); x++ {
+			if e.on[y*e.cols+x] {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func overlaps(rs []image.Rectangle, r image.Rectangle) bool {
@@ -735,14 +867,14 @@ func overlaps(rs []image.Rectangle, r image.Rectangle) bool {
 
 // drawLegend is the protocol legend in the lower left corner (D72): shape, colour, name and
 // packets in the current window. It isn't clickable in M1.
-func (g *Graph) drawLegend(gtx layout.Context, th *Theme) {
+func (g *Graph) drawLegend(gtx layout.Context, th *Theme) image.Rectangle {
 	var rows []string
 	for _, p := range legendOrder {
 		rows = append(rows, fmt.Sprintf("%s  %d", protoName[p], g.legend[p]))
 	}
 	rowH := gtx.Dp(18)
 	h := len(rows)*rowH + gtx.Dp(12)
-	box(gtx, th, image.Pt(gtx.Dp(8), g.size.Y-h-gtx.Dp(8)), rows, func(i int, at image.Point) {
+	return box(gtx, th, image.Pt(gtx.Dp(8), g.size.Y-h-gtx.Dp(8)), rows, func(i int, at image.Point) {
 		p := legendOrder[i]
 		c := layout.FPt(at).Add(f32.Pt(0, float32(rowH)/2))
 		shapes(gtx.Ops, []f32.Point{c}, pulseShape[p], pulseRadius*gtx.Metric.PxPerDp, th.Proto[p])
@@ -764,9 +896,9 @@ func (g *Graph) drawTip(gtx layout.Context, th *Theme, rows []string) {
 	box(gtx, th, at, rows, nil)
 }
 
-// box draws rows of text on a framed surface at at; mark, if not nil, draws something in a
-// gutter before each row.
-func box(gtx layout.Context, th *Theme, at image.Point, rows []string, mark func(i int, at image.Point)) {
+// box draws rows of text on a framed surface at at and returns where; mark, if not nil, draws
+// something in a gutter before each row.
+func box(gtx layout.Context, th *Theme, at image.Point, rows []string, mark func(i int, at image.Point)) image.Rectangle {
 	pad, rowH := gtx.Dp(6), gtx.Dp(18)
 	gutter := 0
 	if mark != nil {
@@ -795,4 +927,5 @@ func box(gtx layout.Context, th *Theme, at image.Point, rows []string, mark func
 		}
 	}
 	off.Pop()
+	return r
 }

@@ -26,6 +26,7 @@ type layoutWorker struct {
 type layoutGraph struct {
 	nodes []int32
 	edges [][2]int32
+	sep   float32 // the least distance between two nodes (forceLayout.sep)
 }
 
 // layoutSnap is one published picture: the world position of each of nodes, which are the
@@ -92,6 +93,7 @@ func (w *layoutWorker) run() {
 			changed = true
 		}
 		if g != nil {
+			l.sep = g.sep
 			l.setGraph(g.nodes, g.edges)
 			nodes = g.nodes
 			changed = true

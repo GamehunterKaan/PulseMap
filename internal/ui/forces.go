@@ -19,6 +19,7 @@ type forceLayout struct {
 	compOf []int32     // component index by endpoint ID; -1 if not drawn
 	comps  []component
 	aspect float32 // width / height of the pane the packing is shaped to
+	sep    float32 // the least distance kept between two nodes, world units; 0: none (D78)
 
 	tree []qnode     // scratch
 	disp []f32.Point // scratch, by endpoint ID
@@ -179,7 +180,8 @@ func (l *forceLayout) shapeSmall(c *component) {
 		l.local[c.nodes[0]] = f32.Point{}
 		c.temp = 0
 	case 2:
-		l.local[c.nodes[0]], l.local[c.nodes[1]] = f32.Pt(-0.5, 0), f32.Pt(0.5, 0)
+		h := max(0.5, l.sep/2)
+		l.local[c.nodes[0]], l.local[c.nodes[1]] = f32.Pt(-h, 0), f32.Pt(h, 0)
 		c.temp = 0
 	}
 }
@@ -228,13 +230,23 @@ func (l *forceLayout) stepComponent(c *component) {
 		l.disp[e[0]] = l.disp[e[0]].Sub(f)
 		l.disp[e[1]] = l.disp[e[1]].Add(f)
 	}
-	var ctr f32.Point
 	for _, id := range c.nodes {
 		d := l.disp[id].Sub(l.local[id].Mul(compGravity))
 		if n := float32(math.Hypot(float64(d.X), float64(d.Y))); n > c.temp {
 			d = d.Mul(c.temp / n)
 		}
 		l.local[id] = l.local[id].Add(d)
+	}
+	l.separate(c)
+	if c.temp*0.97 < minTemp { // settling: leave no two nodes closer than sep
+		for range 30 {
+			if !l.separate(c) {
+				break
+			}
+		}
+	}
+	var ctr f32.Point
+	for _, id := range c.nodes {
 		ctr = ctr.Add(l.local[id])
 	}
 	ctr = ctr.Mul(1 / float32(len(c.nodes)))
@@ -242,6 +254,50 @@ func (l *forceLayout) stepComponent(c *component) {
 		l.local[id] = l.local[id].Sub(ctr)
 	}
 	c.temp *= 0.97
+}
+
+// separate pushes apart every two nodes of c closer than sep, each by half the shortfall, using
+// a grid of sep-sized cells. It reports whether it moved any.
+func (l *forceLayout) separate(c *component) bool {
+	if l.sep <= 0 || len(c.nodes) < 2 {
+		return false
+	}
+	type cell struct{ x, y int32 }
+	at := func(p f32.Point) cell {
+		return cell{int32(math.Floor(float64(p.X / l.sep))), int32(math.Floor(float64(p.Y / l.sep)))}
+	}
+	grid := make(map[cell][]int32, len(c.nodes))
+	for _, id := range c.nodes {
+		k := at(l.local[id])
+		grid[k] = append(grid[k], id)
+	}
+	moved := false
+	for _, id := range c.nodes {
+		k := at(l.local[id])
+		for dx := int32(-1); dx <= 1; dx++ {
+			for dy := int32(-1); dy <= 1; dy++ {
+				for _, o := range grid[cell{k.x + dx, k.y + dy}] {
+					if o <= id {
+						continue
+					}
+					d := l.local[o].Sub(l.local[id])
+					dist := float32(math.Hypot(float64(d.X), float64(d.Y)))
+					if dist >= l.sep*0.999 {
+						continue
+					}
+					if dist < 1e-6 { // on top of each other: apart along a direction fixed by the IDs
+						a := float64(id*7+o) * 2.39996
+						d, dist = f32.Pt(float32(math.Cos(a)), float32(math.Sin(a))), 1
+					}
+					push := d.Mul((l.sep - dist) / 2 / dist)
+					l.local[id] = l.local[id].Sub(push)
+					l.local[o] = l.local[o].Add(push)
+					moved = true
+				}
+			}
+		}
+	}
+	return moved
 }
 
 // pack places each component's centre: the larger ones in rows about as wide as the pane's

@@ -248,8 +248,15 @@ dir       = "src" | "dst"
   groups packed in rows; a pulse shape per protocol (D74: TCP circle, UDP square, ICMP diamond,
   other triangle, 3.5 dp with halo) and a legend. In detail:
   - The tables are counted off the frame, at most twice a second while indexing. The 500 busiest
-    endpoints by bytes are drawn (N, D44, spike S13); a note in the top left counts the rest,
-    "+k more endpoints, not drawn". An edge is drawn when both its endpoints are.
+    endpoints by bytes are laid out (N, D44, spike S13: the GPU's ceiling). Of those, the pane
+    shows as many, busiest first, as it has room for: one per 64 × 64 dp at the fitted view,
+    growing with the square of the zoom (D77). A note in the top left counts the rest, "+k more
+    endpoints, not drawn". An edge is drawn when both its endpoints are.
+  - The layout keeps every two nodes at least one edge length apart, and a node's diameter is at
+    most 0.7 of that on screen, so nodes never overlap; below that, a node's radius runs from 3
+    to 12 dp on a log scale of its bytes against the busiest's (D78).
+  - Inactive edges fade as edges cover more of the pane, down to a fifth of their tier's alpha;
+    edges carrying pulses stay bright (D79).
   - Pulses come from the engine's `Pulses` slices (D35), 32 to a pulse's crossing time; the pane
     keeps the slices it has and asks only for new or still-open ones. Each slice's conversation,
     direction and protocol is one pulse, leaving at the slice's middle. At most 2,000 pulses are
@@ -258,12 +265,13 @@ dir       = "src" | "dst"
   - The layout runs on its own goroutine and publishes positions about every 15 ms; drawn
     positions ease towards them, so merging or repacked groups move. The packing follows the
     pane's shape when it changes by more than 10 %.
-  - The view fits every drawn endpoint, easing, until the user drags to pan or turns the wheel to
+  - The view fits the endpoints shown at the fitted view, easing, until the user drags to pan or turns the wheel to
     zoom about the pointer; "Fit to view" fits again.
   - Hovering an endpoint rings it and shows its address with packets and bytes over the capture;
     hovering an edge shows "A ↔ B" with the conversation's totals.
-  - Address labels go beside the busiest endpoints where they fit without overlapping, at most
-    200, so zooming in shows more of them.
+  - Address labels go right of the busiest shown endpoints, else left, only where a label and
+    2 dp around it touch no node, edge, other label, the legend or the note (D78); at most 200,
+    so zooming in shows more of them.
   - The legend, bottom left, lists TCP, UDP, ICMP and Other with their shape, colour and the
     packets in the pulse window (the last pulse-travel time up to the playhead, from
     `ProtocolActivity`, exact), hidden endpoints included.

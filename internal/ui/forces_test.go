@@ -229,3 +229,32 @@ func itoa(n int) string {
 	}
 	return string(rune('0'+n/100%10)) + string(rune('0'+n/10%10)) + string(rune('0'+n%10))
 }
+
+// With a separation set, no two nodes end closer than it, even in a dense group (D78).
+func TestLayoutSeparation(t *testing.T) {
+	nodes, edges := testGraph(40, 25, 5, 4)
+	for i := int32(0); i < 30; i++ { // make the ring dense: many chords
+		for j := i + 2; j < 30; j += 3 {
+			edges = append(edges, [2]int32{nodes[i], nodes[j]})
+		}
+	}
+	l := &forceLayout{aspect: 1.6, sep: 1}
+	l.setGraph(nodes, edges)
+	l.run(3000)
+	if !l.settled() {
+		t.Fatal("not settled")
+	}
+	pos, ok := l.positions(nil, nil)
+	closest := float32(math.MaxFloat32)
+	for i := range pos {
+		for j := i + 1; j < len(pos); j++ {
+			if ok[i] && ok[j] {
+				d := pos[i].Sub(pos[j])
+				closest = min(closest, float32(math.Hypot(float64(d.X), float64(d.Y))))
+			}
+		}
+	}
+	if closest < 0.95 {
+		t.Fatalf("two nodes %.3f apart, want at least about 1", closest)
+	}
+}
