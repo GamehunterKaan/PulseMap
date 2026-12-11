@@ -250,7 +250,8 @@ dir       = "src" | "dst"
   - The tables are counted off the frame, at most twice a second while indexing. The 500 busiest
     endpoints by bytes are laid out (N, D44, spike S13: the GPU's ceiling). Of those, the pane
     shows as many, busiest first, as it has room for: one per 64 × 64 dp at the fitted view,
-    growing with the square of the zoom (D77). A note in the top left counts the rest, "+k more
+    growing with the square of the zoom (D77). The numbers in this bullet and the next two are
+    provisional until the product owner picks a D80 variant. A note in the top left counts the rest, "+k more
     endpoints, not drawn". An edge is drawn when both its endpoints are.
   - The layout keeps every two nodes at least one edge length apart, and a node's diameter is at
     most 0.7 of that on screen, so nodes never overlap; below that, a node's radius runs from 3
