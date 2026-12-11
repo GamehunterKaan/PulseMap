@@ -1,290 +1,727 @@
 package ui
 
 import (
+	"fmt"
 	"image"
 	"math"
-	"sort"
+	"slices"
 	"time"
 
 	"gioui.org/f32"
+	"gioui.org/io/event"
+	"gioui.org/io/pointer"
 	"gioui.org/layout"
 	"gioui.org/op"
+	"gioui.org/op/clip"
 	"gioui.org/unit"
 	"gioui.org/widget/material"
 
 	"github.com/GamehunterKaan/PulseMap/internal/engine"
 )
 
-// Graph is the Graph pane: endpoints as nodes, conversations as edges, packets as pulses
-// travelling along them while the playhead passes (SPEC §6).
+// Graph is the Graph pane (SPEC §6; D70–D72, D74): endpoints as nodes, conversations as edges,
+// packets as pulses travelling along them while the playhead passes. The layout runs on its own
+// goroutine; the busiest drawnMost endpoints are drawn and the rest counted in a note.
 type Graph struct {
-	pos  []f32.Point // world coordinates, by endpoint ID
-	temp float32     // layout temperature: how far a node may move per step
+	wake   func()        // asks for a frame; the layout goroutine calls it when it publishes
+	worker *layoutWorker // started on the first frame; nil after stop
+	still  *forceLayout  // tests only: the layout run on the frame goroutine, always settled
 
-	view    [4]float32 // smoothed world bounds: minX, minY, maxX, maxY
+	// What is drawn, recounted when the index grows (refresh).
+	dataIP     int64
+	dataDone   bool
+	dataAt     time.Time
+	eps        []engine.Endpoint
+	convs      []engine.Conversation
+	epBytes    []int64 // over the whole capture, by endpoint ID
+	epPackets  []int64
+	convBytes  []int64 // by conversation ID
+	convPacks  []int64
+	drawn      []int32 // endpoint IDs drawn, busiest first
+	slot       []int32 // endpoint ID → index in drawn, or -1 when not drawn
+	edges      []int32 // conversation IDs drawn: both ends drawn, not a loop
+	edgeOf     []int32 // conversation ID → index in edges, or -1
+	edgeTier   []uint8 // by index in edges: brighter and wider with traffic
+	hidden     int     // endpoints not drawn
+	sentAspect float32
+
+	// Where the nodes are. shown eases towards the published positions, so groups that merge or
+	// are repacked move rather than jump (D71).
+	snap    *layoutSnap
+	shown   []f32.Point // world, by endpoint ID
+	placed  []bool
+	shownAt time.Time
+
+	// The view: the world point at the pane's centre and pixels per world unit.
+	centre  f32.Point
+	scale   float32
 	hasView bool
+	manual  bool // panned or zoomed: the view stops fitting until "Fit to view"
+	size    image.Point
+	dp      float32 // pixels per dp, last frame
 
-	bytes     []int64 // traffic per endpoint over the whole capture, refreshed while indexing
-	convBytes []int64 // traffic per conversation, likewise
-	bytesIP   int64
-	bytesAt   time.Time
-	stride    int // pulse sampling stride, adapted from the last frame
-	maxPulse  int
+	dragging bool
+	last     f32.Point
+	hovering bool
+	hover    f32.Point
 
 	// scratch, reused every frame
-	segsActive []f32.Point
-	pulses     [4][]f32.Point
-	pulseR     []float32
+	scr       []f32.Point // screen position by endpoint ID, valid where vis
+	vis       []bool
+	radius    []float32 // node radius by endpoint ID
+	active    []uint32  // by index in edges: equal to gen while carrying pulses
+	gen       uint32
+	pulses    [4][]f32.Point
+	legend    [4]int64
+	stride    int
+	segs      [3][]f32.Point
+	segActive []f32.Point
+	ctrs      []f32.Point
+	rads      []float32
+	labels    []image.Rectangle
 }
+
+// drawnMost is how many endpoints are drawn, busiest first (D71; spike S13). Tests lower it.
+var drawnMost = 5000
 
 const (
 	maxPulses    = 4000 // per frame; more are sampled (SPEC §6)
-	pulseRadius  = 3.5  // dp
-	labelledMost = 20   // endpoints with an address label, busiest first
+	pulseRadius  = 3.5  // dp (D74)
+	labelMost    = 200  // address labels per frame, busiest first, where they fit
+	refreshEvery = 500 * time.Millisecond
+	easeTime     = 0.12 // seconds: how fast shown positions and the fitted view follow
+	minScale     = 0.2  // dp per world unit
+	maxScale     = 400
+	maxFitScale  = 60 // a small graph isn't blown up to fill the pane
+	zoomStep     = 1.25
 )
 
-// settle runs the layout for n steps; tests use it to reach a stable picture.
-func (g *Graph) settle(c *engine.Capture, n int) {
-	eps, convs := c.Endpoints(), c.Conversations()
-	for i := 0; i < n; i++ {
-		g.step(eps, convs)
+// pulseShape is each protocol's second cue besides colour (D72, D74), indexed by engine.Proto.
+var pulseShape = [4]shape{engine.ProtoOther: shapeTriangle, engine.ProtoTCP: shapeCircle, engine.ProtoUDP: shapeSquare, engine.ProtoICMP: shapeDiamond}
+
+// legendOrder lists the protocols as the legend shows them.
+var legendOrder = [4]engine.Proto{engine.ProtoTCP, engine.ProtoUDP, engine.ProtoICMP, engine.ProtoOther}
+
+var protoName = [4]string{engine.ProtoOther: "Other", engine.ProtoTCP: "TCP", engine.ProtoUDP: "UDP", engine.ProtoICMP: "ICMP"}
+
+// settle makes the layout run on the frame goroutine and settle before each frame, so a test's
+// picture doesn't depend on timing.
+func (g *Graph) settle(c *engine.Capture) {
+	g.stop()
+	g.still = &forceLayout{aspect: 1.6}
+	g.dataAt = time.Time{}
+	g.refresh(c, time.Time{})
+}
+
+// stop ends the layout goroutine; the capture is being replaced or the window closed.
+func (g *Graph) stop() {
+	if g.worker != nil {
+		g.worker.stop()
+		g.worker = nil
 	}
 }
 
-func (g *Graph) grow(n int) {
-	for id := len(g.pos); id < n; id++ {
-		a := float64(id) * 2.39996 // golden angle: new endpoints spread out, deterministically
-		r := 0.5 * math.Sqrt(float64(id)+1)
-		g.pos = append(g.pos, f32.Pt(float32(r*math.Cos(a)), float32(r*math.Sin(a))))
-		g.temp = max(g.temp, 0.5)
-	}
-}
-
-// step is one Fruchterman–Reingold iteration with gravity. O(n²): fine for M0's sizes;
-// M1 replaces the all-pairs repulsion for large captures.
-func (g *Graph) step(eps []engine.Endpoint, convs []engine.Conversation) {
-	g.grow(len(eps))
-	n := len(g.pos)
-	if n == 0 || g.temp < 0.002 {
+// refresh recounts traffic and chooses what is drawn when the index has grown, at most twice a
+// second while indexing. It is the only place the tables are copied.
+func (g *Graph) refresh(c *engine.Capture, now time.Time) {
+	ip, done := c.Stats().IP, c.Progress().Done
+	if !g.dataAt.IsZero() && (ip == g.dataIP && done == g.dataDone || !done && now.Sub(g.dataAt) < refreshEvery) {
 		return
 	}
-	disp := make([]f32.Point, n)
-	gravity := 0.25 * float32(math.Sqrt(float64(n))) // grows with n, or unconnected groups drift apart
-	for i := 0; i < n; i++ {
-		for j := i + 1; j < n; j++ {
-			d := g.pos[i].Sub(g.pos[j])
-			dist2 := max(d.X*d.X+d.Y*d.Y, 0.0001)
-			f := d.Mul(1 / dist2) // k²/dist along the unit vector, k = 1
-			disp[i] = disp[i].Add(f)
-			disp[j] = disp[j].Sub(f)
-		}
+	g.dataIP, g.dataDone, g.dataAt = ip, done, now
+	if g.dataAt.IsZero() {
+		g.dataAt = time.Unix(0, 1) // a test's fixed clock still counts as refreshed
 	}
-	for _, c := range convs {
-		if c.A == c.B {
+	g.eps, g.convs = c.Endpoints(), c.Conversations()
+	ne, nc := len(g.eps), len(g.convs)
+	g.epBytes, g.epPackets = resize(g.epBytes, ne), resize(g.epPackets, ne)
+	g.convBytes, g.convPacks = resize(g.convBytes, nc), resize(g.convPacks, nc)
+	for _, a := range c.ConversationActivity(c.Span()) {
+		if int(a.Conv) >= nc {
 			continue
 		}
-		d := g.pos[c.A].Sub(g.pos[c.B])
-		dist := float32(math.Hypot(float64(d.X), float64(d.Y)))
-		f := d.Mul(dist) // dist²/k along the unit vector
-		disp[c.A] = disp[c.A].Sub(f)
-		disp[c.B] = disp[c.B].Add(f)
-	}
-	for i := range g.pos {
-		d := disp[i].Sub(g.pos[i].Mul(gravity)) // gravity keeps components together
-		l := float32(math.Hypot(float64(d.X), float64(d.Y)))
-		if l > g.temp {
-			d = d.Mul(g.temp / l)
+		cv := g.convs[a.Conv]
+		if int(cv.A) >= ne || int(cv.B) >= ne {
+			continue
 		}
-		g.pos[i] = g.pos[i].Add(d)
+		g.convBytes[a.Conv], g.convPacks[a.Conv] = a.Bytes, a.Packets
+		g.epBytes[cv.A] += a.Bytes
+		g.epPackets[cv.A] += a.Packets
+		if cv.B != cv.A {
+			g.epBytes[cv.B] += a.Bytes
+			g.epPackets[cv.B] += a.Packets
+		}
 	}
-	g.temp *= 0.97
+
+	// The busiest endpoints, by bytes, then by ID so the choice is stable.
+	g.drawn = g.drawn[:0]
+	for id := range ne {
+		g.drawn = append(g.drawn, int32(id))
+	}
+	slices.SortStableFunc(g.drawn, func(a, b int32) int {
+		switch {
+		case g.epBytes[a] > g.epBytes[b]:
+			return -1
+		case g.epBytes[a] < g.epBytes[b]:
+			return 1
+		}
+		return 0
+	})
+	g.drawn = g.drawn[:min(ne, drawnMost)]
+	g.hidden = ne - len(g.drawn)
+	g.slot = resize(g.slot, ne)
+	for i := range g.slot {
+		g.slot[i] = -1
+	}
+	for i, id := range g.drawn {
+		g.slot[id] = int32(i)
+	}
+
+	g.edges, g.edgeTier = g.edges[:0], g.edgeTier[:0]
+	g.edgeOf = resize(g.edgeOf, nc)
+	var peak int64 = 1
+	for i, cv := range g.convs {
+		g.edgeOf[i] = -1
+		if cv.A != cv.B && g.drawnID(int32(cv.A)) && g.drawnID(int32(cv.B)) {
+			g.edgeOf[i] = int32(len(g.edges))
+			g.edges = append(g.edges, int32(i))
+			peak = max(peak, g.convBytes[i])
+		}
+	}
+	lg := layoutGraph{nodes: slices.Sorted(slices.Values(g.drawn))}
+	for _, ci := range g.edges {
+		f := math.Log1p(float64(g.convBytes[ci])) / math.Log1p(float64(peak))
+		g.edgeTier = append(g.edgeTier, uint8(min(int(f*3), 2)))
+		cv := g.convs[ci]
+		lg.edges = append(lg.edges, [2]int32{int32(cv.A), int32(cv.B)})
+	}
+	if g.still != nil {
+		g.still.setGraph(lg.nodes, lg.edges)
+		g.still.run(5000)
+		g.snapStill()
+	} else if g.worker != nil {
+		g.worker.setGraph(lg)
+	}
+}
+
+func (g *Graph) snapStill() {
+	s := &layoutSnap{settled: true}
+	s.pos, s.ok = g.still.positions(nil, nil)
+	g.snap = s
+}
+
+func (g *Graph) drawnID(id int32) bool { return int(id) < len(g.slot) && g.slot[id] >= 0 }
+
+// resize returns s with length n, zeroed, reusing its storage.
+func resize[T any](s []T, n int) []T {
+	if cap(s) < n {
+		return make([]T, n)
+	}
+	s = s[:n]
+	clear(s)
+	return s
+}
+
+// setAspect repacks the groups when the pane's shape changes materially (D71).
+func (g *Graph) setAspect(size image.Point) {
+	if size.X <= 0 || size.Y <= 0 {
+		return
+	}
+	a := float32(size.X) / float32(size.Y)
+	if g.sentAspect != 0 && a/g.sentAspect < 1.1 && g.sentAspect/a < 1.1 {
+		return
+	}
+	g.sentAspect = a
+	if g.still != nil {
+		g.still.aspect = a
+		g.still.pack()
+		g.snapStill()
+	} else {
+		g.worker.setAspect(a)
+	}
+}
+
+// easing returns how far, from 0 to 1, shown positions and the fitted view move towards their
+// targets this frame.
+func (g *Graph) easing(now time.Time) float32 {
+	k := float32(1)
+	if g.still == nil && !g.shownAt.IsZero() {
+		dt := min(now.Sub(g.shownAt).Seconds(), 0.1)
+		k = float32(1 - math.Exp(-dt/easeTime))
+	}
+	g.shownAt = now
+	return k
+}
+
+// ease moves shown positions by k towards the published ones; it reports whether any still
+// moves.
+func (g *Graph) ease(k float32) bool {
+	s := g.snap
+	g.shown, g.placed = grow(g.shown, len(s.pos)), grow(g.placed, len(s.pos))
+	moving := false
+	for _, id := range g.drawn {
+		if int(id) >= len(s.pos) || !s.ok[id] {
+			continue
+		}
+		if !g.placed[id] {
+			g.shown[id], g.placed[id] = s.pos[id], true
+			continue
+		}
+		d := s.pos[id].Sub(g.shown[id])
+		if d.X*d.X+d.Y*d.Y < 1e-6 {
+			g.shown[id] = s.pos[id]
+			continue
+		}
+		g.shown[id] = g.shown[id].Add(d.Mul(k))
+		moving = true
+	}
+	return moving
+}
+
+// grow extends s to at least n, keeping what it holds.
+func grow[T any](s []T, n int) []T {
+	for len(s) < n {
+		var zero T
+		s = append(s, zero)
+	}
+	return s
+}
+
+// isShown reports whether an endpoint is drawn and has a position.
+func (g *Graph) isShown(id int32) bool {
+	return g.drawnID(id) && int(id) < len(g.placed) && g.placed[id] && int(id) < len(g.snap.ok) && g.snap.ok[id]
+}
+
+// fitView eases the view towards one that shows every drawn endpoint, unless the user has panned
+// or zoomed; it reports whether it still moves.
+func (g *Graph) fitView(gtx layout.Context, k float32) bool {
+	minP := f32.Pt(math.MaxFloat32, math.MaxFloat32)
+	maxP := f32.Pt(-math.MaxFloat32, -math.MaxFloat32)
+	found := false
+	for _, id := range g.drawn {
+		if !g.isShown(id) {
+			continue
+		}
+		p := g.shown[id]
+		minP = f32.Pt(min(minP.X, p.X), min(minP.Y, p.Y))
+		maxP = f32.Pt(max(maxP.X, p.X), max(maxP.Y, p.Y))
+		found = true
+	}
+	if !found {
+		return false
+	}
+	dp := gtx.Metric.PxPerDp
+	margin := 40 * dp
+	w, h := max(maxP.X-minP.X, 0.001), max(maxP.Y-minP.Y, 0.001)
+	sw, sh := max(float32(g.size.X)-2*margin, 1), max(float32(g.size.Y)-2*margin, 1)
+	scale := min(sw/w, sh/h, maxFitScale*dp)
+	scale = max(scale, minScale*dp)
+	centre := minP.Add(maxP).Mul(0.5)
+	if !g.hasView || k >= 1 {
+		g.centre, g.scale, g.hasView = centre, scale, true
+		return false
+	}
+	g.centre = g.centre.Add(centre.Sub(g.centre).Mul(k))
+	g.scale += (scale - g.scale) * k
+	d := centre.Sub(g.centre)
+	return math.Abs(float64(g.scale/scale-1)) > 0.002 || float64(d.X*d.X+d.Y*d.Y)*float64(g.scale*g.scale) > 0.25
+}
+
+func (g *Graph) toScreen(p f32.Point) f32.Point {
+	return p.Sub(g.centre).Mul(g.scale).Add(layout.FPt(g.size).Mul(0.5))
+}
+
+// zoomAt zooms by f keeping the world point under p (pane pixels) where it is.
+func (g *Graph) zoomAt(p f32.Point, f float32) {
+	if !g.hasView {
+		return
+	}
+	dp := g.dp
+	half := layout.FPt(g.size).Mul(0.5)
+	w := g.centre.Add(p.Sub(half).Mul(1 / g.scale))
+	g.scale = min(max(g.scale*f, minScale*dp), maxScale*dp)
+	g.centre = w.Sub(p.Sub(half).Mul(1 / g.scale))
+	g.manual = true
+}
+
+// zoom and pan are the keyboard's way to the view (D70); they work on the last frame's size.
+func (g *Graph) zoom(dir int) {
+	f := float32(zoomStep)
+	if dir < 0 {
+		f = 1 / f
+	}
+	g.zoomAt(layout.FPt(g.size).Mul(0.5), f)
+}
+
+func (g *Graph) pan(dx, dy float32) {
+	if !g.hasView {
+		return
+	}
+	g.centre = g.centre.Add(f32.Pt(dx*float32(g.size.X), dy*float32(g.size.Y)).Mul(1 / g.scale))
+	g.manual = true
+}
+
+// fit returns to fitting every drawn endpoint in the pane.
+func (g *Graph) fit() { g.manual = false }
+
+func (g *Graph) events(gtx layout.Context) {
+	for {
+		ev, ok := gtx.Event(pointer.Filter{
+			Target:  g,
+			Kinds:   pointer.Press | pointer.Drag | pointer.Release | pointer.Cancel | pointer.Move | pointer.Leave | pointer.Scroll,
+			ScrollY: pointer.ScrollRange{Min: math.MinInt32, Max: math.MaxInt32},
+		})
+		if !ok {
+			return
+		}
+		e, ok := ev.(pointer.Event)
+		if !ok {
+			continue
+		}
+		switch e.Kind {
+		case pointer.Press:
+			if e.Buttons.Contain(pointer.ButtonPrimary) {
+				g.dragging, g.last, g.hovering = true, e.Position, false
+			}
+		case pointer.Drag:
+			if g.dragging && g.hasView {
+				g.centre = g.centre.Sub(e.Position.Sub(g.last).Mul(1 / g.scale))
+				g.last, g.manual = e.Position, true
+			}
+		case pointer.Release, pointer.Cancel:
+			g.dragging = false
+			g.hovering, g.hover = e.Kind == pointer.Release, e.Position
+		case pointer.Move:
+			g.hovering, g.hover = true, e.Position
+		case pointer.Leave:
+			g.hovering = false
+		case pointer.Scroll:
+			// A wheel notch is 120; away from the user zooms in.
+			g.zoomAt(e.Position, float32(math.Pow(zoomStep, float64(-e.Scroll.Y)/120)))
+			g.hovering, g.hover = true, e.Position
+		}
+	}
 }
 
 // Layout draws the pane. travel is how much capture time a pulse takes to cross an edge.
 func (g *Graph) Layout(gtx layout.Context, th *Theme, c *engine.Capture, playhead, travel time.Duration) layout.Dimensions {
 	size := gtx.Constraints.Max
+	g.size, g.dp = size, gtx.Metric.PxPerDp
 	fillRect(gtx.Ops, image.Rectangle{Max: size}, th.Background)
-	if c == nil {
+	area := clip.Rect(image.Rectangle{Max: size}).Push(gtx.Ops)
+	event.Op(gtx.Ops, g)
+	area.Pop()
+	g.events(gtx)
+
+	if g.worker == nil && g.still == nil {
+		g.worker = startLayoutWorker(g.wake)
+	}
+	g.refresh(c, gtx.Now)
+	g.setAspect(size)
+	if g.worker != nil {
+		g.snap = g.worker.snap.Load()
+	}
+	if g.snap == nil {
 		return layout.Dimensions{Size: size}
 	}
-	eps, convs := c.Endpoints(), c.Conversations()
-	g.grow(len(eps))
-	if n := len(g.pos); n > 0 {
-		steps := min(5, max(1, 300000/(n*n)))
-		for i := 0; i < steps; i++ {
-			g.step(eps, convs)
-		}
+	k := g.easing(gtx.Now)
+	moving := g.ease(k)
+	if !g.manual && g.fitView(gtx, k) {
+		moving = true
 	}
-	g.refreshBytes(c, gtx.Now)
-	if len(g.pos) == 0 {
-		return layout.Dimensions{Size: size}
+	if moving {
+		gtx.Execute(op.InvalidateCmd{})
 	}
 
-	toScreen := g.fit(size, float32(gtx.Dp(32)))
 	dp := gtx.Metric.PxPerDp
-	centres := make([]f32.Point, len(g.pos))
-	for i := range g.pos {
-		centres[i] = toScreen(g.pos[i])
-	}
-	addEdge := func(segs []f32.Point, cv engine.Conversation) []f32.Point {
-		return append(segs, centres[cv.A], centres[cv.B])
-	}
-
-	// Edges: brighter and wider with their conversation's traffic, brightest while carrying
-	// pulses.
-	win := engine.Window{Start: playhead - travel, End: playhead + 1}
-	active := map[engine.ConversationID]bool{}
-	for _, a := range c.ConversationActivity(win) {
-		active[a.Conv] = true
-	}
-	var tiers [3][]f32.Point
-	g.segsActive = g.segsActive[:0]
-	var peak int64 = 1
-	for _, b := range g.convBytes {
-		peak = max(peak, b)
-	}
-	for _, cv := range convs {
-		tier := 0
-		if int(cv.ID) < len(g.convBytes) {
-			f := math.Log1p(float64(g.convBytes[cv.ID])) / math.Log1p(float64(peak))
-			tier = min(int(f*3), 2)
-		}
-		tiers[tier] = addEdge(tiers[tier], cv)
-		if active[cv.ID] {
-			g.segsActive = addEdge(g.segsActive, cv)
+	ne := len(g.eps)
+	g.scr, g.vis, g.radius = grow(g.scr, ne)[:ne], grow(g.vis, ne)[:ne], grow(g.radius, ne)[:ne]
+	clear(g.vis)
+	for _, id := range g.drawn {
+		if g.isShown(id) {
+			g.scr[id], g.vis[id] = g.toScreen(g.shown[id]), true
+			g.radius[id] = min(4+1.6*float32(math.Log2(1+float64(g.epBytes[id])/2000)), 16) * dp
 		}
 	}
-	tierAlpha := [3]float32{0.45, 0.8, 1.3}
-	tierWidth := [3]float32{0.8, 1.1, 1.6}
-	for i, segs := range tiers {
-		col := th.Edge
-		col.A = uint8(min(float32(col.A)*tierAlpha[i], 255))
-		lines(gtx.Ops, segs, tierWidth[i]*dp, col)
-	}
-	lines(gtx.Ops, g.segsActive, 1.6*dp, th.EdgeActive)
 
-	// Pulses: packets sent in the last `travel`, drawn where they are along their edge.
+	// Pulses: packets sent in the last `travel`, where they are along their edge. Their
+	// conversations' edges are drawn brightest.
+	g.gen++
+	g.active = grow(g.active, len(g.edges))
 	for i := range g.pulses {
 		g.pulses[i] = g.pulses[i][:0]
 	}
+	g.legend = [4]int64{}
 	stride := max(g.stride, 1)
 	seen := 0
+	win := engine.Window{Start: playhead - travel, End: playhead + 1}
 	if travel > 0 {
-		c.Packets(win, func(p engine.Packet) bool {
+		walkPulses(c, win, func(p engine.Packet) {
+			g.legend[p.Proto]++
+			if int(p.Conv) >= len(g.edgeOf) || g.edgeOf[p.Conv] < 0 {
+				return
+			}
+			cv := g.convs[p.Conv]
+			if !g.vis[cv.A] || !g.vis[cv.B] {
+				return
+			}
+			g.active[g.edgeOf[p.Conv]] = g.gen
 			seen++
 			if seen%stride != 0 {
-				return true
+				return
 			}
 			f := min(max(float32(playhead-p.Offset)/float32(travel), 0), 1)
 			if !p.AtoB {
 				f = 1 - f
 			}
-			cv := convs[p.Conv]
-			a, b := centres[cv.A], centres[cv.B]
+			a, b := g.scr[cv.A], g.scr[cv.B]
 			g.pulses[p.Proto] = append(g.pulses[p.Proto], a.Add(b.Sub(a).Mul(f)))
-			return true
 		})
 	}
 	g.stride = max(1, seen/maxPulses+1)
-	radius := func(n int, r float32) []float32 {
-		for len(g.pulseR) < n {
-			g.pulseR = append(g.pulseR, 0)
-		}
-		rs := g.pulseR[:n]
-		for i := range rs {
-			rs[i] = r
-		}
-		return rs
+
+	// Edges, in three tiers by traffic, then those carrying pulses.
+	for i := range g.segs {
+		g.segs[i] = g.segs[i][:0]
 	}
+	g.segActive = g.segActive[:0]
+	for i, ci := range g.edges {
+		cv := g.convs[ci]
+		if !g.vis[cv.A] || !g.vis[cv.B] {
+			continue
+		}
+		a, b := g.scr[cv.A], g.scr[cv.B]
+		g.segs[g.edgeTier[i]] = append(g.segs[g.edgeTier[i]], a, b)
+		if g.active[i] == g.gen {
+			g.segActive = append(g.segActive, a, b)
+		}
+	}
+	tierAlpha := [3]float32{0.45, 0.8, 1.3}
+	tierWidth := [3]float32{0.8, 1.1, 1.6}
+	for i, segs := range g.segs {
+		col := th.Edge
+		col.A = uint8(min(float32(col.A)*tierAlpha[i], 255))
+		lines(gtx.Ops, segs, tierWidth[i]*dp, col)
+	}
+	lines(gtx.Ops, g.segActive, 1.6*dp, th.EdgeActive)
+
 	for proto, pts := range g.pulses {
-		dots(gtx.Ops, pts, radius(len(pts), 2.6*pulseRadius*dp), withAlpha(th.Proto[proto], 45)) // halo
-		dots(gtx.Ops, pts, radius(len(pts), pulseRadius*dp), th.Proto[proto])
+		shapes(gtx.Ops, pts, shapeCircle, 2.6*pulseRadius*dp, withAlpha(th.Proto[proto], 45)) // halo
+		shapes(gtx.Ops, pts, pulseShape[proto], pulseRadius*dp, th.Proto[proto])
 	}
 
 	// Nodes, sized by their traffic. A ring is a disc under a smaller disc: stroking many
 	// circles in one path leaves streaks (lessons: Gio).
-	radii := make([]float32, len(g.pos))
-	inner := make([]float32, len(g.pos))
-	for i := range g.pos {
-		radii[i] = min(4+1.6*float32(math.Log2(1+float64(g.byteOf(i))/2000)), 16) * dp
-		inner[i] = radii[i] - 1.5*dp
+	g.ctrs, g.rads = g.ctrs[:0], g.rads[:0]
+	for _, id := range g.drawn {
+		if g.vis[id] {
+			g.ctrs, g.rads = append(g.ctrs, g.scr[id]), append(g.rads, g.radius[id])
+		}
 	}
-	dots(gtx.Ops, centres, radii, th.NodeStroke)
-	dots(gtx.Ops, centres, inner, th.Node)
+	dots(gtx.Ops, g.ctrs, g.rads, th.NodeStroke)
+	for i := range g.rads {
+		g.rads[i] -= 1.5 * dp
+	}
+	dots(gtx.Ops, g.ctrs, g.rads, th.Node)
 
-	// Labels for the busiest endpoints.
-	order := make([]int, len(eps))
-	for i := range order {
-		order[i] = i
+	tip := g.hovered(gtx, th)
+	g.drawLabels(gtx, th)
+	g.drawLegend(gtx, th)
+	if g.hidden > 0 {
+		note := fmt.Sprintf("+%d more endpoints, not drawn", g.hidden)
+		box(gtx, th, image.Pt(gtx.Dp(8), gtx.Dp(8)), []string{note}, nil)
 	}
-	sort.SliceStable(order, func(i, j int) bool { return g.byteOf(order[i]) > g.byteOf(order[j]) })
-	for _, i := range order[:min(len(order), labelledMost)] {
-		l := material.Label(th.M, unit.Sp(11), eps[i].Addr.String())
-		l.Color = th.TextMuted
-		pt := centres[i].Add(f32.Pt(radii[i]+4*dp, -7*dp)) // beside the node
-		off := op.Offset(pt.Round()).Push(gtx.Ops)
-		lg := gtx
-		lg.Constraints = layout.Constraints{Max: size}
-		l.Layout(lg)
-		off.Pop()
+	if tip != nil {
+		g.drawTip(gtx, th, tip)
 	}
 	return layout.Dimensions{Size: size}
 }
 
-func (g *Graph) byteOf(i int) int64 {
-	if i < len(g.bytes) {
-		return g.bytes[i]
-	}
-	return 0
+// walkPulses calls fn for every packet in w. It is the one place the Graph reads packets, to be
+// replaced by the engine's Pulses query (D61).
+func walkPulses(c *engine.Capture, w engine.Window, fn func(engine.Packet)) {
+	c.Packets(w, func(p engine.Packet) bool { fn(p); return true })
 }
 
-// refreshBytes recounts traffic per endpoint when the index has grown, at most twice a second.
-func (g *Graph) refreshBytes(c *engine.Capture, now time.Time) {
-	ip := c.Stats().IP
-	if ip == g.bytesIP || (!g.bytesAt.IsZero() && now.Sub(g.bytesAt) < 500*time.Millisecond && !c.Progress().Done) {
-		return
+// hovered highlights the endpoint or conversation under the pointer and returns its tooltip.
+func (g *Graph) hovered(gtx layout.Context, th *Theme) []string {
+	if !g.hovering || g.dragging {
+		return nil
 	}
-	convs := c.Conversations()
-	bytes := make([]int64, len(c.Endpoints()))
-	for _, a := range c.ConversationActivity(c.Span()) {
-		cv := convs[a.Conv]
-		if int(cv.B) < len(bytes) {
-			bytes[cv.A] += a.Bytes
-			if cv.B != cv.A {
-				bytes[cv.B] += a.Bytes
-			}
+	dp := gtx.Metric.PxPerDp
+	best, bestD := int32(-1), float32(math.MaxFloat32)
+	for _, id := range g.drawn {
+		if !g.vis[id] {
+			continue
+		}
+		d := g.scr[id].Sub(g.hover)
+		dd := d.X*d.X + d.Y*d.Y
+		r := g.radius[id] + 3*dp
+		if dd <= r*r && dd < bestD {
+			best, bestD = id, dd
 		}
 	}
-	g.convBytes = g.convBytes[:0]
-	for range convs {
-		g.convBytes = append(g.convBytes, 0)
+	if best >= 0 {
+		c, r := g.scr[best], g.radius[best]+2*dp
+		dots(gtx.Ops, []f32.Point{c}, []float32{r}, th.Playhead)
+		dots(gtx.Ops, []f32.Point{c}, []float32{r - 2*dp}, th.Node)
+		return []string{g.eps[best].Addr.String(), totals(g.epPackets[best], g.epBytes[best])}
 	}
-	for _, a := range c.ConversationActivity(c.Span()) {
-		g.convBytes[a.Conv] = a.Bytes
+	edge, edgeD := -1, 4*dp
+	for i, ci := range g.edges {
+		cv := g.convs[ci]
+		if !g.vis[cv.A] || !g.vis[cv.B] {
+			continue
+		}
+		if d := segDist(g.hover, g.scr[cv.A], g.scr[cv.B]); d < edgeD {
+			edge, edgeD = i, d
+		}
 	}
-	g.bytes, g.bytesIP, g.bytesAt = bytes, ip, now
+	if edge < 0 {
+		return nil
+	}
+	ci := g.edges[edge]
+	cv := g.convs[ci]
+	lines(gtx.Ops, []f32.Point{g.scr[cv.A], g.scr[cv.B]}, 2.5*dp, th.Playhead)
+	return []string{g.eps[cv.A].Addr.String() + " ↔ " + g.eps[cv.B].Addr.String(), totals(g.convPacks[ci], g.convBytes[ci])}
 }
 
-// fit maps world coordinates into the pane with a margin, easing the view so it doesn't jump.
-func (g *Graph) fit(size image.Point, margin float32) func(f32.Point) f32.Point {
-	b := [4]float32{math.MaxFloat32, math.MaxFloat32, -math.MaxFloat32, -math.MaxFloat32}
-	for _, p := range g.pos {
-		b[0], b[1] = min(b[0], p.X), min(b[1], p.Y)
-		b[2], b[3] = max(b[2], p.X), max(b[3], p.Y)
+func segDist(p, a, b f32.Point) float32 {
+	ab, ap := b.Sub(a), p.Sub(a)
+	l2 := ab.X*ab.X + ab.Y*ab.Y
+	t := float32(0)
+	if l2 > 0 {
+		t = min(max((ap.X*ab.X+ap.Y*ab.Y)/l2, 0), 1)
 	}
-	if !g.hasView {
-		g.view, g.hasView = b, true
+	d := ap.Sub(ab.Mul(t))
+	return float32(math.Hypot(float64(d.X), float64(d.Y)))
+}
+
+func totals(packets, bytes int64) string {
+	unit := "packets"
+	if packets == 1 {
+		unit = "packet"
 	}
-	for i := range b {
-		g.view[i] += (b[i] - g.view[i]) * 0.15
+	return fmt.Sprintf("%d %s · %s", packets, unit, sizeText(bytes))
+}
+
+// sizeText writes a byte count the way people read it: 512 B, 1.4 KB, 23 MB.
+func sizeText(n int64) string {
+	if n < 1000 {
+		return fmt.Sprintf("%d B", n)
 	}
-	v := g.view
-	w, h := max(v[2]-v[0], 0.001), max(v[3]-v[1], 0.001)
-	sw, sh := float32(size.X)-2*margin, float32(size.Y)-2*margin
-	s := min(sw/w, sh/h)
-	ox := margin + (sw-w*s)/2
-	oy := margin + (sh-h*s)/2
-	return func(p f32.Point) f32.Point {
-		return f32.Pt(ox+(p.X-v[0])*s, oy+(p.Y-v[1])*s)
+	f, units := float64(n), []string{"KB", "MB", "GB", "TB"}
+	for i, u := range units {
+		f /= 1000
+		if f < 999.5 || i == len(units)-1 {
+			if f < 9.95 {
+				return fmt.Sprintf("%.1f %s", f, u)
+			}
+			return fmt.Sprintf("%.0f %s", f, u)
+		}
 	}
+	return ""
+}
+
+// drawLabels writes the addresses of the busiest endpoints where they fit beside their node,
+// so zooming in shows more of them (D70).
+func (g *Graph) drawLabels(gtx layout.Context, th *Theme) {
+	dp := gtx.Metric.PxPerDp
+	g.labels = g.labels[:0]
+	bounds := image.Rectangle{Max: g.size}
+	lg := gtx
+	lg.Constraints = layout.Constraints{Max: g.size}
+	for _, id := range g.drawn {
+		if len(g.labels) == labelMost {
+			break
+		}
+		if !g.vis[id] {
+			continue
+		}
+		s := g.eps[id].Addr.String()
+		pt := g.scr[id].Add(f32.Pt(g.radius[id]+4*dp, -7*dp)).Round()
+		r := image.Rectangle{Min: pt, Max: pt.Add(image.Pt(int(float32(len(s))*6.5*dp), int(14*dp)))}
+		if !r.In(bounds) || overlaps(g.labels, r) {
+			continue
+		}
+		g.labels = append(g.labels, r)
+		l := material.Label(th.M, unit.Sp(11), s)
+		l.Color = th.TextMuted
+		off := op.Offset(pt).Push(gtx.Ops)
+		l.Layout(lg)
+		off.Pop()
+	}
+}
+
+func overlaps(rs []image.Rectangle, r image.Rectangle) bool {
+	for _, o := range rs {
+		if o.Overlaps(r) {
+			return true
+		}
+	}
+	return false
+}
+
+// drawLegend is the protocol legend in the lower left corner (D72): shape, colour, name and
+// packets in the current window. It isn't clickable in M1.
+func (g *Graph) drawLegend(gtx layout.Context, th *Theme) {
+	var rows []string
+	for _, p := range legendOrder {
+		rows = append(rows, fmt.Sprintf("%s  %d", protoName[p], g.legend[p]))
+	}
+	rowH := gtx.Dp(18)
+	h := len(rows)*rowH + gtx.Dp(12)
+	box(gtx, th, image.Pt(gtx.Dp(8), g.size.Y-h-gtx.Dp(8)), rows, func(i int, at image.Point) {
+		p := legendOrder[i]
+		c := layout.FPt(at).Add(f32.Pt(0, float32(rowH)/2))
+		shapes(gtx.Ops, []f32.Point{c}, pulseShape[p], pulseRadius*gtx.Metric.PxPerDp, th.Proto[p])
+	})
+}
+
+// drawTip shows the hover details beside the pointer, kept inside the pane.
+func (g *Graph) drawTip(gtx layout.Context, th *Theme, rows []string) {
+	at := g.hover.Round().Add(image.Pt(gtx.Dp(14), gtx.Dp(14)))
+	w := 0
+	for _, r := range rows {
+		w = max(w, len([]rune(r)))
+	}
+	estW, estH := gtx.Dp(unit.Dp(7*w+20)), len(rows)*gtx.Dp(18)+gtx.Dp(12)
+	at.X = max(min(at.X, g.size.X-estW-gtx.Dp(4)), gtx.Dp(4))
+	if at.Y+estH > g.size.Y {
+		at.Y = max(g.hover.Round().Y-estH-gtx.Dp(8), gtx.Dp(4))
+	}
+	box(gtx, th, at, rows, nil)
+}
+
+// box draws rows of text on a framed surface at at; mark, if not nil, draws something in a
+// gutter before each row.
+func box(gtx layout.Context, th *Theme, at image.Point, rows []string, mark func(i int, at image.Point)) {
+	pad, rowH := gtx.Dp(6), gtx.Dp(18)
+	gutter := 0
+	if mark != nil {
+		gutter = gtx.Dp(18)
+	}
+	m := op.Record(gtx.Ops)
+	w := 0
+	lg := gtx
+	lg.Constraints = layout.Constraints{Max: image.Pt(gtx.Dp(600), rowH)}
+	for i, r := range rows {
+		off := op.Offset(image.Pt(pad+gutter, pad+i*rowH)).Push(gtx.Ops)
+		l := material.Label(th.M, unit.Sp(12), r)
+		l.Color = th.Text
+		w = max(w, l.Layout(lg).Size.X)
+		off.Pop()
+	}
+	text := m.Stop()
+	r := image.Rectangle{Min: at, Max: at.Add(image.Pt(w+2*pad+gutter, len(rows)*rowH+2*pad))}
+	fillRect(gtx.Ops, r, withAlpha(th.Surface, 235))
+	frame(gtx.Ops, r, max(gtx.Dp(1), 1), th.Divider)
+	off := op.Offset(at).Push(gtx.Ops)
+	text.Add(gtx.Ops)
+	if mark != nil {
+		for i := range rows {
+			mark(i, image.Pt(pad+gutter/2, pad+i*rowH))
+		}
+	}
+	off.Pop()
 }

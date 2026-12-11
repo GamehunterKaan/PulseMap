@@ -1,0 +1,220 @@
+package ui
+
+import (
+	"image"
+	"testing"
+	"time"
+
+	"gioui.org/f32"
+	"gioui.org/io/key"
+	"gioui.org/io/pointer"
+	"gioui.org/layout"
+	"gioui.org/op"
+	"gioui.org/unit"
+)
+
+// gtx is a context for calling a pane's helpers directly, drawing into scratch ops.
+func (h *harness) gtx() layout.Context {
+	return layout.Context{Ops: new(op.Ops), Metric: unit.Metric{PxPerDp: 1, PxPerSp: 1}}
+}
+
+// graphRect is the Graph pane's content in window coordinates.
+func graphRect(t *testing.T, h *harness) image.Rectangle {
+	t.Helper()
+	for _, p := range h.v.dockUI.panes {
+		if p.kind == PaneGraph {
+			return p.r.Add(image.Pt(0, dockTop))
+		}
+	}
+	t.Fatal("no Graph pane drawn")
+	return image.Rectangle{}
+}
+
+// busiest returns the busiest drawn endpoint's centre in window coordinates.
+func busiest(t *testing.T, h *harness) f32.Point {
+	t.Helper()
+	g := &h.v.graph
+	id := g.drawn[0]
+	if !g.vis[id] {
+		t.Fatal("the busiest endpoint isn't drawn")
+	}
+	return g.scr[id].Add(f32.Pt(float32(graphRect(t, h).Min.X), float32(graphRect(t, h).Min.Y)))
+}
+
+func (h *harness) scroll(at f32.Point, notches float32) {
+	h.r.Queue(pointer.Event{Kind: pointer.Scroll, Source: pointer.Mouse, Position: at, Scroll: f32.Pt(0, -120*notches)})
+	h.frame()
+	h.frame()
+}
+
+// Dragging pans, the wheel zooms about the pointer, and "Fit to view" brings the fitted view back
+// (D70).
+func TestGraphPanZoomFit(t *testing.T) {
+	h := newHarness(t, DarkPalette, "../../testdata/small.pcap", image.Pt(1000, 640), 0.5)
+	g := &h.v.graph
+	fitCentre, fitScale := g.centre, g.scale
+
+	r := graphRect(t, h)
+	from := f32.Pt(float32(r.Min.X+r.Dx()/2), float32(r.Min.Y+r.Dy()/2))
+	h.drag(from, from.Add(f32.Pt(100, 40)), true)
+	if !g.manual || g.centre == fitCentre {
+		t.Fatalf("drag didn't pan: centre %v", g.centre)
+	}
+	// The world moved with the pointer: 100 px right is 100/scale world units left of centre.
+	if d := fitCentre.Sub(g.centre).Mul(g.scale); d.Sub(f32.Pt(100, 40)).X*d.Sub(f32.Pt(100, 40)).X > 1 {
+		t.Fatalf("pan by %v px, want (100, 40)", d)
+	}
+
+	at := busiest(t, h)
+	h.scroll(at, 2)
+	if g.scale < fitScale*1.5 {
+		t.Fatalf("two notches in: scale %v from %v", g.scale, fitScale)
+	}
+	if d := busiest(t, h).Sub(at); d.X*d.X+d.Y*d.Y > 1 {
+		t.Fatalf("the endpoint under the pointer moved by %v while zooming", d)
+	}
+
+	h.run("Fit to view (Graph)")
+	h.frame()
+	if g.manual || g.scale != fitScale || g.centre != fitCentre {
+		t.Fatalf("fit: scale %v centre %v, want %v %v", g.scale, g.centre, fitScale, fitCentre)
+	}
+}
+
+// With the Graph focused the arrows pan it and Ctrl+= / Ctrl+− zoom; with the Timeline focused the
+// arrows seek and leave the Graph alone (D69, D70).
+func TestGraphKeys(t *testing.T) {
+	h := newHarness(t, DarkPalette, "../../testdata/small.pcap", image.Pt(1000, 640), 0.5)
+	g := &h.v.graph
+	c, s := g.centre, g.scale
+	h.press(key.NameRightArrow, 0)
+	if g.centre.X <= c.X || g.centre.Y != c.Y {
+		t.Fatalf("→ in the Graph: centre %v from %v", g.centre, c)
+	}
+	h.press("=", key.ModShortcut)
+	if g.scale <= s {
+		t.Fatalf("Ctrl+= didn't zoom in: %v", g.scale)
+	}
+	h.press("-", key.ModShortcut)
+	h.press("-", key.ModShortcut)
+	if g.scale >= s {
+		t.Fatalf("Ctrl+− twice didn't zoom out: %v", g.scale)
+	}
+	h.press("0", key.ModShortcut)
+	h.press(key.NameF6, 0) // to the Timeline
+	c, at := g.centre, h.v.playhead
+	h.press(key.NameRightArrow, 0)
+	if g.centre != c || h.v.playhead == at {
+		t.Fatal("→ in the Timeline should seek, not pan")
+	}
+}
+
+// Hovering shows an endpoint's or a conversation's details (D70).
+func TestGraphHover(t *testing.T) {
+	h := newHarness(t, DarkPalette, "../../testdata/small.pcap", image.Pt(1000, 640), 0.5)
+	g := &h.v.graph
+	at := busiest(t, h)
+	h.pointer(pointer.Move, at.X, at.Y)
+	tip := g.hovered(h.gtx(), h.v.th)
+	if len(tip) != 2 || tip[0] != g.eps[g.drawn[0]].Addr.String() {
+		t.Fatalf("tooltip %q", tip)
+	}
+	// Midway along one of its edges, away from both ends.
+	for _, ci := range g.edges {
+		cv := g.convs[ci]
+		if cv.A != g.eps[g.drawn[0]].ID && cv.B != g.eps[g.drawn[0]].ID {
+			continue
+		}
+		a, b := g.scr[cv.A], g.scr[cv.B]
+		if d := b.Sub(a); d.X*d.X+d.Y*d.Y < 80*80 {
+			continue
+		}
+		mid := a.Add(b).Mul(0.5)
+		g.hover = mid
+		if tip := g.hovered(h.gtx(), h.v.th); len(tip) == 2 && tip[0] != g.eps[g.drawn[0]].Addr.String() {
+			return
+		}
+	}
+	t.Fatal("no edge of the busiest endpoint gave a conversation tooltip")
+}
+
+// Only the busiest drawnMost endpoints are drawn; the rest are counted (D71).
+func TestGraphDrawsTheBusiest(t *testing.T) {
+	defer func(n int) { drawnMost = n }(drawnMost)
+	drawnMost = 12
+	h := newHarness(t, DarkPalette, "../../testdata/small.pcap", image.Pt(1000, 640), 0.5)
+	g := &h.v.graph
+	if len(g.drawn) != 12 || g.hidden != len(g.eps)-12 {
+		t.Fatalf("drawn %d hidden %d of %d", len(g.drawn), g.hidden, len(g.eps))
+	}
+	for i := 1; i < len(g.drawn); i++ {
+		if g.epBytes[g.drawn[i]] > g.epBytes[g.drawn[i-1]] {
+			t.Fatal("drawn endpoints not busiest first")
+		}
+	}
+	for _, id := range g.drawn[len(g.drawn)-1:] {
+		for other := range g.eps {
+			if g.slot[other] < 0 && g.epBytes[other] > g.epBytes[id] {
+				t.Fatalf("endpoint %d is hidden but busier than drawn %d", other, id)
+			}
+		}
+	}
+	for _, ci := range g.edges {
+		if cv := g.convs[ci]; g.slot[cv.A] < 0 || g.slot[cv.B] < 0 {
+			t.Fatal("an edge to a hidden endpoint is drawn")
+		}
+	}
+}
+
+// The window's own path: the layout runs on its goroutine, wakes the window and settles; closing
+// the view stops it.
+func TestGraphWorkerPath(t *testing.T) {
+	h := newHarness(t, DarkPalette, "", image.Pt(1000, 640), 0)
+	woke := make(chan struct{}, 1)
+	h.v.wake = func() {
+		select {
+		case woke <- struct{}{}:
+		default:
+		}
+	}
+	if err := h.v.Open("../../testdata/small.pcap"); err != nil {
+		t.Fatal(err)
+	}
+	h.v.capture.Wait()
+	h.frame()
+	g := &h.v.graph
+	if g.worker == nil {
+		t.Fatal("no layout goroutine")
+	}
+	deadline := time.After(10 * time.Second)
+	for g.snap == nil || !g.snap.settled || len(g.snap.pos) < len(g.eps) {
+		select {
+		case <-woke:
+		case <-deadline:
+			t.Fatal("the layout never settled")
+		}
+		h.frame()
+	}
+	if !g.vis[g.drawn[0]] {
+		t.Fatal("the busiest endpoint isn't drawn")
+	}
+	h.v.Close()
+	if g.worker != nil {
+		t.Fatal("Close left the layout goroutine running")
+	}
+}
+
+func TestRenderGraphZoomHover(t *testing.T) {
+	defer func(n int) { drawnMost = n }(drawnMost)
+	drawnMost = 30
+	for _, p := range palettes {
+		t.Run(p.Name, func(t *testing.T) {
+			h := newHarness(t, p, "../../testdata/small.pcap", image.Pt(1000, 640), 0.5)
+			at := busiest(t, h)
+			h.scroll(at, 3)
+			at = busiest(t, h)
+			h.pointer(pointer.Move, at.X+2, at.Y+2)
+			checkRender(t, "graph_zoom_hover", p, h.screenshot())
+		})
+	}
+}

@@ -75,8 +75,13 @@ func TestCommandShortcutsAreUnique(t *testing.T) {
 	v := NewView(NewTheme(DarkPalette))
 	seen := map[string]string{}
 	for _, c := range v.commands {
+		// A key may serve one command per pane, as the arrows do (D69): "(Timeline)", "(Graph)".
+		scope := ""
+		if i := strings.LastIndex(c.title, " ("); i >= 0 {
+			scope = c.title[i:]
+		}
 		for _, f := range c.keys {
-			k := shortcutText(f)
+			k := shortcutText(f) + scope
 			if other, dup := seen[k]; dup {
 				t.Errorf("%s is the key of both %q and %q", k, other, c.title)
 			}
@@ -91,8 +96,13 @@ func TestCommandShortcutsAreUnique(t *testing.T) {
 // Opening off the frame: the result arrives on a later frame and wakes the window.
 func TestOpenAsync(t *testing.T) {
 	h := newHarness(t, DarkPalette, "", image.Pt(800, 500), 0)
-	woke := make(chan struct{}, 4)
-	h.v.wake = func() { woke <- struct{}{} }
+	woke := make(chan struct{}, 1)
+	h.v.wake = func() { // the Graph's layout wakes the window too
+		select {
+		case woke <- struct{}{}:
+		default:
+		}
+	}
 	h.v.openAsync("../../testdata/small.pcapng")
 	if s, _ := h.v.status(); s != "Opening small.pcapng…" {
 		t.Fatal(s)
@@ -107,8 +117,10 @@ func TestOpenAsync(t *testing.T) {
 		t.Fatalf("capture %v title %q", h.v.capture, h.v.Title())
 	}
 	h.v.openAsync("../../testdata/missing.pcap")
-	<-woke
-	h.frame()
+	for h.v.opening != "" {
+		<-woke
+		h.frame()
+	}
 	if s, r := h.v.status(); r != roleWarning || h.v.name != "small.pcapng" {
 		t.Fatalf("a failed open should keep the capture and warn: %q", s)
 	}

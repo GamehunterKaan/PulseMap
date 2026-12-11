@@ -87,3 +87,50 @@ func circle(p *clip.Path, c f32.Point, r float32) {
 	p.CubeTo(f32.Pt(c.X+k*r, c.Y-r), f32.Pt(c.X+r, c.Y-k*r), f32.Pt(c.X+r, c.Y))
 	p.Close()
 }
+
+// shape is a pulse's outline: each protocol has its own (D72, D74).
+type shape uint8
+
+const (
+	shapeCircle shape = iota
+	shapeSquare
+	shapeDiamond
+	shapeTriangle
+)
+
+// shapes fills shape s at each centre as one path. r is the radius of a circle of the same area,
+// so no shape looks bigger than another.
+func shapes(ops *op.Ops, centres []f32.Point, s shape, r float32, c color.NRGBA) {
+	if len(centres) == 0 {
+		return
+	}
+	var p clip.Path
+	p.Begin(ops)
+	for _, ctr := range centres {
+		switch s {
+		case shapeCircle:
+			circle(&p, ctr, r)
+			continue
+		case shapeSquare:
+			h := r * float32(math.Sqrt(math.Pi)) / 2
+			p.MoveTo(ctr.Add(f32.Pt(-h, -h)))
+			p.LineTo(ctr.Add(f32.Pt(h, -h)))
+			p.LineTo(ctr.Add(f32.Pt(h, h)))
+			p.LineTo(ctr.Add(f32.Pt(-h, h)))
+		case shapeDiamond:
+			h := r * float32(math.Sqrt(math.Pi/2))
+			p.MoveTo(ctr.Add(f32.Pt(0, -h)))
+			p.LineTo(ctr.Add(f32.Pt(h, 0)))
+			p.LineTo(ctr.Add(f32.Pt(0, h)))
+			p.LineTo(ctr.Add(f32.Pt(-h, 0)))
+		case shapeTriangle: // equilateral, centred on its centroid
+			side := r * float32(math.Sqrt(4*math.Pi/math.Sqrt(3)))
+			h := side * float32(math.Sqrt(3)) / 2
+			p.MoveTo(ctr.Add(f32.Pt(0, -2*h/3)))
+			p.LineTo(ctr.Add(f32.Pt(side/2, h/3)))
+			p.LineTo(ctr.Add(f32.Pt(-side/2, h/3)))
+		}
+		p.Close()
+	}
+	paint.FillShape(ops, c, clip.Outline{Path: p.End()}.Op())
+}

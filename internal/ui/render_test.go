@@ -41,7 +41,7 @@ func newHarness(t *testing.T, p Palette, capture string, size image.Point, frac 
 			t.Fatal(err)
 		}
 		h.v.capture.Wait()
-		h.v.graph.settle(h.v.capture, 600)
+		h.v.graph.settle(h.v.capture)
 		span := h.v.capture.Span()
 		h.v.playing, h.v.started = false, true
 		h.v.playhead = span.Start + time.Duration(frac*float64(span.End-span.Start))

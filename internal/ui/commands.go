@@ -31,6 +31,8 @@ func (v *View) buildCommands() []command {
 	hasCapture := func() bool { return v.capture != nil }
 	inTimeline := func() bool { return v.capture != nil && v.hasFocus(PaneTimeline) }
 	anyPane := func() bool { return v.focused() != "" }
+	graphOpen := func() bool { return v.capture != nil && v.dock.Open(PaneGraph) }
+	inGraph := func() bool { return v.capture != nil && v.hasFocus(PaneGraph) }
 	ctrl := key.ModShortcut
 	cmds := []command{
 		{title: "Show all commands", keys: []key.Filter{{Name: "P", Required: ctrl | key.ModShift}}, run: v.palette.show},
@@ -43,6 +45,14 @@ func (v *View) buildCommands() []command {
 		// The arrows belong to the focused pane (D69): in the Timeline they seek.
 		{title: "Step back (Timeline)", keys: []key.Filter{{Name: key.NameLeftArrow}}, run: func() { v.step(-1) }, ok: inTimeline},
 		{title: "Step forward (Timeline)", keys: []key.Filter{{Name: key.NameRightArrow}}, run: func() { v.step(+1) }, ok: inTimeline},
+		// In the Graph they pan (D70).
+		{title: "Pan left (Graph)", keys: []key.Filter{{Name: key.NameLeftArrow}}, run: func() { v.graph.pan(-0.1, 0) }, ok: inGraph},
+		{title: "Pan right (Graph)", keys: []key.Filter{{Name: key.NameRightArrow}}, run: func() { v.graph.pan(0.1, 0) }, ok: inGraph},
+		{title: "Pan up (Graph)", keys: []key.Filter{{Name: key.NameUpArrow}}, run: func() { v.graph.pan(0, -0.1) }, ok: inGraph},
+		{title: "Pan down (Graph)", keys: []key.Filter{{Name: key.NameDownArrow}}, run: func() { v.graph.pan(0, 0.1) }, ok: inGraph},
+		{title: "Zoom in (Graph)", keys: []key.Filter{{Name: "+", Required: ctrl, Optional: key.ModShift}, {Name: "=", Required: ctrl, Optional: key.ModShift}}, run: func() { v.graph.zoom(+1) }, ok: graphOpen},
+		{title: "Zoom out (Graph)", keys: []key.Filter{{Name: "-", Required: ctrl}}, run: func() { v.graph.zoom(-1) }, ok: graphOpen},
+		{title: "Fit to view (Graph)", keys: []key.Filter{{Name: "0", Required: ctrl}}, run: v.graph.fit, ok: graphOpen},
 		{title: "Cancel indexing", run: v.cancelIndexing, ok: v.indexing},
 	}
 	for _, k := range paneKinds {
@@ -93,15 +103,19 @@ func (v *View) shortcuts(gtx layout.Context) {
 		if !ok || e.State != key.Press {
 			continue
 		}
-		if c := v.commandFor(e); c != nil && c.available() {
+		if c := v.commandFor(e); c != nil {
 			gtx.Execute(op.InvalidateCmd{})
 			c.run()
 		}
 	}
 }
 
+// commandFor finds the available command a key runs; one key may serve a command per pane.
 func (v *View) commandFor(e key.Event) *command {
 	for i := range v.commands {
+		if !v.commands[i].available() {
+			continue
+		}
 		for _, f := range v.commands[i].keys {
 			if f.Name == e.Name && e.Modifiers&^f.Optional == f.Required {
 				return &v.commands[i]

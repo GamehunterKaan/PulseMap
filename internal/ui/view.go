@@ -137,6 +137,7 @@ type openResult struct {
 func NewView(th *Theme) *View {
 	v := &View{th: th, dock: newDock(), prefs: prefs{settings: defaultSettings()}, opened: make(chan openResult, 1), picked: make(chan pickResult, 1)}
 	v.speedIdx = 2
+	v.graph.wake = v.redraw
 	v.commands = v.buildCommands()
 	return v
 }
@@ -190,7 +191,8 @@ func (v *View) receive() {
 		}
 		v.player = player{capture: r.c, name: filepath.Base(r.path), playing: true, speedIdx: v.speedIdx}
 		v.message = ""
-		v.graph = Graph{}
+		v.graph.stop()
+		v.graph = Graph{wake: v.redraw}
 		v.timeline = Timeline{}
 	default:
 	}
@@ -322,6 +324,7 @@ func hint(gtx layout.Context, th *Theme, s string) {
 
 // Close releases the capture.
 func (v *View) Close() {
+	v.graph.stop()
 	if v.capture != nil {
 		v.capture.Close()
 	}
