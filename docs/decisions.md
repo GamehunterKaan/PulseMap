@@ -545,3 +545,23 @@ and file server, two web servers, one or two neighbours; outside hosts 1–3 tar
 partners per packet made the small capture nearly all-to-all (645 conversations among 48
 endpoints), which is what D76 set out to avoid. *The price:* no host's partners change over a
 capture, which real traffic does; the Graph's look is judged on steadier structure than reality.
+
+**D81. The Graph's density is variant B (the product owner, 2026-12-11).**
+Settles D80's pick (`PulseMap-notes/d80/`): of three densities, B, the middle one as built in
+941fa45, which shows 161 endpoints of the large network-shaped capture zoomed out. A (sparser,
+85) and C (denser, 287) were declined. *The price:* the numbers in SPEC §6 stop being
+provisional; a large capture still shows a few percent of its endpoints until zoom or #7.
+
+**D82. Edges are dim; pulses carry activity (the product owner, 2026-12-11).**
+Amends D79, whose fade on inactive edges barely thinned a capture where nearly every edge is
+active.
+*Decision:* every edge is drawn dimly, more so as the drawn graph gets denser; only the edges with
+the most traffic in the pulse window are drawn bright, and the pulses show the rest of the
+activity. Fading active edges by their traffic was declined. *The price:* an edge with little
+traffic is seen moving only through its pulses.
+
+**D83. One more round of Graph variants, for structure (the product owner, 2026-12-11).**
+*Decision:* track B renders variants in which node size follows traffic again, so servers read as
+hubs (with spacing that makes room for larger nodes, keeping D78), and the layout pulls endpoints
+of the same subnet together; the product owner picks, as in D80. *The price:* one more round trip
+before the Graph pane is done.
