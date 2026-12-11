@@ -99,6 +99,7 @@ type View struct {
 
 	dock     *Dock
 	dockUI   dockUI
+	focus    PaneKind // the pane with keyboard focus (D69); see focused
 	bar      bar
 	commands []command
 	palette  palette
@@ -222,7 +223,7 @@ func (v *View) Frame(gtx layout.Context) layout.Dimensions {
 	dg := gtx
 	dg.Constraints = layout.Exact(image.Pt(size.X, max(size.Y-barH, 0)))
 	travel := time.Duration(float64(pulseTravel) * v.speed())
-	v.dockUI.Layout(dg, v.th, v.dock, func(gtx layout.Context, k PaneKind) {
+	v.dockUI.Layout(dg, v.th, v.dock, v.focused(), func(gtx layout.Context, k PaneKind) {
 		switch k {
 		case PaneGraph:
 			if v.capture == nil {
@@ -237,6 +238,10 @@ func (v *View) Frame(gtx layout.Context) layout.Dimensions {
 		}
 	})
 	off.Pop()
+	if v.dockUI.clicked != "" {
+		v.focus = v.dockUI.clicked
+		gtx.Execute(op.InvalidateCmd{}) // redraw the ring
+	}
 
 	if v.palette.open {
 		v.palette.Layout(gtx, v.th, v)

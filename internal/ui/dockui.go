@@ -26,6 +26,9 @@ type dockUI struct {
 	panes   []paneRect  // this frame's visible panes' content
 	tabs    []paneRect  // this frame's tabs
 
+	focus   PaneKind // the focused pane, drawn with a ring
+	clicked PaneKind // a pane pressed this frame (its tab or its content), to take focus
+
 	drag struct {
 		kind              PaneKind
 		pressed, dragging bool
@@ -46,6 +49,9 @@ type paneRect struct {
 // tabTag is a tab's pointer tag: there is one pane of each kind, so the kind identifies it.
 type tabTag struct{ k PaneKind }
 
+// paneTag watches presses anywhere in a pane's content, passing them on, for focus.
+type paneTag struct{ k PaneKind }
+
 const (
 	tabStripDp  = 28
 	splitterDp  = 5
@@ -55,8 +61,10 @@ const (
 // paneFunc draws a pane's content into gtx.Constraints.Max.
 type paneFunc func(gtx layout.Context, k PaneKind)
 
-// Layout draws the dock into gtx.Constraints.Max. It returns true when the dock changed.
-func (u *dockUI) Layout(gtx layout.Context, th *Theme, d *Dock, pane paneFunc) bool {
+// Layout draws the dock into gtx.Constraints.Max, with a ring around focus. It returns true
+// when the dock changed; u.clicked names a pane the pointer pressed.
+func (u *dockUI) Layout(gtx layout.Context, th *Theme, d *Dock, focus PaneKind, pane paneFunc) bool {
+	u.focus, u.clicked = focus, ""
 	size := gtx.Constraints.Max
 	u.hit, u.stacks = u.stacks, u.hit[:0]
 	u.panes, u.tabs = u.panes[:0], u.tabs[:0]
@@ -209,6 +217,25 @@ func (u *dockUI) stack(gtx layout.Context, th *Theme, d *Dock, n *dockNode, r im
 	pane(pg, k)
 	cl.Pop()
 	off.Pop()
+
+	// Above the pane, passing presses through to it: a press anywhere in a pane focuses it.
+	area := clip.Rect(content).Push(gtx.Ops)
+	pass := pointer.PassOp{}.Push(gtx.Ops)
+	event.Op(gtx.Ops, paneTag{k})
+	pass.Pop()
+	area.Pop()
+	for {
+		ev, ok := gtx.Event(pointer.Filter{Target: paneTag{k}, Kinds: pointer.Press})
+		if !ok {
+			break
+		}
+		if _, ok := ev.(pointer.Event); ok {
+			u.clicked = k
+		}
+	}
+	if k == u.focus {
+		frame(gtx.Ops, content, gtx.Dp(2), th.Playhead)
+	}
 	return false
 }
 
@@ -243,6 +270,7 @@ func (u *dockUI) tabEvents(gtx layout.Context, d *Dock, n *dockNode, i int, k Pa
 				continue
 			}
 			u.drag.kind, u.drag.pressed, u.drag.dragging = k, true, false
+			u.clicked = k
 			u.drag.pressAt, u.drag.at = e.Position, e.Position
 		case pointer.Drag:
 			if !u.drag.pressed || u.drag.kind != k {

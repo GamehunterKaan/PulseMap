@@ -181,7 +181,17 @@ written here by M1 track A. PulseMap never compiles real BPF and never needs a l
 - Colour-blind-safe palette; colour never carries meaning alone.
 - Accessible in v1 means (D43): the palette above, a second cue besides colour, full keyboard
   control and readable contrast. No screen readers and no Windows contrast themes in v1.
-- Every action reachable from the keyboard.
+- Every action reachable from the keyboard: every action is a command in the command list
+  (Ctrl+Shift+P), which the keyboard opens and drives (D42).
+- **Keyboard** (D69): one pane has focus, shown by a warm 2 dp ring; a press anywhere in a pane
+  or on its tab focuses it. F6 / Shift+F6 move focus between visible panes in reading order;
+  Ctrl+Tab / Ctrl+Shift+Tab switch tabs in the focused pane's stack. Window-wide: Space play or
+  pause, + and − speed, Home and End, Ctrl+O, Ctrl+Shift+P, Ctrl+W close the focused pane.
+  The arrows belong to the focused pane: in the Timeline ← and → step a twentieth of the capture.
+  A shortcut listens only while its command is available, so a key a pane doesn't want stays free.
+  Docking by keyboard is in the command list: "Move pane left/right/up/down" (into the nearest
+  stack on that side, else a new stack split off that side), "Move pane to next stack", "Grow
+  pane" and "Shrink pane" (5 % of the innermost split). Shortcuts are not configurable in v1.
 - Visual direction: **Observatory** (D52). Dark: blue-black with cool blue structure; light: pale
   blue-grey with navy. A warm playhead. Edges grow brighter and wider with their conversation's
   traffic; nodes are rings sized by traffic; pulses carry the protocol colour (Okabe–Ito) with a

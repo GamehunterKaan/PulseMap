@@ -29,6 +29,8 @@ func (c *command) available() bool { return c.ok == nil || c.ok() }
 
 func (v *View) buildCommands() []command {
 	hasCapture := func() bool { return v.capture != nil }
+	inTimeline := func() bool { return v.capture != nil && v.hasFocus(PaneTimeline) }
+	anyPane := func() bool { return v.focused() != "" }
 	ctrl := key.ModShortcut
 	cmds := []command{
 		{title: "Show all commands", keys: []key.Filter{{Name: "P", Required: ctrl | key.ModShift}}, run: v.palette.show},
@@ -38,8 +40,9 @@ func (v *View) buildCommands() []command {
 		{title: "Slower", keys: []key.Filter{{Name: "-"}}, run: func() { v.changeSpeed(-1) }},
 		{title: "Go to start", keys: []key.Filter{{Name: key.NameHome}}, run: func() { v.seek(v.capture.Span().Start) }, ok: hasCapture},
 		{title: "Go to end", keys: []key.Filter{{Name: key.NameEnd}}, run: func() { v.seek(v.capture.Span().End) }, ok: hasCapture},
-		{title: "Step back", keys: []key.Filter{{Name: key.NameLeftArrow}}, run: func() { v.step(-1) }, ok: hasCapture},
-		{title: "Step forward", keys: []key.Filter{{Name: key.NameRightArrow}}, run: func() { v.step(+1) }, ok: hasCapture},
+		// The arrows belong to the focused pane (D69): in the Timeline they seek.
+		{title: "Step back (Timeline)", keys: []key.Filter{{Name: key.NameLeftArrow}}, run: func() { v.step(-1) }, ok: inTimeline},
+		{title: "Step forward (Timeline)", keys: []key.Filter{{Name: key.NameRightArrow}}, run: func() { v.step(+1) }, ok: inTimeline},
 		{title: "Cancel indexing", run: v.cancelIndexing, ok: v.indexing},
 	}
 	for _, k := range paneKinds {
@@ -48,14 +51,32 @@ func (v *View) buildCommands() []command {
 	for _, k := range paneKinds {
 		cmds = append(cmds, command{title: "Close " + k.Title() + " pane", run: func() { v.dock.Close(k) }, ok: func() bool { return v.dock.Open(k) }})
 	}
-	cmds = append(cmds, command{title: "Reset layout", run: func() { v.dock.Reset() }})
+	cmds = append(cmds,
+		command{title: "Next pane", keys: []key.Filter{{Name: key.NameF6}}, run: func() { v.cyclePane(+1) }, ok: anyPane},
+		command{title: "Previous pane", keys: []key.Filter{{Name: key.NameF6, Required: key.ModShift}}, run: func() { v.cyclePane(-1) }, ok: anyPane},
+		command{title: "Next tab", keys: []key.Filter{{Name: key.NameTab, Required: ctrl}}, run: func() { v.cycleTab(+1) }, ok: anyPane},
+		command{title: "Previous tab", keys: []key.Filter{{Name: key.NameTab, Required: ctrl | key.ModShift}}, run: func() { v.cycleTab(-1) }, ok: anyPane},
+		command{title: "Close pane", keys: []key.Filter{{Name: "W", Required: ctrl}}, run: v.closeFocused, ok: anyPane},
+		command{title: "Move pane left", run: func() { v.moveFocused(ZoneLeft) }, ok: anyPane},
+		command{title: "Move pane right", run: func() { v.moveFocused(ZoneRight) }, ok: anyPane},
+		command{title: "Move pane up", run: func() { v.moveFocused(ZoneTop) }, ok: anyPane},
+		command{title: "Move pane down", run: func() { v.moveFocused(ZoneBottom) }, ok: anyPane},
+		command{title: "Move pane to next stack", run: v.moveFocusedToNextStack, ok: anyPane},
+		command{title: "Grow pane", run: func() { v.resizeFocused(+1) }, ok: anyPane},
+		command{title: "Shrink pane", run: func() { v.resizeFocused(-1) }, ok: anyPane},
+		command{title: "Reset layout", run: func() { v.dock.Reset() }},
+	)
 	return cmds
 }
 
-// shortcuts runs the command whose key was pressed.
+// shortcuts runs the command whose key was pressed. Only available commands listen, so a key a
+// command doesn't want now (an arrow outside the Timeline) is left for whoever else wants it.
 func (v *View) shortcuts(gtx layout.Context) {
 	var filters []event.Filter
 	for _, c := range v.commands {
+		if !c.available() {
+			continue
+		}
 		for _, f := range c.keys {
 			filters = append(filters, f)
 		}
@@ -70,6 +91,7 @@ func (v *View) shortcuts(gtx layout.Context) {
 			continue
 		}
 		if c := v.commandFor(e); c != nil && c.available() {
+			gtx.Execute(op.InvalidateCmd{})
 			c.run()
 		}
 	}
@@ -105,6 +127,8 @@ func shortcutText(f key.Filter) string {
 		b.WriteString("→")
 	case key.NameUpArrow:
 		b.WriteString("↑")
+	case key.NameTab:
+		b.WriteString("Tab")
 	case key.NameDownArrow:
 		b.WriteString("↓")
 	case "-":
