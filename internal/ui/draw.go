@@ -18,6 +18,25 @@ func fillRect(ops *op.Ops, r image.Rectangle, c color.NRGBA) {
 	paint.FillShape(ops, c, clip.Rect(r).Op())
 }
 
+// frame outlines r with a border w pixels wide, inside r, as one path.
+func frame(ops *op.Ops, r image.Rectangle, w int, c color.NRGBA) {
+	var p clip.Path
+	p.Begin(ops)
+	for _, q := range []image.Rectangle{
+		{Min: r.Min, Max: image.Pt(r.Max.X, r.Min.Y+w)},
+		{Min: image.Pt(r.Min.X, r.Max.Y-w), Max: r.Max},
+		{Min: image.Pt(r.Min.X, r.Min.Y+w), Max: image.Pt(r.Min.X+w, r.Max.Y-w)},
+		{Min: image.Pt(r.Max.X-w, r.Min.Y+w), Max: image.Pt(r.Max.X, r.Max.Y-w)},
+	} {
+		p.MoveTo(f32.Pt(float32(q.Min.X), float32(q.Min.Y)))
+		p.LineTo(f32.Pt(float32(q.Max.X), float32(q.Min.Y)))
+		p.LineTo(f32.Pt(float32(q.Max.X), float32(q.Max.Y)))
+		p.LineTo(f32.Pt(float32(q.Min.X), float32(q.Max.Y)))
+		p.Close()
+	}
+	paint.FillShape(ops, c, clip.Outline{Path: p.End()}.Op())
+}
+
 // lines draws every segment in segs (pairs of points) as one filled path of thin quads.
 // Quads, not clip.Stroke: stroking many open segments in one path leaves faint vertical
 // streaks below them (lessons: Gio). Every quad winds the same way, so crossings stay filled

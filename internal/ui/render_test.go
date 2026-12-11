@@ -9,7 +9,11 @@ import (
 	"testing"
 	"time"
 
+	"gioui.org/f32"
 	"gioui.org/gpu/headless"
+	"gioui.org/io/input"
+	"gioui.org/io/key"
+	"gioui.org/io/pointer"
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/unit"
@@ -17,63 +21,193 @@ import (
 
 var update = flag.Bool("update", false, "rewrite the reference images in testdata/render")
 
-// render draws the whole window for a capture with the playhead at frac of the span.
-func render(t *testing.T, p Palette, capture string, size image.Point, frac float64) *image.RGBA {
-	t.Helper()
-	win, err := headless.NewWindow(size.X, size.Y)
-	if err != nil {
-		t.Skipf("no headless renderer here (SPEC Q-2): %v", err)
-	}
-	defer win.Release()
-	v := NewView(NewTheme(p))
-	if err := v.Open(capture); err != nil {
-		t.Fatal(err)
-	}
-	defer v.Close()
-	v.capture.Wait()
-	v.graph.settle(v.capture, 600)
-	span := v.capture.Span()
-	v.playing, v.started = false, true
-	v.playhead = span.Start + time.Duration(frac*float64(span.End-span.Start))
+// harness drives a View frame by frame with synthetic input through Gio's router (spike S15).
+type harness struct {
+	t    *testing.T
+	r    input.Router
+	ops  op.Ops
+	v    *View
+	size image.Point
+}
 
-	var ops op.Ops
+// newHarness opens capture (none if empty), indexes it fully, settles the layout and pauses with
+// the playhead at frac of the span, then draws one frame.
+func newHarness(t *testing.T, p Palette, capture string, size image.Point, frac float64) *harness {
+	t.Helper()
+	h := &harness{t: t, v: NewView(NewTheme(p)), size: size}
+	t.Cleanup(h.v.Close)
+	if capture != "" {
+		if err := h.v.Open(capture); err != nil {
+			t.Fatal(err)
+		}
+		h.v.capture.Wait()
+		h.v.graph.settle(h.v.capture, 600)
+		span := h.v.capture.Span()
+		h.v.playing, h.v.started = false, true
+		h.v.playhead = span.Start + time.Duration(frac*float64(span.End-span.Start))
+	}
+	h.frame()
+	return h
+}
+
+func (h *harness) frame() {
+	h.ops.Reset()
 	gtx := layout.Context{
-		Ops:         &ops,
-		Constraints: layout.Exact(size),
+		Ops:         &h.ops,
+		Constraints: layout.Exact(h.size),
 		Metric:      unit.Metric{PxPerDp: 1, PxPerSp: 1},
 		Now:         time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC),
+		Source:      h.r.Source(),
 	}
-	v.Frame(gtx)
-	if err := win.Frame(&ops); err != nil {
-		t.Fatal(err)
+	h.v.Frame(gtx)
+	h.r.Frame(&h.ops)
+}
+
+// pointer queues one primary-button pointer event at (x, y) and draws two frames: the one that
+// handles it and the redraw the window would do after it.
+func (h *harness) pointer(k pointer.Kind, x, y float32) {
+	h.r.Queue(pointer.Event{Kind: k, Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Position: f32.Pt(x, y)})
+	h.frame()
+	h.frame()
+}
+
+// drag presses at from, moves to to in steps and, if release, lets go there.
+func (h *harness) drag(from, to f32.Point, release bool) {
+	h.pointer(pointer.Press, from.X, from.Y)
+	for i := 1; i <= 8; i++ {
+		p := from.Add(to.Sub(from).Mul(float32(i) / 8))
+		h.pointer(pointer.Move, p.X, p.Y)
 	}
-	img := image.NewRGBA(image.Rectangle{Max: size})
+	if release {
+		h.pointer(pointer.Release, to.X, to.Y)
+	}
+}
+
+// screenshot renders the last frame headless.
+func (h *harness) screenshot() *image.RGBA {
+	h.t.Helper()
+	win, err := headless.NewWindow(h.size.X, h.size.Y)
+	if err != nil {
+		h.t.Skipf("no headless renderer here (SPEC Q-2): %v", err)
+	}
+	defer win.Release()
+	if err := win.Frame(&h.ops); err != nil {
+		h.t.Fatal(err)
+	}
+	img := image.NewRGBA(image.Rectangle{Max: h.size})
 	if err := win.Screenshot(img); err != nil {
-		t.Fatal(err)
+		h.t.Fatal(err)
 	}
 	return img
 }
 
-// TestRenderGraphAndTimeline compares the M0 window against a reference image (D20).
-// Rerun with -update after an intended visual change, and look at the new image before committing.
-func TestRenderGraphAndTimeline(t *testing.T) {
-	for _, p := range []Palette{DarkPalette, LightPalette} {
-		t.Run(p.Name, func(t *testing.T) { checkRender(t, p) })
-	}
-}
-
-func checkRender(t *testing.T, p Palette) {
-	img := render(t, p, "../../testdata/small.pcap", image.Pt(1000, 640), 0.5)
-	ref := filepath.Join("testdata", "render", "graph_timeline-"+p.Name+".png")
+// checkRender compares img against testdata/render/name-<palette>.png (D20). Rerun with -update
+// after an intended visual change, and look at the new image before committing.
+func checkRender(t *testing.T, name string, p Palette, img *image.RGBA) {
+	t.Helper()
+	ref := filepath.Join("testdata", "render", name+"-"+p.Name+".png")
 	if *update {
 		writePNG(t, ref, img)
 		return
 	}
 	want := readPNG(t, ref)
 	if diff, bad := compare(img, want); bad > len(img.Pix)/4/200 {
-		out := filepath.Join(t.TempDir(), "got.png")
+		out := filepath.Join(os.TempDir(), "pulsemap-"+name+"-"+p.Name+".png")
 		writePNG(t, out, img)
 		t.Fatalf("%d pixels differ (max channel diff %d); got %s", bad, diff, out)
+	}
+}
+
+var palettes = []Palette{DarkPalette, LightPalette}
+
+// TestRenderGraphAndTimeline: the default layout with a capture.
+func TestRenderGraphAndTimeline(t *testing.T) {
+	for _, p := range palettes {
+		t.Run(p.Name, func(t *testing.T) {
+			h := newHarness(t, p, "../../testdata/small.pcap", image.Pt(1000, 640), 0.5)
+			checkRender(t, "graph_timeline", p, h.screenshot())
+		})
+	}
+}
+
+// TestRenderDockDrag: the Graph tab dragged over the Timeline stack's right zone.
+func TestRenderDockDrag(t *testing.T) {
+	for _, p := range palettes {
+		t.Run(p.Name, func(t *testing.T) {
+			h := newHarness(t, p, "../../testdata/small.pcap", image.Pt(800, 500), 0.5)
+			bottom := h.v.dockUI.stacks[1].r
+			h.drag(tabCentre(t, h, PaneGraph), f32.Pt(float32(bottom.Max.X-40), float32(bottom.Min.Y+bottom.Dy()/2)), false)
+			if !h.v.dockUI.drag.dragging {
+				t.Fatal("not dragging")
+			}
+			checkRender(t, "dock_drag", p, h.screenshot())
+		})
+	}
+}
+
+// TestRenderPlaceholderAndEmpty: a placeholder pane shown by a click on its tab, and the hint
+// when every pane is closed.
+func TestRenderPlaceholderAndEmpty(t *testing.T) {
+	for _, p := range palettes {
+		t.Run(p.Name, func(t *testing.T) {
+			h := newHarness(t, p, "../../testdata/small.pcap", image.Pt(800, 500), 0.5)
+			matrix := tabCentre(t, h, PaneMatrix)
+			h.pointer(pointer.Press, matrix.X, matrix.Y)
+			h.pointer(pointer.Release, matrix.X, matrix.Y)
+			if got := h.v.dock.Root.visible(); got[0] != PaneMatrix {
+				t.Fatalf("visible %v", got)
+			}
+			checkRender(t, "dock_placeholder", p, h.screenshot())
+			for _, k := range paneKinds {
+				h.v.dock.Close(k)
+			}
+			h.frame()
+			checkRender(t, "dock_empty", p, h.screenshot())
+		})
+	}
+}
+
+// tabCentre is the centre of k's tab in the last frame.
+func tabCentre(t *testing.T, h *harness, k PaneKind) f32.Point {
+	t.Helper()
+	for _, tr := range h.v.dockUI.tabs {
+		if tr.kind == k {
+			c := tr.r.Min.Add(tr.r.Max).Div(2)
+			return f32.Pt(float32(c.X), float32(c.Y))
+		}
+	}
+	t.Fatalf("%s has no tab", k)
+	return f32.Point{}
+}
+
+// TestDockDragMovesPane drives a full drag through the window: Graph onto the right of the
+// Timeline stack, then a splitter drag, then Escape cancelling a drag.
+func TestDockDragMovesPane(t *testing.T) {
+	h := newHarness(t, DarkPalette, "../../testdata/small.pcap", image.Pt(800, 500), 0.5)
+	bottom := h.v.dockUI.stacks[1].r
+	h.drag(tabCentre(t, h, PaneGraph), f32.Pt(float32(bottom.Max.X-40), float32(bottom.Min.Y+bottom.Dy()/2)), true)
+	want := "rows([matrix* lanes] / columns([timeline* flows details] | [graph*]))"
+	if got := str(h.v.dock.Root); got != want {
+		t.Fatalf("got  %s\nwant %s", got, want)
+	}
+	h.frame()
+
+	// The rows splitter sits at 72% of the height; drag it up to 40%.
+	y := float32(0.72 * 500)
+	h.drag(f32.Pt(400, y), f32.Pt(400, 200), true)
+	if f := h.v.dock.Root.Frac; f < 0.39 || f > 0.41 {
+		t.Fatalf("splitter at %.3f, want 0.40", f)
+	}
+
+	// Escape during a drag cancels it.
+	h.frame()
+	before := str(h.v.dock.Root)
+	h.drag(tabCentre(t, h, PaneGraph), f32.Pt(700, 400), false)
+	h.r.Queue(key.Event{Name: key.NameEscape, State: key.Press})
+	h.frame()
+	h.pointer(pointer.Release, 700, 400)
+	if got := str(h.v.dock.Root); got != before {
+		t.Fatalf("Escape didn't cancel: %s", got)
 	}
 }
 

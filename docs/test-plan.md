@@ -44,3 +44,12 @@ Venue in bold is where the test *must* pass; others are optional confirmations.
 | Opening a generated capture shows the Graph pane above the Timeline pane; splitter drags; play, pause, speed, seek work | SPEC §6, §14 M0 | **HW** |
 | Visual directions shown; the product owner picks one | D16 | **HW** |
 | Index pass timing on a generated 2M-packet pcapng, cold and warm cache | D15 | **LOCAL** (one-off, recorded) |
+
+### M1 track B: UI
+
+| Test | Proves | Venue |
+|---|---|---|
+| Dock model: moving a pane to each of the five zones, closing, reopening at its default place, reset, the no-op drops, and 500 random moves keeping one of each pane and no empty stack (`TestDock*`) | D40, SPEC §6 | **LOCAL**; CI |
+| Docking through the window with synthetic input (`input.Router`): a tab dragged onto another stack's zone moves its pane, a splitter drag sets the split, Escape cancels a drag, a click selects a tab (`TestDockDragMovesPane`, `TestRenderPlaceholderAndEmpty`) | D40, S15 | **LOCAL**; CI |
+| Headless render check, dark and light: default layout with a capture, a drag over a drop zone, a placeholder pane, every pane closed | D20, D40 | **LOCAL**, **CI** |
+| Docking by hand: drag tabs between stacks and to each zone, splitters, close with ×, outside-the-window release cancels | D40 | **HW** |

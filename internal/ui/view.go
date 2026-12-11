@@ -5,12 +5,9 @@ import (
 	"path/filepath"
 	"time"
 
-	"gioui.org/io/event"
 	"gioui.org/io/key"
-	"gioui.org/io/pointer"
 	"gioui.org/layout"
 	"gioui.org/op"
-	"gioui.org/op/clip"
 	"gioui.org/unit"
 	"gioui.org/widget/material"
 
@@ -23,8 +20,7 @@ var speeds = []float64{0.25, 0.5, 1, 2, 4, 8, 16, 32, 64, 128}
 // pulseTravel is how long, in wall time, a pulse takes to cross an edge.
 const pulseTravel = 800 * time.Millisecond
 
-// View is the whole window: the Graph pane above the Timeline pane, with a draggable
-// splitter between them (M0; docking replaces the fixed split in M1, D7).
+// View is the whole window: the panes in a dock the user arranges (D7, D40).
 type View struct {
 	th       *Theme
 	capture  *engine.Capture
@@ -36,15 +32,15 @@ type View struct {
 	lastNow  time.Time
 	started  bool
 
-	split     float32 // share of the height given to the Graph pane
-	splitDrag struct{}
+	dock   *Dock
+	dockUI dockUI
 
 	graph    Graph
 	timeline Timeline
 }
 
 func NewView(th *Theme) *View {
-	return &View{th: th, speedIdx: 2, split: 0.78, message: "Open a capture: pulsemap <file.pcap | file.pcapng>"}
+	return &View{th: th, speedIdx: 2, dock: newDock(), message: "Open a capture: pulsemap <file.pcap | file.pcapng>"}
 }
 
 // Open replaces the current capture. On failure the message says why.
@@ -110,25 +106,17 @@ func (v *View) Frame(gtx layout.Context) layout.Dimensions {
 		return layout.Dimensions{Size: size}
 	}
 
-	divider := gtx.Dp(6)
-	top := int(v.split*float32(size.Y)) - divider/2
 	travel := time.Duration(float64(pulseTravel) * v.speed())
-
-	g := gtx
-	g.Constraints = layout.Exact(image.Pt(size.X, top))
-	st := clip.Rect(image.Rectangle{Max: g.Constraints.Max}).Push(gtx.Ops)
-	v.graph.Layout(g, v.th, v.capture, v.playhead, travel)
-	st.Pop()
-
-	v.splitter(gtx, image.Rect(0, top, size.X, top+divider), size.Y)
-
-	t := gtx
-	t.Constraints = layout.Exact(image.Pt(size.X, size.Y-top-divider))
-	off := op.Offset(image.Pt(0, top+divider)).Push(gtx.Ops)
-	st = clip.Rect(image.Rectangle{Max: t.Constraints.Max}).Push(gtx.Ops)
-	v.timeline.Layout(t, v.th, v)
-	st.Pop()
-	off.Pop()
+	v.dockUI.Layout(gtx, v.th, v.dock, func(gtx layout.Context, k PaneKind) {
+		switch k {
+		case PaneGraph:
+			v.graph.Layout(gtx, v.th, v.capture, v.playhead, travel)
+		case PaneTimeline:
+			v.timeline.Layout(gtx, v.th, v)
+		default:
+			placeholder(gtx, v.th, k)
+		}
+	})
 
 	if v.playing || !v.capture.Progress().Done {
 		gtx.Execute(op.InvalidateCmd{})
@@ -154,23 +142,6 @@ func (v *View) advance(now time.Time) {
 		}
 	}
 	v.lastNow = now
-}
-
-func (v *View) splitter(gtx layout.Context, r image.Rectangle, height int) {
-	fillRect(gtx.Ops, r, v.th.Divider)
-	area := clip.Rect(r).Push(gtx.Ops)
-	event.Op(gtx.Ops, &v.splitDrag)
-	pointer.CursorRowResize.Add(gtx.Ops)
-	area.Pop()
-	for {
-		ev, ok := gtx.Event(pointer.Filter{Target: &v.splitDrag, Kinds: pointer.Drag})
-		if !ok {
-			break
-		}
-		if pe, ok := ev.(pointer.Event); ok {
-			v.split = min(max((float32(r.Min.Y)+pe.Position.Y)/float32(height), 0.3), 0.9)
-		}
-	}
 }
 
 // keys: Space plays or pauses, + and − change speed, ← and → step 5% of the capture, Home rewinds.
@@ -205,6 +176,14 @@ func (v *View) keys(gtx layout.Context) {
 			v.seek(v.capture.Span().Start)
 		}
 	}
+}
+
+// placeholder stands in for a pane that arrives in M2, so docking can be tried with all six (D40).
+func placeholder(gtx layout.Context, th *Theme, k PaneKind) {
+	fillRect(gtx.Ops, image.Rectangle{Max: gtx.Constraints.Max}, th.Background)
+	l := material.Label(th.M, unit.Sp(14), k.Title()+" arrives in M2")
+	l.Color = th.TextMuted
+	layout.Center.Layout(gtx, l.Layout)
 }
 
 // Close releases the capture.
