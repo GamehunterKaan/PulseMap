@@ -1,11 +1,13 @@
 package engine
 
 import (
+	"cmp"
 	"container/heap"
 	"context"
 	"errors"
 	"io"
 	"net/netip"
+	"slices"
 	"sort"
 	"sync"
 	"sync/atomic"
@@ -479,4 +481,128 @@ func (x *index) packet(r record) Packet {
 	}
 	return Packet{Offset: time.Duration(r.off), Frame: r.frame, Size: r.size, Flow: fl.ID,
 		Conv: fl.Conv, Proto: fl.Proto, AtoB: sender == x.convs[fl.Conv].A}
+}
+
+// pulseScratch reuses the per-conversation slots Pulses needs, one set per concurrent call.
+var pulseScratch sync.Pool
+
+// pulses counts packets per slice, conversation, direction and protocol. Chunks are sorted, so
+// their records come slice after slice: each slice's counts go to a compact list of the
+// conversations seen in it (slot[conv] is its place + 1), flushed to the output whenever the slice
+// changes; overlapping chunks and the tail may repeat a slice, so the output is sorted and merged
+// at the end. Under mu.
+func (x *index) pulses(w Window, n int, f *Filter) []Pulse {
+	var slot []int32
+	if p, _ := pulseScratch.Get().(*[]int32); p != nil && cap(*p) >= len(x.convs) {
+		slot = (*p)[:len(x.convs)]
+	} else {
+		slot = make([]int32, len(x.convs))
+	}
+	type seen struct {
+		conv ConversationID
+		n    [8]int64 // AtoB<<2 | protocol
+	}
+	var list []seen
+	var order []ConversationID
+	var out []Pulse
+	type run struct{ slice, from, to int } // out[from:to] is one flush, sorted
+	var runs []run
+	cur := -1
+	flush := func() {
+		if len(list) == 0 {
+			return
+		}
+		order = order[:0]
+		for _, e := range list {
+			order = append(order, e.conv)
+		}
+		slices.Sort(order)
+		from := len(out)
+		for _, conv := range order {
+			e := &list[slot[conv]-1]
+			for k := range e.n { // B to A before A to B, then by protocol
+				if n := e.n[k^4]; n > 0 {
+					out = append(out, Pulse{Slice: cur, Conv: e.conv, AtoB: k&4 == 0, Proto: Proto(k & 3), Packets: n})
+				}
+			}
+		}
+		for _, conv := range order {
+			slot[conv] = 0
+		}
+		runs = append(runs, run{cur, from, len(out)})
+		list = list[:0]
+	}
+	x.scan(w, f, func(r record) bool {
+		if s := slice(w, n, r.off); s != cur {
+			flush()
+			cur = s
+		}
+		fl := &x.flows[r.flow&flowMask]
+		sender := fl.A
+		if r.flow&fromB != 0 {
+			sender = fl.B
+		}
+		k := uint32(fl.Proto)
+		if sender == x.convs[fl.Conv].A {
+			k |= 4
+		}
+		i := slot[fl.Conv]
+		if i == 0 {
+			list = append(list, seen{conv: fl.Conv})
+			i = int32(len(list))
+			slot[fl.Conv] = i
+		}
+		list[i-1].n[k]++
+		return true
+	})
+	flush()
+	pulseScratch.Put(&slot)
+	// Runs come in slice order unless chunks overlap in time or the tail repeats a slice: then the
+	// runs of one slice are put together, sorted and merged.
+	ordered := true
+	for i := 1; i < len(runs); i++ {
+		ordered = ordered && runs[i].slice > runs[i-1].slice
+	}
+	if ordered {
+		return out
+	}
+	slices.SortStableFunc(runs, func(a, b run) int { return cmp.Compare(a.slice, b.slice) })
+	merged := make([]Pulse, 0, len(out))
+	for i := 0; i < len(runs); {
+		j := i + 1
+		for j < len(runs) && runs[j].slice == runs[i].slice {
+			j++
+		}
+		from := len(merged)
+		for _, r := range runs[i:j] {
+			merged = append(merged, out[r.from:r.to]...)
+		}
+		if j-i > 1 {
+			group := merged[from:]
+			slices.SortFunc(group, func(a, b Pulse) int {
+				if c := cmp.Compare(a.Conv, b.Conv); c != 0 {
+					return c
+				}
+				if a.AtoB != b.AtoB {
+					if a.AtoB {
+						return 1
+					}
+					return -1
+				}
+				return cmp.Compare(a.Proto, b.Proto)
+			})
+			k := from
+			for _, p := range group {
+				if k > from && merged[k-1].Conv == p.Conv && merged[k-1].AtoB == p.AtoB && merged[k-1].Proto == p.Proto {
+					merged[k-1].Packets += p.Packets
+					continue
+				}
+				merged[k] = p
+				k++
+			}
+			merged = merged[:k]
+		}
+		i = j
+	}
+	return merged
 }

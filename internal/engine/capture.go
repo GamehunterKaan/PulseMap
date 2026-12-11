@@ -9,7 +9,6 @@ import (
 	"io"
 	"net/netip"
 	"os"
-	"sort"
 	"sync"
 	"time"
 )
@@ -350,36 +349,7 @@ func (v *View) Pulses(w Window, slices int) []Pulse {
 	x := v.x
 	x.mu.RLock()
 	defer x.mu.RUnlock()
-	type key struct {
-		slice int
-		conv  ConversationID
-		atob  bool
-		proto Proto
-	}
-	acc := map[key]int64{}
-	x.scan(w, v.f, func(r record) bool {
-		p := x.packet(r)
-		acc[key{slice(w, slices, r.off), p.Conv, p.AtoB, p.Proto}]++
-		return true
-	})
-	out := make([]Pulse, 0, len(acc))
-	for k, n := range acc {
-		out = append(out, Pulse{Slice: k.slice, Conv: k.conv, AtoB: k.atob, Proto: k.proto, Packets: n})
-	}
-	sort.Slice(out, func(i, j int) bool {
-		a, b := out[i], out[j]
-		if a.Slice != b.Slice {
-			return a.Slice < b.Slice
-		}
-		if a.Conv != b.Conv {
-			return a.Conv < b.Conv
-		}
-		if a.AtoB != b.AtoB {
-			return !a.AtoB
-		}
-		return a.Proto < b.Proto
-	})
-	return out
+	return x.pulses(w, slices, v.f)
 }
 
 // slice is the index of the slice of w, split into n, that holds off. In float64: off×n
