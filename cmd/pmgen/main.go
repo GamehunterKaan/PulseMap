@@ -26,9 +26,10 @@ func main() {
 	flag.Float64Var(&o.IPv6, "ipv6", 0.2, "share of IP packets that are IPv6")
 	flag.Float64Var(&o.NonIP, "nonip", 0.02, "share of frames that are ARP")
 	flag.Float64Var(&o.Malformed, "malformed", 0, "share of frames damaged on purpose")
+	flag.IntVar(&o.Flows, "flows", 0, "if > 0, IP packets belong to this many long-lived flows; else one source port per packet")
 	writeManifest := flag.Bool("manifest", false, "also write <output>.json with the expected counts")
 	flag.Parse()
-	if *out == "" || o.Packets < 0 || o.Hosts < 2 || o.Rate <= 0 {
+	if *out == "" || o.Packets < 0 || o.Hosts < 2 || o.Rate <= 0 || o.Flows < 0 {
 		flag.Usage()
 		os.Exit(2)
 	}

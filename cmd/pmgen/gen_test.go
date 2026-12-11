@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -11,9 +12,17 @@ import (
 
 // TestRoundTrip: what pmgen writes, the engine reads back exactly as the manifest says.
 func TestRoundTrip(t *testing.T) {
-	o := options{Packets: 2000, Hosts: 30, Seed: 7, Rate: 1000, IPv6: 0.3, NonIP: 0.03, Malformed: 0.05}
-	for _, ext := range []string{".pcap", ".pcapng"} {
-		t.Run(ext, func(t *testing.T) {
+	for _, flows := range []int{0, 40} {
+		o := options{Packets: 2000, Hosts: 30, Seed: 7, Rate: 1000, IPv6: 0.3, NonIP: 0.03, Malformed: 0.05, Flows: flows}
+		for _, ext := range []string{".pcap", ".pcapng"} {
+			roundTrip(t, o, ext)
+		}
+	}
+}
+
+func roundTrip(t *testing.T, o options, ext string) {
+	{
+		t.Run(fmt.Sprintf("%s flows=%d", ext, o.Flows), func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "gen"+ext)
 			m, err := write(path, o)
 			if err != nil {
@@ -38,6 +47,9 @@ func TestRoundTrip(t *testing.T) {
 			}
 			if len(c.Endpoints()) != m.Endpoints || len(c.Conversations()) != m.Conversations {
 				t.Errorf("endpoints/conversations = %d/%d, want %d/%d", len(c.Endpoints()), len(c.Conversations()), m.Endpoints, m.Conversations)
+			}
+			if len(c.Flows()) != m.Flows {
+				t.Errorf("flows = %d, want %d", len(c.Flows()), m.Flows)
 			}
 			if c.Start().UnixNano() != m.FirstNs {
 				t.Errorf("start = %d, want %d", c.Start().UnixNano(), m.FirstNs)

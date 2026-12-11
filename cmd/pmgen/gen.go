@@ -19,6 +19,7 @@ type options struct {
 	IPv6      float64 // share of IP packets that are IPv6
 	NonIP     float64 // share of frames that are ARP
 	Malformed float64 // share of frames that are damaged on purpose
+	Flows     int     // if > 0, IP packets belong to this many long-lived flows (D31); else each gets a random source port
 }
 
 // manifest is the truth about a generated capture; engine tests compare against it.
@@ -32,6 +33,7 @@ type manifest struct {
 	Malformed     map[string]int64 `json:"malformed"`
 	Endpoints     int              `json:"endpoints"`
 	Conversations int              `json:"conversations"`
+	Flows         int              `json:"flows"`
 	Bytes         int64            `json:"bytes"` // wire bytes of IP packets
 	FirstNs       int64            `json:"firstNs"`
 	LastNs        int64            `json:"lastNs"`
@@ -55,8 +57,34 @@ func generate(w packetWriter, o options) (manifest, error) {
 	}
 	endpoints := map[netip.Addr]bool{}
 	convs := map[[2]netip.Addr]bool{}
+	flowsSeen := map[flowKey]bool{}
 	// Zipf-like: a few busy hosts, a long tail.
 	pick := func() int { return int(math.Floor(float64(o.Hosts) * math.Pow(r.Float64(), 2.5))) }
+	pickProto := func(v6 bool) byte {
+		switch p := r.Float64(); {
+		case p < 0.65:
+			return 6
+		case p < 0.92:
+			return 17
+		case v6:
+			return 58
+		}
+		return 1
+	}
+	var flows []genFlow
+	for i := 0; i < o.Flows; i++ {
+		a, b := pick(), pick()
+		if a == b {
+			b = (b + 1) % o.Hosts
+		}
+		f := genFlow{src: hosts4[a], dst: hosts4[b]}
+		if r.Float64() < o.IPv6 {
+			f.src, f.dst = hosts6[a], hosts6[b]
+		}
+		f.proto = pickProto(f.src.Is6())
+		f.sport, f.dport = uint16(1024+r.IntN(60000)), []uint16{443, 53, 80, 22, 8080}[r.IntN(5)]
+		flows = append(flows, f)
+	}
 	ts := epoch
 	buf := make([]byte, 0, 1600)
 	for i := 0; i < o.Packets; i++ {
@@ -76,26 +104,32 @@ func generate(w packetWriter, o options) (manifest, error) {
 			frame, kind = damaged(buf, r, hosts4[a], hosts4[b])
 			m.Malformed[kind]++
 		default:
-			src, dst := hosts4[a], hosts4[b]
-			if r.Float64() < o.IPv6 {
-				src, dst = hosts6[a], hosts6[b]
+			var f genFlow
+			if len(flows) > 0 { // a few busy flows, a long tail; either direction
+				f = flows[int(float64(len(flows))*math.Pow(r.Float64(), 2.5))]
+				if r.Float64() < 0.5 {
+					f.src, f.dst, f.sport, f.dport = f.dst, f.src, f.dport, f.sport
+				}
+			} else {
+				f.src, f.dst = hosts4[a], hosts4[b]
+				if r.Float64() < o.IPv6 {
+					f.src, f.dst = hosts6[a], hosts6[b]
+				}
+				f.proto = pickProto(f.src.Is6())
+				f.sport, f.dport = uint16(1024+r.IntN(60000)), []uint16{443, 53, 80, 22, 8080}[r.IntN(5)]
 			}
-			var proto byte
-			switch p := r.Float64(); {
-			case p < 0.65:
-				proto = 6
+			src, dst, proto := f.src, f.dst, f.proto
+			switch proto {
+			case 6:
 				m.TCP++
-			case p < 0.92:
-				proto = 17
+			case 17:
 				m.UDP++
 			default:
-				proto = 1
-				if src.Is6() {
-					proto = 58
-				}
 				m.ICMP++
+				f.sport, f.dport = 0, 0
 			}
-			frame = ipPacket(buf, src, dst, proto, uint16(1024+r.IntN(60000)), []uint16{443, 53, 80, 22, 8080}[r.IntN(5)], r.IntN(1200))
+			frame = ipPacket(buf, src, dst, proto, f.sport, f.dport, r.IntN(1200))
+			flowsSeen[f.key()] = true
 			m.IP++
 			m.Bytes += int64(len(frame))
 			endpoints[src], endpoints[dst] = true, true
@@ -110,8 +144,29 @@ func generate(w packetWriter, o options) (manifest, error) {
 			return m, err
 		}
 	}
-	m.Endpoints, m.Conversations = len(endpoints), len(convs)
+	m.Endpoints, m.Conversations, m.Flows = len(endpoints), len(convs), len(flowsSeen)
 	return m, nil
+}
+
+// genFlow is one 5-tuple, src the side that sends.
+type genFlow struct {
+	src, dst     netip.Addr
+	proto        byte
+	sport, dport uint16
+}
+
+type flowKey struct {
+	a, b   netip.Addr
+	ap, bp uint16
+	proto  byte
+}
+
+// key is the same for both directions.
+func (f genFlow) key() flowKey {
+	if f.dst.Less(f.src) || (f.dst == f.src && f.dport < f.sport) {
+		return flowKey{f.dst, f.src, f.dport, f.sport, f.proto}
+	}
+	return flowKey{f.src, f.dst, f.sport, f.dport, f.proto}
 }
 
 func min4(a, b netip.Addr) netip.Addr {

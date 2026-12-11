@@ -13,7 +13,7 @@ import (
 type manifest struct {
 	Frames, IP, NonIP, TCP, UDP, ICMP int64
 	Malformed                         map[string]int64
-	Endpoints, Conversations          int
+	Endpoints, Conversations, Flows   int // Flows: 0 in manifests written before flows existed
 	Bytes, FirstNs, LastNs            int64
 }
 
@@ -38,7 +38,7 @@ func openTestdata(t *testing.T, name string) (*Capture, manifest) {
 }
 
 func TestCapturesMatchManifest(t *testing.T) {
-	for _, name := range []string{"small.pcap", "small.pcapng", "malformed.pcap"} {
+	for _, name := range []string{"small.pcap", "small.pcapng", "malformed.pcap", "flows.pcapng"} {
 		t.Run(name, func(t *testing.T) {
 			c, m := openTestdata(t, name)
 			p := c.Progress()
@@ -59,6 +59,9 @@ func TestCapturesMatchManifest(t *testing.T) {
 			}
 			if got := len(c.Conversations()); got != m.Conversations {
 				t.Errorf("conversations = %d, want %d", got, m.Conversations)
+			}
+			if got := len(c.Flows()); m.Flows > 0 && got != m.Flows {
+				t.Errorf("flows = %d, want %d", got, m.Flows)
 			}
 			if got := c.Start().UnixNano(); got != m.FirstNs {
 				t.Errorf("start = %d, want %d", got, m.FirstNs)

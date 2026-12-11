@@ -1,0 +1,19 @@
+{
+  "frames": 1000,
+  "ip": 961,
+  "nonIP": 21,
+  "tcp": 503,
+  "udp": 415,
+  "icmp": 43,
+  "malformed": {
+    "bad-ip-header": 7,
+    "truncated-ip": 3,
+    "truncated-transport": 8
+  },
+  "endpoints": 35,
+  "conversations": 57,
+  "flows": 80,
+  "bytes": 625145,
+  "firstNs": 1767268800001463111,
+  "lastNs": 1767268805148292919
+}
