@@ -825,3 +825,23 @@ below, with ↑ ↓ packet counts; 500 lanes at most, scrolled.
 *The price:* the Matrix shows 27 of net-medium's 501 endpoints, and uses about 40 % of the main
 stack's width; under the default scale quiet lanes shrink to 1 px ticks; one more setting.
 
+**D90. A filtered view's first answers don't wait for its flow set (track A, provisional,
+2026-12-16).** *Decision:* the filtered view's pass evaluates the filter for new flows on its own
+goroutine, in steps and without the index's lock; queries mask by the flows evaluated so far, so
+neither the first query nor indexing waits (#10). A flow not yet evaluated matches nothing: until
+the view's `Progress().Done` its answers may undercount, never overcount; once every flow is
+evaluated they are exact, by scanning, then by block totals as chunks are passed. Amends D67's
+"exact while it runs". *The price:* for up to about 2.5 s after a 32-term filter is applied at the
+flow cap (D38), panes show partial counts that grow; the filter bar shows the pass as it shows
+indexing.
+
+**D127. The E2 engine contract for M2 (main session, 2026-12-16).** Track A's proposal
+(`PulseMap-notes/M2-track-a-contract-proposal.md`), agreed by track C; track B didn't answer and
+nothing in it conflicted with B's code, so the main session gave the go. Landed: directions and
+first/last seen in `FlowActivity` (D124), selection views and `Release`, `Lanes`, per-chunk
+locking, `Export` (D122), and cancellable `…Ctx` forms of the two activity queries, added beside
+the old ones because the UI's tests had moved on. Plain `Open` now reads the first 64 KiB before
+returning, for the capture's key; D62's "never blocks on the rest of the file" still holds.
+Directions return to `ConversationActivity` once track B's test sums them. *The price:* two
+names for each activity query.
+

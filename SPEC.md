@@ -51,26 +51,31 @@ Two parts with a written contract between them:
 
 The UI uses only these exported names of package `internal/engine`. Track A may change how they
 are computed but not what they mean; changing a signature or meaning is a decision both tracks
-agree through the main session (D58). As landed in M1 (7356a48, c012a67, 3ac9239, c50c6d3).
+agree through the main session (D58). As landed in M1 (7356a48, c012a67, 3ac9239, c50c6d3) and
+M2's E2 (c629425, 9ac3ad3, dc2edbe, 6856706, 315c5b1, 58b9e41).
 
 | Name | Meaning |
 |---|---|
-| `Open(path) (*Capture, error)` | Uncached. Reads only the magic and fixed header (`ErrNotCapture` otherwise) and indexes in the background; never blocks on the rest of the file (D62). |
-| `OpenCache(dir, capBytes) (*Cache, error)`; `(*Cache).Open(path)`, `Clear()` | The per-user index cache (D23, D66): the app passes `%LOCALAPPDATA%\PulseMap\index`. `Open` reuses a valid entry; `Clear` skips entries in use. |
+| `Open(path) (*Capture, error)` | Uncached. Before returning reads only the first 64 KiB (the capture's key, D23, kept for `Export`) and the magic and fixed header (`ErrNotCapture` otherwise), then indexes in the background; never blocks on the rest of the file (D62). |
+| `OpenCache(dir, capBytes) (*Cache, error)`; `(*Cache).Open(path)`, `Clear()` | The per-user index cache (D23, D66): the app passes `%LOCALAPPDATA%\PulseMap\index`. `Open` reuses a valid entry; `Clear` skips entries in use. Each fails if the cache's lock file can't be locked (#12); the capture can still open uncached. |
 | `(*Capture).Cancel()` | Stops indexing; what is indexed stays queryable; `Progress().Cancelled` (D24, D41's cancel button). |
 | `(*Capture).Close() error`, `Wait()` | Close stops indexing and releases the file and the index: queries afterwards return empty. Wait blocks until indexing ends. |
 | `(*Capture).Stats()` | Never filtered. `Frames == IP + NonIP + Untracked + MalformedTotal()`; `Untracked` counts packets past a table cap (D34); `Damaged` if the file ended in a broken record. |
 | `(*Capture).Start()` | Timestamp of the first packet read. All times are `time.Duration` offsets from it; earlier packets in an out-of-order capture have negative offsets. |
-| `(*Capture).Filter(f) *View`; `ParseFilter(expr) (*Filter, error)` | A filtered view with the same queries and its own progress (D67). The error is a `*FilterError` with the byte range of the token at fault. `Filter(nil)` is the capture's own view. |
+| `(*Capture).Filter(f) *View`; `ParseFilter(expr) (*Filter, error)` | A filtered view with the same queries and its own progress (D67). Neither `Filter` nor the view's queries wait for its pass; until its `Progress()` is `Done` they may undercount, never overcount (D90). The error is a `*FilterError` with the byte range of the token at fault. `Filter(nil)` is the capture's own view. |
+| `(*View).Select(s Selection) *View` | A view of the packets of `v` (its filter too) that also belong to `s`'s endpoints, conversations or flows, the union of whatever is set (D89(4)). Starts no pass; its `Progress` is `v`'s. Its window queries all scan (no block totals), so its `Activity` costs what a windowed `FlowActivity` does. IDs past the table caps select nothing. |
+| `(*View).Release()` | Stops a filtered or selection view's background work; its window queries then answer empty. Releasing a filtered view releases the selection views made from it. Does nothing on the capture's own view. The UI releases the view it replaces. |
 | `*View` (embedded in `Capture`) | The queries below. Never return errors: a failed read sets `Progress().Err` and returns what could be read. |
 | `Progress()` | Bytes read of total, `Done`, `Cancelled`, `NotKept` (the index exceeds the whole cache and is deleted at Close, D66), `Err` for I/O only (D25). |
 | `Changes() uint64` | Moves whenever any answer may differ; panes ask again only then. |
 | `Span()` | From the earliest to just past the latest packet indexed so far. |
 | `Endpoints()`, `Conversations()`, `Flows()` | Shared read-only views indexed by dense IDs (D34); callers never modify them. IDs only append. A conversation's `A` has the lower endpoint ID; a flow's `A` sent its first packet (D31). |
-| `Packets(w, fn)` | Each packet in `w` in time order until `fn` returns false; `fn` is quick and never calls the capture. A `Packet` holds offset, frame number, wire size, flow, conversation, protocol and direction (D32). For M2's export and Details; no pane calls it per frame. |
+| `Packets(w, fn)` | Each packet in `w` in time order until `fn` returns false; `fn` is quick and never calls the capture. A `Packet` holds offset, frame number, wire size, flow, conversation, protocol and direction (D32). For Details; no pane calls it per frame. |
 | `Activity(w, n)` | `w` in `n` equal buckets of packets and bytes; exact (D65). |
 | `ProtocolActivity(w)` | Packets and bytes per protocol in `w`; exact (the legend, D72). |
-| `ConversationActivity(w)`, `FlowActivity(w)` | Per conversation / flow active in `w`; exact. Over `Span()` from precomputed totals; over a smaller window they scan it, so not per frame. |
+| `ConversationActivity(w)`, `FlowActivity(w)`; `…Ctx(ctx, w)` | Per conversation / flow active in `w`; exact. A `FlowActivity` also holds the traffic each way, `FromA` (sent by the flow's A, which sent its first packet) and `FromB`, summing to its totals, and the flow's `First` and `Last` packet indexed so far in the whole capture, not limited by the window or the filter (D124). `ConversationActivity` holds totals only, for now. Over `Span()` from precomputed totals; over a smaller window they scan it, taking the index's lock one sealed chunk at a time, so not per frame; flows that appear during a scan are left out of it. The `…Ctx` forms return nil once `ctx` is done (58b9e41). |
+| `Lanes(ctx, w, n, convs) []Lane` | Each of `convs`' packets and bytes in `n` equal buckets of `w`, each way (`FromA` sent by the conversation's A, the lower endpoint ID), exact, never sampled (P4). Lanes come back in the order of `convs`; repeated or unknown conversations get empty lanes. Scans `w` as above; returns nil once `ctx` is done. |
+| `(*Capture).Export(ctx, dst, v, w, progress) (ExportResult, error)` | Writes `v`'s packets (filter and selection) in `w` to a new file at `dst` in the capture's format, records and blocks copied byte for byte (D122). Waits, cancellable by `ctx`, until indexing has ended and `v` is `Done`, so it never writes too few (D90). Refuses `dst` being the capture (the same file by any name), an empty result, a released or another capture's view, and a capture file changed since it was opened (its key). Writes a temporary file in `dst`'s folder and renames it; leaves nothing on an error or cancel. `progress(read, total)` is called on `Export`'s goroutine every few thousand frames. `ExportResult` gives `Packets` written and `Secrets` (decryption-secrets blocks copied: the bar says so). Unlike queries it returns an error; the UI calls it off its frame. |
 | `Pulses(width, first, n) PulseSlices` | Packets per conversation, direction and protocol in slices `first … first+n−1` of a fixed grid: slice k holds offsets with ⌊offset / width⌋ = k, negative allowed. A finished slice never changes, so the caller keeps slices and asks only for new ones. `Sample` is 1 when exact, k when one block in k was read past a 65,536-record ceiling (D35). |
 
 Rules:
@@ -83,8 +88,11 @@ Rules:
   new width or view.
 - **Cost:** whole-capture queries and `Activity`/`ProtocolActivity` cost about the same at any
   capture size (S10: `Activity(span, 400)` 8 ms cold at 100M packets); windowed keyed queries and
-  `Pulses` scan the window at about 9M records/s, bounded by the ceiling for `Pulses`.
-- **Not yet in the contract:** selection queries and export (M2).
+  `Pulses` scan the window at about 9M records/s, bounded by the ceiling for `Pulses`. `Lanes` scans
+  its window (S22: 40 lanes over a whole 100M-record index 2.05 s, 1 % of it 7 ms); `Export` reads
+  the capture up to the last wanted frame (S20b: net-large, 1.35 GB, everything 4.7 s, a 1 % window
+  0.2 s).
+- **Not yet in the contract:** directions in `ConversationActivity` (after track B's test change).
 
 **Concurrency:** indexing runs on its own goroutines and reports progress; the UI goroutine never
 blocks on the engine. Panes fill in progressively while a capture is still indexing (D24).
