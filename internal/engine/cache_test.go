@@ -2,11 +2,14 @@ package engine
 
 import (
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -129,7 +132,7 @@ func TestCacheDiscardsCancelled(t *testing.T) {
 }
 
 func TestCacheRebuildsDamagedEntries(t *testing.T) {
-	for _, damage := range []string{"meta byte", "meta cut", "records cut", "records flow"} {
+	for _, damage := range []string{"meta byte", "meta cut", "records cut", "records flow", "records time and size"} {
 		t.Run(damage, func(t *testing.T) {
 			dir := t.TempDir()
 			k, _ := OpenCache(filepath.Join(dir, "index"), 1<<30)
@@ -151,16 +154,26 @@ func TestCacheRebuildsDamagedEntries(t *testing.T) {
 			case "records flow": // same length, a flow ID past the table: caught when read
 				rb[20], rb[21], rb[22] = 0xff, 0xff, 0x7f
 				os.WriteFile(recs, rb, 0o600)
+			case "records time and size": // IDs intact: only the block's CRC tells
+				rb[16] ^= 0x40
+				rb[24+7] ^= 0x10
+				os.WriteFile(recs, rb, 0o600)
 			}
 			c2 := openCached(t, k, path)
-			defer c2.Close()
 			got := summarise(c2)
-			if damage == "records flow" {
+			if strings.HasPrefix(damage, "records ") && !strings.HasSuffix(damage, "cut") {
+				// Found when the block is read: reported, and the entry is rebuilt at the next open.
 				if c2.Progress().Err == nil {
 					t.Fatal("a damaged block must be reported")
 				}
-				return
+				c2.Close()
+				c2 = openCached(t, k, path)
+				if c2.entry == nil {
+					t.Fatal("the damaged entry was reused")
+				}
+				got = summarise(c2)
 			}
+			defer c2.Close()
 			if !reflect.DeepEqual(got, want) || c2.Progress().Err != nil {
 				t.Fatalf("rebuilt index differs or failed: %+v", c2.Progress())
 			}
@@ -274,4 +287,186 @@ func FuzzReadMeta(f *testing.F) {
 		v.Pulses(span.End/9+1, -1, 11)
 		v.Packets(span, func(p Packet) bool { return true })
 	})
+}
+
+// Clear running all the time, from a second Cache on the folder as a second window would, never
+// breaks a capture being opened, indexed, committed or reopened (#9).
+func TestCacheClearWhileOpening(t *testing.T) {
+	dir := t.TempDir()
+	k1, _ := OpenCache(filepath.Join(dir, "index"), 1<<30)
+	k2, _ := OpenCache(filepath.Join(dir, "index"), 1<<30)
+	path := copyCapture(t, dir, "flows.pcapng", "a.pcapng")
+	ref, _ := Open(path)
+	ref.Wait()
+	want := summarise(ref)
+	ref.Close()
+	var stop atomic.Bool
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for !stop.Load() {
+			k2.Clear()
+		}
+	}()
+	defer func() { stop.Store(true); <-done }()
+	for i := range 60 {
+		c := openCached(t, k1, path)
+		got := summarise(c)
+		if err := c.Progress().Err; err != nil || !reflect.DeepEqual(got, want) {
+			t.Fatalf("open %d: error %v, same answers %v", i, err, reflect.DeepEqual(got, want))
+		}
+		c.Close()
+	}
+}
+
+// Clear and eviction skip an entry in use whole (D66): the capture keeps answering, and on
+// Windows, which refuses to rename a folder holding an open file, the entry survives (#9).
+func TestCacheSkipsEntriesInUse(t *testing.T) {
+	dir := t.TempDir()
+	k, _ := OpenCache(filepath.Join(dir, "index"), 1<<30)
+	path := copyCapture(t, dir, "small.pcapng", "a.pcapng")
+	c := openCached(t, k, path)
+	want := summarise(c)
+	c.Close()
+	c = openCached(t, k, path) // from the cache
+	if c.entry != nil {
+		t.Fatal("expected a cached reopen")
+	}
+	k.Clear()
+	k.capBytes = 0
+	k.evict("")
+	if got := summarise(c); !reflect.DeepEqual(got, want) || c.Progress().Err != nil {
+		t.Fatalf("the open capture broke: %+v", c.Progress())
+	}
+	c.Close()
+	if runtime.GOOS != "windows" {
+		return // elsewhere an open file can be deleted; the capture above kept answering
+	}
+	k.capBytes = 1 << 30
+	c = openCached(t, k, path)
+	defer c.Close()
+	if c.entry != nil {
+		t.Fatal("the entry in use was deleted")
+	}
+}
+
+// Folders left by a crash are deleted once a day old and never count against the cap; a build
+// in progress is left alone and not counted either (#9).
+func TestCacheLeftovers(t *testing.T) {
+	dir := t.TempDir()
+	k, _ := OpenCache(filepath.Join(dir, "index"), 1<<30)
+	a := copyCapture(t, dir, "small.pcap", "a.pcap")
+	b := copyCapture(t, dir, "small.pcapng", "b.pcapng")
+	openCached(t, k, a).Close()
+	done, _ := entries(t, k.dir)
+	one := dirSize(filepath.Join(k.dir, done[0]))
+	k.capBytes = one * 10
+	plant := func(name string, age time.Duration) string {
+		p := filepath.Join(k.dir, name)
+		os.Mkdir(p, 0o700)
+		f := filepath.Join(p, recordsFn)
+		os.WriteFile(f, make([]byte, one*20), 0o600)
+		old := time.Now().Add(-age)
+		os.Chtimes(f, old, old)
+		os.Chtimes(p, old, old)
+		return p
+	}
+	orphan := plant(tmpPrefix+"00000000000000aa", 2*tmpMaxAge)
+	building := plant(tmpPrefix+"00000000000000bb", 0)
+	deleting := plant(delPrefix+"00000000000000cc", 0)
+	openCached(t, k, b).Close() // commits, then evicts
+	for _, p := range []string{orphan, deleting} {
+		if _, err := os.Stat(p); err == nil {
+			t.Errorf("leftover %s not deleted", filepath.Base(p))
+		}
+	}
+	if _, err := os.Stat(building); err != nil {
+		t.Error("a build in progress was deleted")
+	}
+	if done, _ := entries(t, k.dir); len(done) != 2 {
+		t.Fatalf("entries %v: a build in progress counted against the cap", done)
+	}
+	k.Clear()
+	if _, err := os.Stat(building); err != nil {
+		t.Error("Clear deleted a build in progress")
+	}
+}
+
+// A meta file larger than its records allow is refused unread, and table counts past the caps
+// are refused before anything is allocated for them (#9).
+func TestMetaIsBounded(t *testing.T) {
+	var key [32]byte
+	b := append([]byte(metaMagic), 0, 0, 0, 0)
+	binary.LittleEndian.PutUint32(b[4:], metaVersion)
+	b = append(b, key[:]...)
+	b = append(b, make([]byte, 8*4+8*4+8*numMalformed+1)...) // zero header and stats: consistent
+	body := 64 << 20
+	b = binary.LittleEndian.AppendUint32(b, uint32(body/5))
+	b = append(b, make([]byte, body)...)
+	sum := sha256.Sum256(b)
+	b = append(b, sum[:]...)
+	var m0, m1 runtime.MemStats
+	runtime.GC()
+	runtime.ReadMemStats(&m0)
+	_, err := readMeta(b, key, 0)
+	runtime.ReadMemStats(&m1)
+	if err == nil || m1.TotalAlloc-m0.TotalAlloc > 1<<20 {
+		t.Fatalf("readMeta: %v after allocating %d KiB", err, (m1.TotalAlloc-m0.TotalAlloc)>>10)
+	}
+	if int64(len(b)) <= metaBound(0) {
+		t.Fatalf("a %d MiB meta is within the bound for an empty index", len(b)>>20)
+	}
+	dir := t.TempDir()
+	k, _ := OpenCache(filepath.Join(dir, "index"), 1<<30)
+	path := copyCapture(t, dir, "small.pcapng", "a.pcapng")
+	openCached(t, k, path).Close()
+	done, _ := entries(t, k.dir)
+	e := filepath.Join(k.dir, done[0])
+	mb := mustRead(t, filepath.Join(e, metaFn))
+	big := append(mb, make([]byte, metaBound(dirSize(e)))...) // a valid meta, padded past the bound
+	os.WriteFile(filepath.Join(e, metaFn), big, 0o600)
+	c := openCached(t, k, path)
+	defer c.Close()
+	if c.entry == nil {
+		t.Fatal("an oversized meta was read")
+	}
+}
+
+// Totals that wrap around int64 to the right sum are refused (#9).
+func TestMetaTotalsDontWrap(t *testing.T) {
+	c, err := Open("../../testdata/flows.pcapng")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	c.Wait()
+	var key [32]byte
+	x := c.x
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	recs := make([]byte, x.fileEnd)
+	x.file.ReadAt(recs, 0)
+	for _, d := range [][2]int{{0, 0}, {0, 1}, {1, 0}, {1, 1}} { // 4 × 2^62 = 2^64: wraps to the same sum
+		x.flowTotals[d[0]][d[1]].Packets += 1 << 62
+	}
+	if _, err := readMeta(writeMeta(x, key), key, int64(len(recs))); err == nil {
+		t.Error("wrapped flow totals accepted")
+	}
+	for _, d := range [][2]int{{0, 0}, {0, 1}, {1, 0}, {1, 1}} {
+		x.flowTotals[d[0]][d[1]].Packets -= 1 << 62
+	}
+	bl := &x.chunks[0].blocks[0]
+	bl.totals[0].Packets += 1 << 62
+	bl.totals[1].Packets += 1 << 62
+	bl.totals[2].Packets += 1 << 62
+	bl.totals[3].Packets += 1 << 62
+	if _, err := readMeta(writeMeta(x, key), key, int64(len(recs))); err == nil {
+		t.Error("wrapped block totals accepted")
+	}
+	for p := range bl.totals {
+		bl.totals[p].Packets -= 1 << 62
+	}
+	if _, err := readMeta(writeMeta(x, key), key, int64(len(recs))); err != nil {
+		t.Errorf("the restored meta is refused: %v", err)
+	}
 }

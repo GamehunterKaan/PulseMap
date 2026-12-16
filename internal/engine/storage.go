@@ -3,6 +3,7 @@ package engine
 import (
 	"container/list"
 	"encoding/binary"
+	"hash/crc32"
 	"io"
 	"sort"
 	"sync"
@@ -74,7 +75,11 @@ type chunk struct {
 type block struct {
 	first, last int64 // time offsets of its first and last record
 	totals      protoTotals
+	crc         uint32 // CRC-32C of its records as stored, to catch a damaged file (D66)
 }
+
+// castagnoli is CRC-32C, which current CPUs compute in hardware.
+var castagnoli = crc32.MakeTable(crc32.Castagnoli)
 
 // protoTotals is packets and bytes per protocol, indexed by Proto.
 type protoTotals = [ProtoICMP + 1]Bucket
@@ -156,9 +161,10 @@ func decodeRecords(dst []record, b []byte) []record {
 func sealChunk(recs []record, proto func(flow uint32) Proto) (chunk, []byte) {
 	sort.SliceStable(recs, func(i, j int) bool { return recs[i].off < recs[j].off })
 	c := chunk{n: len(recs), min: recs[0].off, max: recs[len(recs)-1].off}
+	enc := encodeRecords(make([]byte, 0, len(recs)*recordSize), recs)
 	for i := 0; i < len(recs); i += blockLen {
 		b := recs[i:min(i+blockLen, len(recs))]
-		bl := block{first: b[0].off, last: b[len(b)-1].off}
+		bl := block{first: b[0].off, last: b[len(b)-1].off, crc: crc32.Checksum(enc[i*recordSize:(i+len(b))*recordSize], castagnoli)}
 		for _, r := range b {
 			t := &bl.totals[proto(r.flow)]
 			t.Packets++
@@ -166,5 +172,5 @@ func sealChunk(recs []record, proto func(flow uint32) Proto) (chunk, []byte) {
 		}
 		c.blocks = append(c.blocks, bl)
 	}
-	return c, encodeRecords(make([]byte, 0, len(recs)*recordSize), recs)
+	return c, enc
 }

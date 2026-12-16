@@ -135,8 +135,8 @@ caught, logged and shown in a dialog with the log path (D18).
     yet in one (the tail) are kept in memory and scanned.
   - `meta`, written when indexing ends: format version, the capture's key, start, span, stats,
     the endpoint, conversation and flow tables, per-flow totals per direction, and the directory
-    of chunks with each block's time range and packet and byte totals per protocol; a SHA-256 of it
-    all at the end.
+    of chunks with each block's time range, packet and byte totals per protocol and the CRC-32C of
+    its records; a SHA-256 of it all at the end.
   - Decoded blocks are kept in a bounded cache (2,048 blocks, 48 MiB). An uncached `Open` keeps
     the same file in memory.
 - **Bounded tables** (D34, D75): distinct endpoints, conversations and flows are capped at 1,048,576,
@@ -169,8 +169,18 @@ caught, logged and shown in a dialog with the log path (D18).
   - A new index is built in a `tmp-` folder and renamed into place when indexing ends; if the
     rename fails (another window won), the index is used for the session and deleted at close.
   - Reopening reads `meta` and checks every length, count, ID and the checksum; on any doubt the
-    entry is deleted and the capture indexed again. A block found damaged later is reported
-    through `Progress().Err`.
+    entry is deleted and the capture indexed again. A meta file larger than its records allow is
+    refused unread; a table larger than its records or the caps allow, or totals that don't add up
+    without overflow, are refused.
+  - A block is checked when it is read: its CRC, its time range and order, and its flow IDs. A
+    damaged block is reported through `Progress().Err` and its entry's `meta` deleted, so the
+    next open of the capture indexes it again.
+  - An entry is deleted by renaming it to a `del-` folder first; Windows refuses that while a file
+    in it is open, so Clear and eviction skip an entry in use whole. Caches on one folder in one
+    process share a lock, so Clear never races a commit.
+  - Clear and eviction leave `tmp-` folders being built alone and don't count them against the
+    cap; a `tmp-` folder untouched for a day, or any `del-` folder, was left by a crash and is
+    deleted.
 
 ## 5. Filter language (D13)
 

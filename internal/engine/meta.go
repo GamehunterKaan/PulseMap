@@ -15,9 +15,12 @@ import (
 
 const (
 	metaMagic   = "PMIX"
-	metaVersion = 2
-	// blockMetaSize is one block's entry: its first and last offsets and per-protocol totals.
-	blockMetaSize = 16 + 16*int(ProtoICMP+1)
+	metaVersion = 3
+	// blockMetaSize is one block's entry: its first and last offsets, per-protocol totals and CRC.
+	blockMetaSize = 16 + 16*int(ProtoICMP+1) + 4
+	flowMetaSize  = 17 + 32 // a flow's fields and its totals per direction
+	chunkMetaSize = 28
+	maxWireSize   = 1<<32 - 1 // a record's size is a uint32
 )
 
 var errBadMeta = errors.New("damaged index")
@@ -78,6 +81,7 @@ func writeMeta(x *index, key [32]byte) []byte {
 				i64(t.Packets)
 				i64(t.Bytes)
 			}
+			u32(bl.crc)
 		}
 	}
 	sum := sha256.Sum256(b)
@@ -104,10 +108,11 @@ func (r *metaReader) i64() int64  { return int64(binary.LittleEndian.Uint64(r.ta
 func (r *metaReader) u32() uint32 { return binary.LittleEndian.Uint32(r.take(4)) }
 func (r *metaReader) u16() uint16 { return binary.LittleEndian.Uint16(r.take(2)) }
 
-// count reads a table's length, refusing one that can't fit in what is left at size bytes each.
-func (r *metaReader) count(size int) int {
+// count reads a table's length, refusing one over capacity or that can't fit in what is left at
+// size bytes each.
+func (r *metaReader) count(size, capacity int) int {
 	n := int(r.u32())
-	if n > len(r.b)/size {
+	if n > capacity || n > len(r.b)/size {
 		r.bad = true
 		return 0
 	}
@@ -134,12 +139,21 @@ func readMeta(b []byte, key [32]byte, fileSize int64) (*index, error) {
 		s.Malformed[i] = r.i64()
 	}
 	s.Damaged = r.take(1)[0] == 1
-	if s.Frames < 0 || s.IP < 0 || s.NonIP < 0 || s.Untracked < 0 || s.MalformedTotal() < 0 ||
-		s.IP+s.NonIP+s.Untracked+s.MalformedTotal() != s.Frames || x.span.End < x.span.Start {
+	// Every count is checked against its total before it is added, so a crafted file can't wrap
+	// a sum around to the right value (overflow).
+	frames := s.Frames
+	for _, v := range append([]int64{s.IP, s.NonIP, s.Untracked}, s.Malformed[:]...) {
+		if v < 0 || v > frames {
+			return nil, errBadMeta
+		}
+		frames -= v
+	}
+	if frames != 0 || x.span.End < x.span.Start {
 		return nil, errBadMeta
 	}
+	maxEps, maxConvs, maxFlows, maxChunks := tableLimits(fileSize / recordSize)
 
-	x.endpoints = make([]Endpoint, r.count(5))
+	x.endpoints = make([]Endpoint, r.count(5, int(maxEps)))
 	for i := range x.endpoints {
 		n := int(r.take(1)[0])
 		a, ok := netip.AddrFromSlice(r.take(n))
@@ -148,7 +162,7 @@ func readMeta(b []byte, key [32]byte, fileSize int64) (*index, error) {
 		}
 		x.endpoints[i] = Endpoint{ID: EndpointID(i), Addr: a}
 	}
-	x.convs = make([]Conversation, r.count(8))
+	x.convs = make([]Conversation, r.count(8, int(maxConvs)))
 	for i := range x.convs {
 		c := Conversation{ID: ConversationID(i), A: EndpointID(r.u32()), B: EndpointID(r.u32())}
 		if c.A > c.B || int(c.B) >= len(x.endpoints) {
@@ -156,9 +170,9 @@ func readMeta(b []byte, key [32]byte, fileSize int64) (*index, error) {
 		}
 		x.convs[i] = c
 	}
-	nFlows := r.count(17 + 32)
+	nFlows := r.count(flowMetaSize, int(maxFlows))
 	x.flows, x.flowTotals = make([]Flow, nFlows), make([][2]Bucket, nFlows)
-	var packets int64
+	left := s.IP // packets the flow totals have yet to account for
 	for i := range x.flows {
 		f := Flow{ID: FlowID(i), Conv: ConversationID(r.u32()), IPProto: r.take(1)[0], A: EndpointID(r.u32()), B: EndpointID(r.u32()), APort: r.u16(), BPort: r.u16()}
 		f.Proto = protoOf(f.IPProto)
@@ -168,19 +182,19 @@ func readMeta(b []byte, key [32]byte, fileSize int64) (*index, error) {
 		x.flows[i] = f
 		for d := range x.flowTotals[i] {
 			t := Bucket{r.i64(), r.i64()}
-			if t.Packets < 0 || t.Bytes < 0 {
+			if t.Packets < 0 || t.Packets > left || t.Bytes < 0 || t.Bytes/maxWireSize > t.Packets {
 				return nil, errBadMeta
 			}
 			x.flowTotals[i][d] = t
-			packets += t.Packets
+			left -= t.Packets
 		}
 	}
-	if packets != s.IP {
+	if left != 0 || s.IP > fileSize/recordSize {
 		return nil, errBadMeta
 	}
-	x.chunks = make([]chunk, r.count(28))
+	x.chunks = make([]chunk, r.count(chunkMetaSize, int(maxChunks)))
 	var pos int64
-	var records int64
+	var indexed int64
 	for i := range x.chunks {
 		c := chunk{pos: r.i64(), n: int(r.u32()), min: r.i64(), max: r.i64()}
 		if c.pos != pos || c.n <= 0 || c.min > c.max {
@@ -197,12 +211,13 @@ func readMeta(b []byte, key [32]byte, fileSize int64) (*index, error) {
 			var n int64
 			for p := range bl.totals {
 				t := Bucket{r.i64(), r.i64()}
-				if t.Packets < 0 || t.Bytes < 0 {
+				if t.Packets < 0 || t.Packets > blockLen || t.Bytes < 0 || t.Bytes > t.Packets*maxWireSize {
 					return nil, errBadMeta
 				}
 				bl.totals[p] = t
 				n += t.Packets
 			}
+			bl.crc = r.u32()
 			if bl.first < prev || bl.last < bl.first || bl.last > c.max || n != int64(min(blockLen, c.n-j*blockLen)) {
 				return nil, errBadMeta
 			}
@@ -214,13 +229,23 @@ func readMeta(b []byte, key [32]byte, fileSize int64) (*index, error) {
 		}
 		x.chunks[i] = c
 		pos += int64(c.n) * recordSize
-		records += int64(c.n)
+		indexed += int64(c.n)
 	}
-	if r.bad || len(r.b) != 0 || pos != fileSize || records != s.IP {
+	if r.bad || len(r.b) != 0 || pos != fileSize || indexed != s.IP {
 		return nil, errBadMeta
 	}
 	x.fileEnd = pos
 	return x, nil
+}
+
+// tableLimits is the most endpoints, conversations, flows and chunks an index of this many
+// records can have: every flow and conversation has a packet, a conversation two endpoints, and
+// every chunk but the last at least chunkLen records; the tables are capped too (D34).
+func tableLimits(records int64) (eps, convs, flows, chunks int64) {
+	flows = min(records, int64(tableCaps.flows))
+	convs = min(records, int64(tableCaps.conversations))
+	eps = min(2*records, int64(tableCaps.endpoints))
+	return eps, convs, flows, records/chunkLen + 1
 }
 
 func protoOf(ipProto uint8) Proto {

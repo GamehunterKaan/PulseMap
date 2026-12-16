@@ -5,6 +5,7 @@ import (
 	"container/heap"
 	"context"
 	"errors"
+	"hash/crc32"
 	"io"
 	"net/netip"
 	"slices"
@@ -37,9 +38,11 @@ type index struct {
 	notKept   atomic.Bool
 	closed    atomic.Bool
 
-	file    backing
-	cache   blockCache
-	readErr atomic.Pointer[error] // the first failed read of the index by a query
+	file     backing
+	cache    blockCache
+	readErr  atomic.Pointer[error] // the first failed read of the index by a query
+	onDamage func()                // called once when a block is found damaged; set before queries run
+	damaged  atomic.Bool
 
 	mu         sync.RWMutex
 	start      time.Time
@@ -321,14 +324,22 @@ func (x *index) readBlock(ci, bi int) []record {
 		x.changes.Add(1)
 		return nil
 	}
+	bl := &c.blocks[bi]
 	recs := decodeRecords(make([]record, 0, c.count(bi)), buf)
-	for _, r := range recs {
-		if int(r.flow&flowMask) >= len(x.flows) { // a damaged cache entry (D66)
-			err := errBadMeta
-			x.readErr.CompareAndSwap(nil, &err)
-			x.changes.Add(1)
-			return nil
+	ok := crc32.Checksum(buf, castagnoli) == bl.crc && recs[0].off == bl.first && recs[len(recs)-1].off == bl.last
+	prev := bl.first
+	for _, r := range recs { // a file edited to match its CRC still can't break a query
+		ok = ok && int(r.flow&flowMask) < len(x.flows) && r.off >= prev
+		prev = r.off
+	}
+	if !ok { // a damaged cache entry (D66)
+		err := errBadMeta
+		x.readErr.CompareAndSwap(nil, &err)
+		x.changes.Add(1)
+		if x.onDamage != nil && x.damaged.CompareAndSwap(false, true) {
+			x.onDamage()
 		}
+		return nil
 	}
 	x.cache.put(pos, recs)
 	return recs

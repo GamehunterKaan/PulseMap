@@ -22,11 +22,18 @@ import (
 type Cache struct {
 	dir      string
 	capBytes int64
-	mu       sync.Mutex // serialises eviction within this process
+	mu       *sync.Mutex // the folder's lock: shared by every Cache on it in this process
 }
 
+// cacheLocks holds one lock per cache folder, so two Caches on one folder (two windows) don't
+// race: committing an entry, Clear and eviction take it.
+var cacheLocks sync.Map
+
 const (
-	tmpPrefix  = "tmp-"
+	tmpPrefix  = "tmp-"         // an entry being built
+	delPrefix  = "del-"         // an entry being deleted
+	tmpMaxAge  = 24 * time.Hour // a tmp- folder untouched this long was left by a crash
+	metaFixed  = 1 << 10        // meta's fields other than its tables, generously
 	recordsFn  = "records"
 	metaFn     = "meta"
 	openedFn   = "opened" // the time the entry was last opened, for eviction (D66)
@@ -38,7 +45,12 @@ func OpenCache(dir string, capBytes int64) (*Cache, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, err
 	}
-	return &Cache{dir: dir, capBytes: capBytes}, nil
+	abs, err := filepath.Abs(dir)
+	if err != nil {
+		return nil, err
+	}
+	mu, _ := cacheLocks.LoadOrStore(strings.ToLower(filepath.Clean(abs)), &sync.Mutex{})
+	return &Cache{dir: dir, capBytes: capBytes, mu: mu.(*sync.Mutex)}, nil
 }
 
 // Open is Open(path), reusing a valid cached index of the capture, which then opens at once
@@ -68,7 +80,9 @@ func (k *Cache) open(f *os.File, path string) (*Capture, error) {
 	if c := k.reopen(final, key, f); c != nil {
 		return c, nil
 	}
-	os.RemoveAll(final) // missing or damaged; in use by another window: then the rename below fails
+	k.mu.Lock()
+	k.remove(final) // missing or damaged; in use by another window: kept, and the commit below fails
+	k.mu.Unlock()
 	if _, err := f.Seek(0, io.SeekStart); err != nil {
 		return nil, err
 	}
@@ -114,15 +128,17 @@ func captureKey(f *os.File, path string, info os.FileInfo) ([32]byte, error) {
 
 // reopen opens a complete entry, or returns nil if there is none or it is damaged.
 func (k *Cache) reopen(dir string, key [32]byte, capture *os.File) *Capture {
-	mb, err := os.ReadFile(filepath.Join(dir, metaFn))
-	if err != nil {
-		return nil
-	}
 	rf, err := os.Open(filepath.Join(dir, recordsFn))
 	if err != nil {
 		return nil
 	}
 	info, err := rf.Stat()
+	mi, merr := os.Stat(filepath.Join(dir, metaFn))
+	if err != nil || merr != nil || mi.Size() > metaBound(info.Size()) {
+		rf.Close()
+		return nil
+	}
+	mb, err := os.ReadFile(filepath.Join(dir, metaFn))
 	if err != nil {
 		rf.Close()
 		return nil
@@ -133,6 +149,7 @@ func (k *Cache) reopen(dir string, key [32]byte, capture *os.File) *Capture {
 		return nil
 	}
 	x.file = rf
+	x.onDamage = deleteMeta(dir)
 	x.read.Store(x.total)
 	x.changes.Add(1)
 	touch(dir)
@@ -168,12 +185,15 @@ func (e *entry) commit(x *index) {
 	}
 	touch(e.tmp)
 	// The records file is open, and Windows won't rename a folder holding an open file: close it
-	// under the write lock, so no query is reading, rename, and open it again.
+	// under the write lock, so no query is reading, rename, and open it again. The folder's lock
+	// keeps Clear and eviction in this process away meanwhile.
+	e.k.mu.Lock()
 	x.mu.Lock()
 	x.file.Close()
 	dir := e.tmp
 	if os.Rename(e.tmp, e.final) == nil {
 		dir, e.kept = e.final, true
+		x.onDamage = deleteMeta(e.final)
 	}
 	rf, err := os.OpenFile(filepath.Join(dir, recordsFn), os.O_RDWR, 0)
 	if err != nil {
@@ -182,6 +202,7 @@ func (e *entry) commit(x *index) {
 		x.file = rf
 	}
 	x.mu.Unlock()
+	e.k.mu.Unlock()
 	if e.kept {
 		e.k.evict(e.final)
 	}
@@ -192,6 +213,57 @@ func (e *entry) discard() {
 	if !e.kept {
 		os.RemoveAll(e.tmp)
 	}
+}
+
+// deleteMeta is an index's answer to a damaged block (D66): without its meta file the entry is
+// deleted and built again the next time its capture opens.
+func deleteMeta(dir string) func() {
+	return func() { os.Remove(filepath.Join(dir, metaFn)) }
+}
+
+// metaBound is the largest meta file an entry whose records file is recordsSize bytes can have:
+// its tables as large as its records and the caps allow (D34) and one directory entry per chunk
+// and block. A larger one is refused unread.
+func metaBound(recordsSize int64) int64 {
+	eps, convs, flows, chunks := tableLimits(recordsSize / recordSize)
+	blocks := recordsSize/recordSize/blockLen + chunks
+	return metaFixed + eps*17 + convs*8 + flows*flowMetaSize + chunks*chunkMetaSize + blocks*int64(blockMetaSize)
+}
+
+// remove deletes the entry folder dir unless it is in use. It renames the folder first, which
+// Windows refuses while a file in it is open, so an entry in use is skipped whole rather than
+// losing some of its files. Under k.mu.
+func (k *Cache) remove(dir string) bool {
+	var nonce [8]byte
+	rand.Read(nonce[:])
+	gone := filepath.Join(k.dir, delPrefix+hex.EncodeToString(nonce[:]))
+	if os.Rename(dir, gone) != nil {
+		return false
+	}
+	os.RemoveAll(gone)
+	return true
+}
+
+// leftover reports whether a folder in the cache is no entry's: a deletion that didn't finish,
+// or a build untouched for tmpMaxAge, which a crash left behind. Builds in progress are not.
+func leftover(dir, name string) bool {
+	if strings.HasPrefix(name, delPrefix) {
+		return true
+	}
+	if !strings.HasPrefix(name, tmpPrefix) {
+		return false
+	}
+	newest := time.Time{}
+	if i, err := os.Stat(dir); err == nil {
+		newest = i.ModTime()
+	}
+	es, _ := os.ReadDir(dir)
+	for _, e := range es {
+		if i, err := e.Info(); err == nil && i.ModTime().After(newest) {
+			newest = i.ModTime()
+		}
+	}
+	return time.Since(newest) > tmpMaxAge
 }
 
 // failed is a file that couldn't be opened again: every read reports why.
@@ -206,7 +278,8 @@ func touch(dir string) {
 }
 
 // evict deletes the least recently opened entries until the cache fits its cap, never keep and
-// skipping entries in use (Windows won't delete an open file, D66).
+// skipping entries in use (D66). Builds in progress don't count: they are counted once kept.
+// Leftovers are deleted.
 func (k *Cache) evict(keep string) {
 	k.mu.Lock()
 	defer k.mu.Unlock()
@@ -220,12 +293,19 @@ func (k *Cache) evict(keep string) {
 	names, _ := os.ReadDir(k.dir)
 	for _, n := range names {
 		p := filepath.Join(k.dir, n.Name())
+		switch {
+		case leftover(p, n.Name()):
+			k.remove(p)
+			continue
+		case strings.HasPrefix(n.Name(), tmpPrefix):
+			continue
+		}
 		e := ent{path: p, size: dirSize(p)}
 		if b, err := os.ReadFile(filepath.Join(p, openedFn)); err == nil {
 			e.opened, _ = strconv.ParseInt(string(b), 10, 64)
 		}
 		total += e.size
-		if p != keep && !strings.HasPrefix(n.Name(), tmpPrefix) {
+		if p != keep {
 			all = append(all, e)
 		}
 	}
@@ -234,7 +314,7 @@ func (k *Cache) evict(keep string) {
 		if total <= k.capBytes {
 			return
 		}
-		if os.RemoveAll(e.path) == nil {
+		if k.remove(e.path) {
 			total -= e.size
 		}
 	}
@@ -250,7 +330,8 @@ func dirSize(dir string) (n int64) {
 	return n
 }
 
-// Clear deletes every cached index not in use ("Clear index cache").
+// Clear deletes every cached index not in use ("Clear index cache"), and leftovers. Indexes
+// being built are left to finish.
 func (k *Cache) Clear() error {
 	k.mu.Lock()
 	defer k.mu.Unlock()
@@ -259,7 +340,10 @@ func (k *Cache) Clear() error {
 		return err
 	}
 	for _, e := range entries {
-		os.RemoveAll(filepath.Join(k.dir, e.Name())) // an entry in use can't be deleted: skipped
+		p := filepath.Join(k.dir, e.Name())
+		if leftover(p, e.Name()) || !strings.HasPrefix(e.Name(), tmpPrefix) {
+			k.remove(p)
+		}
 	}
 	return nil
 }
