@@ -805,3 +805,9 @@ gives each item's traffic in the window and filter, not also its whole-capture t
 for both; a second count of the whole capture would double the shared scan while zoomed). Its
 items aren't drawn in the selection's two strengths, since everything it lists is the selection
 or carries it; a click on an empty line in Details doesn't clear the selection.
+
+**D108. Filter to selection is exact, at 8 terms a flow (track B, provisional, 2026-12-16).** A flow is written
+as each end's address and port in both directions, so the filter matches that flow alone; a
+shorter `host A and host B and tcp port X and tcp port Y` (4 terms) would also match the flow with
+the ports swapped. *The price:* at most 4 flows fit D38's 32 terms. The reason it can't is shown
+under the filter field for six seconds or until the field is edited.
