@@ -642,7 +642,8 @@ func TestGraphOpensBigV6StepByStep(t *testing.T) {
 	}
 }
 
-// Zooming in after a pan folds no node that stays in view: folds nest (D143).
+// Zooming in after a pan folds no node that stays in view, and zooming out folds subnets whole:
+// folds nest (D143).
 func TestGraphZoomAfterPanNests(t *testing.T) {
 	defer func(n int) { drawnMost = n }(drawnMost)
 	drawnMost = 200 // so the cap binds and nodes fold
@@ -674,6 +675,17 @@ func TestGraphZoomAfterPanNests(t *testing.T) {
 		h.drag(mid, mid.Add(pan), true)
 		for range 3 {
 			zoomIn(mid.Add(f32.Pt(-pan.X/3, -pan.Y/3)))
+		}
+	}
+	// Zooming out folds the quietest on screen to fit, each with all it held: nothing stays open
+	// under a folded subnet, so zooming in again doesn't open its old parts at once.
+	for range 15 {
+		h.scroll(mid, -1)
+		checkFolding(t, g)
+		for p := range g.openSet {
+			if up := g.order.tree[g.treeAt[p]].up; up >= 0 && !g.openSet[g.order.tree[up].prefix] {
+				t.Fatalf("%s open under folded %s", p, g.order.tree[up].prefix)
+			}
 		}
 	}
 }

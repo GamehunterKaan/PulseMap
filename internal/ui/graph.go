@@ -534,7 +534,7 @@ type cutKey struct {
 // opens is which subnets are open for room with the user's (tree nodes, in the order opened).
 // At the fitted view: the room's, busiest first (D140). Once the user has zoomed or panned, the
 // last folding's, changed by what is on screen (D143, inView). Then each the user opened and
-// those above it (D142); while more than drawnMost nodes would be drawn, the quietest the user
+// those above it (D142), once zoomed only while it has an endpoint on screen; while more than drawnMost nodes would be drawn, the quietest the user
 // didn't open fold again. If the user's alone are too many, the last opened shows only its
 // busiest parts that fit beside one node for the rest: part gives how many (D113(3)).
 func (g *Graph) opens(room int, user []int32) (open []bool, part map[int32]int) {
@@ -562,8 +562,14 @@ func (g *Graph) opens(room int, user []int32) (open []bool, part map[int32]int) 
 			count += k - 1
 		}
 	}
+	if g.manual {
+		g.viewTree()
+	}
 	mine := make([]bool, len(o.tree))
 	for _, t := range user {
+		if g.manual && !g.tvReach[t] {
+			continue // opened by hand, it stays open while in view (D143)
+		}
 		for a := t; a >= 0 && !mine[a]; a = d.order.tree[a].up {
 			mine[a], open[a] = true, true
 		}
@@ -619,7 +625,6 @@ func (g *Graph) openKid(open []bool, s int32) bool {
 // folds a node in view. The user's (mine) stay open.
 func (g *Graph) inView(open, mine []bool, room, total int) int {
 	d, o := g.graphData, g.order
-	g.viewTree()
 	drawn := func(t int32) bool { return !open[t] && (d.order.tree[t].up < 0 || open[d.order.tree[t].up]) }
 	b2i := func(b bool) int {
 		if b {
@@ -669,9 +674,8 @@ func (g *Graph) inView(open, mine []bool, room, total int) int {
 }
 
 // viewTree works out, for every node of the tree, whether it would be drawn on screen (tvOn) and
-// whether any of its endpoints would (tvReach): a node holding laid-out nodes is drawn at their
-// centre and reaches as far as they and their spirals; one inside a laid-out node is on its
-// spiral (D142).
+// whether it or any node inside it would (tvReach): a node holding laid-out nodes is drawn at
+// their centre, a laid-out node where it is, one inside a laid-out node on its spiral (D142).
 func (g *Graph) viewTree() {
 	d, o := g.graphData, g.order
 	n := len(o.tree)
@@ -681,32 +685,30 @@ func (g *Graph) viewTree() {
 	clear(g.tvN)
 	clear(g.tvReach)
 	w, h := float32(g.size.X), float32(g.size.Y)
-	near := func(p f32.Point, r float32) bool { return p.X >= -r && p.Y >= -r && p.X <= w+r && p.Y <= h+r }
-	spread := func(t int32) float32 { // how far a node's parts spiral from it, in pixels
-		return 0.6 * look.minSep * float32(math.Sqrt(float64(len(o.tree[t].kids)))) * g.scale
-	}
+	near := func(p f32.Point) bool { return p.X >= 0 && p.Y >= 0 && p.X <= w && p.Y <= h }
 	for fi, id := range g.fineRep {
 		if !g.isShown(id) {
 			continue
 		}
 		p := g.shown[id]
-		f := d.treeAt[d.fine.nodes[fi].prefix]
-		in := near(g.toScreen(p), spread(f))
-		for t := f; t >= 0; t = d.order.tree[t].up {
+		for t := d.treeAt[d.fine.nodes[fi].prefix]; t >= 0; t = o.tree[t].up {
 			g.tvSum[t] = g.tvSum[t].Add(p)
 			g.tvN[t]++
-			g.tvReach[t] = g.tvReach[t] || in
 		}
 	}
 	g.tpFrame++
 	for t := range int32(n) {
 		g.tvOn[t] = false
 		if g.tvN[t] > 0 {
-			g.tvOn[t] = near(g.toScreen(g.tvSum[t].Mul(1/float32(g.tvN[t]))), 0)
+			g.tvOn[t] = near(g.toScreen(g.tvSum[t].Mul(1 / float32(g.tvN[t]))))
 		} else if !d.coarse[t] {
 			if p, ok := g.treePos(t); ok {
-				sp := g.toScreen(p)
-				g.tvOn[t], g.tvReach[t] = near(sp, 0), near(sp, spread(t))
+				g.tvOn[t] = near(g.toScreen(p))
+			}
+		}
+		if g.tvOn[t] && (!d.coarse[t] || d.fineAt[t] >= 0) { // a place of its own, not a centre
+			for a := t; a >= 0 && !g.tvReach[a]; a = o.tree[a].up {
+				g.tvReach[a] = true
 			}
 		}
 	}
@@ -880,6 +882,7 @@ func (g *Graph) recut() {
 		g.tpAt, g.tpPos, g.tpOK = make([]uint32, n), make([]f32.Point, n), make([]bool, n)
 	}
 	open, part := g.opens(key.room, user)
+	g.opened = slices.DeleteFunc(g.opened, func(p netip.Prefix) bool { return !open[g.treeAt[p]] }) // folded out of view
 	g.openSet = map[netip.Prefix]bool{}
 	for t, on := range open {
 		if on {
