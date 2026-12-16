@@ -7,6 +7,8 @@ import (
 
 	"gioui.org/io/key"
 	"gioui.org/layout"
+
+	"github.com/GamehunterKaan/PulseMap/internal/engine"
 )
 
 // typeFilter types s at the end of the filter field, which has the caret.
@@ -119,5 +121,105 @@ func TestRenderFilterBar(t *testing.T) {
 			h.press(key.NameEscape, 0)
 			checkRender(t, "filter_applied", p, h.screenshot())
 		})
+	}
+}
+
+// "Filter to selection" (D89(5)): the expression matches exactly the selection's packets, a
+// whole subnet is one net term, and a selection past 32 terms leaves the filter alone and says why.
+func TestFilterToSelection(t *testing.T) {
+	h := newHarness(t, DarkPalette, "../../testdata/small.pcap", image.Pt(1000, 640), 0.5)
+	all := h.v.totals()
+	eps, convs, flows := h.v.capture.Endpoints(), h.v.capture.Conversations(), h.v.capture.Flows()
+	run := func(k selKind, ids ...uint32) string {
+		t.Helper()
+		h.v.clearFilter()
+		h.v.selectOnly(k, ids...)
+		h.run("Filter to selection")
+		if h.v.fview == nil {
+			t.Fatalf("no filter for %v: note %q", ids, h.v.filterBar.note)
+		}
+		h.waitFilter()
+		for range 100 {
+			if tot := h.v.totals(); tot != nil && tot.filter == h.v.filter && tot.done {
+				break
+			}
+			h.frame()
+			time.Sleep(time.Millisecond)
+		}
+		return h.v.filter.String()
+	}
+	sum := func(fa []engine.FlowActivity) (n int64) {
+		for _, a := range fa {
+			n += a.Packets
+		}
+		return n
+	}
+
+	// Endpoints: the busiest alone.
+	busy := all.endpoints[0]
+	for _, e := range all.endpoints {
+		if e.Packets > busy.Packets {
+			busy = e
+		}
+	}
+	if expr := run(selEndpoints, uint32(busy.Endpoint)); expr != "host "+eps[busy.Endpoint].Addr.String() {
+		t.Errorf("one endpoint: %q", expr)
+	}
+	if got := sum(h.v.totals().flows); got != busy.Packets {
+		t.Errorf("one endpoint: %d packets, want %d", got, busy.Packets)
+	}
+
+	// Endpoints: a whole IPv6 subnet is one net term.
+	var v6 []uint32
+	for _, e := range eps {
+		if e.Addr.Is6() {
+			v6 = append(v6, uint32(e.ID))
+		}
+	}
+	if expr := run(selEndpoints, v6...); expr != "net "+prefixOf(eps[v6[0]].Addr) {
+		t.Errorf("a subnet: %q", expr)
+	}
+
+	// Conversations and flows: exactly the selected ones, with their packets.
+	cs := []uint32{uint32(all.convs[0].Conv), uint32(all.convs[3].Conv)}
+	run(selConversations, cs...)
+	if got := h.v.totals().convs; len(got) != 2 || uint32(got[0].Conv) != cs[0] || uint32(got[1].Conv) != cs[1] ||
+		got[0].Packets != all.convs[0].Packets || got[1].Packets != all.convs[3].Packets {
+		t.Errorf("two conversations: %+v", got)
+	}
+	var fs []uint32
+	want := map[engine.FlowID]int64{}
+	for _, a := range all.flows {
+		if f := flows[a.Flow]; f.Proto != engine.ProtoOther && (f.APort != 0 || f.Proto == engine.ProtoICMP) && len(fs) < 4 {
+			fs = append(fs, uint32(a.Flow))
+			want[a.Flow] = a.Packets
+		}
+	}
+	run(selFlows, fs...)
+	got := h.v.totals().flows
+	if len(got) != len(fs) {
+		t.Fatalf("%d flows: %+v", len(fs), got)
+	}
+	for _, a := range got {
+		if want[a.Flow] != a.Packets {
+			t.Errorf("flow %d: %d packets, want %d", a.Flow, a.Packets, want[a.Flow])
+		}
+	}
+
+	// Too many terms: 17 conversations need 34.
+	h.v.clearFilter()
+	var many []uint32
+	for _, c := range convs[:17] {
+		many = append(many, uint32(c.ID))
+	}
+	h.v.selectOnly(selConversations, many...)
+	h.run("Filter to selection")
+	if h.v.filter != nil || h.v.filterBar.note != "Can't filter to the selection: it needs 34 terms and a filter holds at most 32" {
+		t.Errorf("17 conversations: filter %v, note %q", h.v.filter, h.v.filterBar.note)
+	}
+	h.press("F", key.ModShortcut)
+	h.typeFilter("u")
+	if h.v.filterBar.note != "" {
+		t.Error("the note outlived an edit")
 	}
 }

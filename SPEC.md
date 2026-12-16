@@ -246,6 +246,12 @@ dir       = "src" | "dst"
   session's applied filters; nothing is saved. Another capture opens unfiltered, the field empty.
   Every pane's counts go through the filtered view; the bar shows "Filtering n%" while its pass
   runs.
+- **Filter to selection** (D89(5)): the command writes the selection into the field and applies
+  it, matching exactly its packets: endpoints as `host` terms, a subnet whose every endpoint is
+  selected as one `net` term; a conversation as `host A and host B`; a flow as each end's address
+  and port in both directions (8 terms; ICMP `host A and host B and icmp`). Past D38's 32 terms, or
+  for a flow of another IP protocol or of later fragments, the filter is left alone and a note
+  under the field says why for six seconds or until the field is edited.
 - **Command list** (D42): Ctrl+Shift+P lists every available action with its shortcut; a button
   opens it. Typing filters by words in any order; ↑ ↓ choose, Enter runs, Escape or a click outside
   closes. Shortcuts are dispatched from the same table, and while the list is open its search box

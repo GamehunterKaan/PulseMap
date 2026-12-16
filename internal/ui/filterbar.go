@@ -2,8 +2,10 @@ package ui
 
 import (
 	"errors"
+	"fmt"
 	"image"
 	"strings"
+	"time"
 
 	"gioui.org/io/key"
 	"gioui.org/layout"
@@ -28,9 +30,16 @@ type filterBar struct {
 	parsed  string              // the text err is for
 	history []string            // applied filters, oldest first, this session only
 	recall  int                 // index into history while ↑ ↓ recall; len(history) when not
+
+	// Why "Filter to selection" couldn't write a filter, shown under the field for a while.
+	note      string
+	noteUntil time.Time // zero: from the next frame
 }
 
-const filterFieldDp = 300
+const (
+	filterFieldDp = 300
+	filterNoteFor = 6 * time.Second
+)
 
 // typing reports whether the field has the caret.
 func (f *filterBar) typing(gtx layout.Context) bool { return gtx.Focused(&f.editor) }
@@ -50,7 +59,7 @@ func (f *filterBar) parse() {
 	if t == f.parsed {
 		return
 	}
-	f.parsed, f.err = t, nil
+	f.parsed, f.err, f.note = t, nil, ""
 	if strings.TrimSpace(t) == "" {
 		return
 	}
@@ -193,11 +202,26 @@ func (f *filterBar) Layout(gtx layout.Context, th *Theme, v *View) layout.Dimens
 	cl.Pop()
 	off.Pop()
 
-	if f.err != nil && f.editor.Text() != "" && !v.palette.open {
+	msg := ""
+	switch {
+	case f.err != nil && f.editor.Text() != "":
+		msg = f.err.Msg
+	case f.note != "":
+		if f.noteUntil.IsZero() {
+			f.noteUntil = gtx.Now.Add(filterNoteFor)
+		}
+		if gtx.Now.Before(f.noteUntil) {
+			msg = f.note
+			gtx.Execute(op.InvalidateCmd{At: f.noteUntil})
+		} else {
+			f.note = ""
+		}
+	}
+	if msg != "" && !v.palette.open {
 		// The message, under the field and over the panes.
 		m := op.Record(gtx.Ops)
 		op.Offset(image.Pt(0, h+gtx.Dp(6))).Add(gtx.Ops)
-		message(gtx, th, w, f.err.Msg)
+		message(gtx, th, w, msg)
 		op.Defer(gtx.Ops, m.Stop())
 	}
 	return layout.Dimensions{Size: image.Pt(w, h)}
@@ -232,3 +256,100 @@ func message(gtx layout.Context, th *Theme, w int, s string) {
 	frame(gtx.Ops, r, gtx.Dp(1), th.Playhead)
 	call.Add(gtx.Ops)
 }
+
+// filterToSelection writes the selection as the filter and applies it (D89(5)), or says under the
+// field why it can't.
+func (v *View) filterToSelection() {
+	expr, err := selectionFilter(&v.sel, v.capture.Endpoints(), v.capture.Conversations(), v.capture.Flows())
+	if err != nil {
+		v.filterBar.note, v.filterBar.noteUntil = "Can't filter to the selection: "+err.Error(), time.Time{}
+		return
+	}
+	v.filterBar.setText(expr)
+	v.applyFilter()
+}
+
+// selectionFilter writes an expression matching exactly the selection's packets: endpoints as
+// host terms, a subnet whose every endpoint is selected as one net term; conversations as both
+// hosts; flows by each end's address and port in both directions. It fails past D38's 32 terms
+// and for flows the language can't name.
+func selectionFilter(sel *selection, eps []engine.Endpoint, convs []engine.Conversation, flows []engine.Flow) (string, error) {
+	var groups []string
+	terms := 0
+	add := func(n int, s string) { terms, groups = terms+n, append(groups, s) }
+	switch sel.kind {
+	case selEndpoints:
+		inSubnet := map[[8]byte]int{}
+		for _, e := range eps {
+			inSubnet[subnet(e.Addr)]++
+		}
+		chosen := map[[8]byte][]engine.EndpointID{}
+		var order [][8]byte
+		sel.each(func(id uint32) {
+			if int(id) >= len(eps) {
+				return
+			}
+			k := subnet(eps[id].Addr)
+			if chosen[k] == nil {
+				order = append(order, k)
+			}
+			chosen[k] = append(chosen[k], engine.EndpointID(id))
+		})
+		for _, k := range order {
+			ids := chosen[k]
+			if len(ids) > 1 && len(ids) == inSubnet[k] {
+				add(1, "net "+prefixOf(eps[ids[0]].Addr))
+				continue
+			}
+			for _, id := range ids {
+				add(1, "host "+eps[id].Addr.String())
+			}
+		}
+	case selConversations:
+		sel.each(func(id uint32) {
+			if int(id) < len(convs) {
+				c := convs[id]
+				add(2, "host "+eps[c.A].Addr.String()+" and host "+eps[c.B].Addr.String())
+			}
+		})
+	case selFlows:
+		var bad error
+		sel.each(func(id uint32) {
+			if int(id) >= len(flows) || bad != nil {
+				return
+			}
+			f := flows[id]
+			a, b := eps[f.A].Addr.String(), eps[f.B].Addr.String()
+			switch {
+			case f.Proto == engine.ProtoICMP:
+				add(3, "host "+a+" and host "+b+" and icmp")
+			case f.Proto == engine.ProtoOther:
+				bad = fmt.Errorf("the filter language has no term for IP protocol %d", f.IPProto)
+			case f.APort == 0 && f.BPort == 0:
+				bad = errors.New("a flow of later fragments has no ports to filter on")
+			default:
+				p := strings.ToLower(protoName[f.Proto])
+				one := func(sa, sb string, pa, pb uint16) string {
+					return fmt.Sprintf("src host %s and %s src port %d and dst host %s and %s dst port %d", sa, p, pa, sb, p, pb)
+				}
+				add(8, "("+one(a, b, f.APort, f.BPort)+") or ("+one(b, a, f.BPort, f.APort)+")")
+			}
+		})
+		if bad != nil {
+			return "", bad
+		}
+	}
+	if len(groups) == 0 {
+		return "", errors.New("nothing selected")
+	}
+	if terms > maxSelectionTerms {
+		return "", fmt.Errorf("it needs %d terms and a filter holds at most %d", terms, maxSelectionTerms)
+	}
+	if len(groups) == 1 {
+		return groups[0], nil
+	}
+	return "(" + strings.Join(groups, ") or (") + ")", nil
+}
+
+// maxSelectionTerms is the engine's limit on a filter's terms (D38).
+const maxSelectionTerms = 32
