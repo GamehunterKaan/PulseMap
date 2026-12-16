@@ -877,6 +877,21 @@ that /24 and every unfold splits a node into two or more (track A, 87cc9f7). The
 function in `internal/ui/fold.go` (track A, 87cc9f7); track C wires it into the Graph. No engine change.
 *The price:* the largest UI item in M2; a /8 node of public addresses is a truthful but weak name.
 
+**D113. How a folded subnet opens by hand (track C, provisional, 2026-12-16).**
+D142 decided that a folded node opens by double-click or "Unfold", the quietest others folding to
+stay within 500. *Decision:* (1) the user's opened subnets are kept by prefix, in the order
+opened, through zooms, filters and recounts while the count still folds them; each is open with
+everything above it, and while more than 500 nodes would be drawn, the subnets the room opened
+fold again, quietest first. (2) A part inside a laid-out node (D111) is drawn on a sunflower
+spiral around the node it opened from, its busiest part where the node was, so nothing else moves
+(D84(4)); edges are summed from the conversations for each folding. (3) If the user's opened
+subnets alone need more than 500 nodes (an IPv6 /64 can hold more), the last opened shows its
+busiest parts that fit and one node for the rest, "· n more", and a note says which endpoints stay
+folded: the working behaviour until the product owner decides (main session, 2026-12-16). (4)
+"Unfold (Graph)" and "Fold (Graph)" act on the drawn nodes whose endpoints are all selected, so
+they work from the command list and, with D141, from the menu. *The price:* a spiral of a /24's
+endpoints can overlap its neighbours until zoomed in; an opened subnet stays open until folded.
+
 **D111. How the Graph lays out and draws folding (track C, provisional (advisor), 2026-12-16).**
 D140 lets the zoom fold and unfold at every notch; laying out each folding afresh would move every
 node as the zoom changed, against D84(4). *Decision:* (1) one folding is laid out per count, the

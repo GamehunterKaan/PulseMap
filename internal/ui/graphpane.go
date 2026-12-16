@@ -46,5 +46,8 @@ func (p graphPane) commands() []command {
 		{title: "Zoom in (Graph)", keys: []key.Filter{{Name: "+", Required: ctrl, Optional: key.ModShift}, {Name: "=", Required: ctrl, Optional: key.ModShift}}, run: func() { g.zoom(+1) }, focused: true},
 		{title: "Zoom out (Graph)", keys: []key.Filter{{Name: "-", Required: ctrl}}, run: func() { g.zoom(-1) }, focused: true},
 		{title: "Fit to view (Graph)", keys: []key.Filter{{Name: "0", Required: ctrl}}, run: g.fit, focused: true},
+		// A selected folded subnet opens and closes by hand (D142).
+		{title: "Unfold (Graph)", run: func() { g.eachSelected(g.unfold) }, ok: func() bool { return g.eachSelected(g.canUnfold) }},
+		{title: "Fold (Graph)", run: func() { g.eachSelected(g.fold) }, ok: func() bool { return g.eachSelected(g.canFold) }},
 	}
 }

@@ -1,9 +1,13 @@
 package ui
 
 import (
+	"fmt"
 	"image"
 	"net/netip"
+	"slices"
+	"strings"
 	"testing"
+	"time"
 
 	"gioui.org/f32"
 	"gioui.org/io/key"
@@ -28,8 +32,8 @@ func edgePoint(t *testing.T, g *Graph) (f32.Point, engine.ConversationID) {
 		}
 		mid := g.scr[e.a].Add(g.scr[e.b]).Mul(0.5)
 		if g.nodeAt(mid) < 0 && g.edgeAt(mid) == i {
-			for ci, fe := range g.convEdge {
-				if fe >= 0 && g.cut.edgeOf[fe] == int32(i) {
+			for ci, ce := range g.cut.convEdge {
+				if ce == int32(i) {
 					return mid, engine.ConversationID(ci)
 				}
 			}
@@ -207,6 +211,162 @@ func TestRenderGraphFolded(t *testing.T) {
 			h.frame()
 			checkFolding(t, &h.v.graph)
 			checkRender(t, "graph_folded_zoomed", p, h.screenshot())
+		})
+	}
+}
+
+// doubleClick presses twice at pt, 150 ms apart.
+func (h *harness) doubleClick(pt f32.Point) {
+	at := 10 * time.Second
+	for _, ev := range []struct {
+		k pointer.Kind
+		t time.Duration
+	}{{pointer.Press, at}, {pointer.Release, at + 50*time.Millisecond}, {pointer.Press, at + 150*time.Millisecond}, {pointer.Release, at + 200*time.Millisecond}} {
+		h.r.Queue(pointer.Event{Kind: ev.k, Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Position: pt, Time: ev.t})
+		h.frame()
+	}
+	h.frame()
+}
+
+// A double-click opens a folded node whatever its traffic, its busiest part where it was and the
+// rest on a spiral around it, nothing else moved but the quietest nodes folded to stay within
+// drawnMost; "Fold (Graph)" on its parts closes it again (D142).
+func TestGraphDoubleClickUnfolds(t *testing.T) {
+	defer func(n int) { drawnMost = n }(drawnMost)
+	drawnMost = 60
+	h := newHarness(t, DarkPalette, "../../testdata/net-small.pcapng", image.Pt(1000, 640), 0.5)
+	g := &h.v.graph
+	c := g.cut
+	node := int32(-1)
+	for i := range c.nodes { // the quietest folded node
+		if len(c.nodes[i].members) > 1 && g.visible(int32(i)) && g.nodeAt(g.scr[i]) == int32(i) {
+			node = int32(i)
+		}
+	}
+	if node < 0 {
+		t.Fatal("no folded node to open")
+	}
+	beforeTree, beforePos, at, name := slices.Clone(c.tree), slices.Clone(g.pos), g.pos[node], c.name[node]
+	members := c.nodes[node].members
+	h.doubleClick(toWindow(t, h, g.scr[node]))
+	c = g.cut
+	checkFolding(t, g)
+	if len(c.nodes) > drawnMost {
+		t.Fatalf("%d nodes, at most %d", len(c.nodes), drawnMost)
+	}
+	parts := map[int32]bool{}
+	for _, id := range members {
+		parts[c.nodeOf(engine.EndpointID(id))] = true
+	}
+	if len(parts) < 2 {
+		t.Fatalf("double-click on %s didn't open it", name)
+	}
+	busiest := int32(-1)
+	for p := range parts {
+		if busiest < 0 || c.nodes[p].packets > c.nodes[busiest].packets ||
+			c.nodes[p].packets == c.nodes[busiest].packets && comparePrefix(c.nodes[p].prefix, c.nodes[busiest].prefix) < 0 {
+			busiest = p
+		}
+	}
+	if g.pos[busiest] != at {
+		t.Fatalf("%s's busiest part is at %v, the node was at %v", name, g.pos[busiest], at)
+	}
+	for i, tr := range c.tree { // a node the open didn't change is where it was
+		if j := slices.Index(beforeTree, tr); tr >= 0 && j >= 0 && g.pos[i] != beforePos[j] {
+			t.Fatalf("%s moved from %v to %v as %s opened", c.name[i], beforePos[j], g.pos[i], name)
+		}
+	}
+	if h.v.sel.count() != len(members) {
+		t.Fatalf("the double-click selected %d, want the node's %d endpoints", h.v.sel.count(), len(members))
+	}
+	h.run("Fold (Graph)")
+	h.frame()
+	if !slices.Equal(g.cut.tree, beforeTree) {
+		t.Fatalf("Fold didn't close %s again", name)
+	}
+	if g.pos[node] != at {
+		t.Fatalf("folded again, %s is at %v, was at %v", name, g.pos[node], at)
+	}
+}
+
+// A subnet the user opens with more parts than the 500 leaves room for shows the busiest that fit
+// and one node for the rest, and says so (D142, until the product owner decides).
+func TestGraphUnfoldTooBig(t *testing.T) {
+	defer func(n int) { drawnMost = n }(drawnMost)
+	drawnMost = 20
+	h := newHarness(t, DarkPalette, "../../testdata/net-small.pcapng", image.Pt(1000, 640), 0.5)
+	g := &h.v.graph
+	c := g.cut
+	node := int32(-1)
+	for i := range c.nodes {
+		if t := c.tree[i]; t >= 0 && len(g.order.tree[t].kids) > drawnMost && g.nodeAt(g.scr[i]) == int32(i) {
+			node = int32(i)
+			break
+		}
+	}
+	if node < 0 {
+		t.Fatal("no node with more parts than drawnMost")
+	}
+	name := c.nodes[node].prefix
+	h.click(toWindow(t, h, g.scr[node]), 0)
+	h.run("Unfold (Graph)")
+	h.frame()
+	c = g.cut
+	checkFolding(t, g)
+	if len(c.nodes) > drawnMost {
+		t.Fatalf("%d nodes, at most %d", len(c.nodes), drawnMost)
+	}
+	rest := -1
+	for i := range c.nodes {
+		if c.restOf[i] >= 0 {
+			rest = i
+		}
+	}
+	if rest < 0 || c.nodes[rest].prefix != name || !strings.HasSuffix(c.name[rest], fmt.Sprintf("· %d more", len(c.nodes[rest].members))) {
+		t.Fatalf("no node for the rest of %v", name)
+	}
+	if len(c.short) != 1 {
+		t.Fatalf("the note lists %q", c.short)
+	}
+}
+
+// Headless render check, dark and light: net-small with the quietest folded node opened by a
+// double-click and zoomed in on, its parts on a spiral where it was; then, with room for 20, a
+// subnet opened only in part, its rest one node and the note saying so (D142).
+func TestRenderGraphOpened(t *testing.T) {
+	for _, p := range palettes {
+		t.Run(p.Name, func(t *testing.T) {
+			h := newHarness(t, p, "../../testdata/net-small.pcapng", image.Pt(1000, 640), 0.5)
+			g := &h.v.graph
+			node := int32(-1)
+			for i := range g.cut.nodes {
+				if len(g.cut.nodes[i].members) > 1 && g.visible(int32(i)) && g.nodeAt(g.scr[i]) == int32(i) {
+					node = int32(i)
+				}
+			}
+			at := toWindow(t, h, g.scr[node])
+			h.doubleClick(at)
+			h.scroll(at, 3)
+			g.hovering = false
+			h.frame()
+			checkRender(t, "graph_opened", p, h.screenshot())
+
+			defer func(n int) { drawnMost = n }(drawnMost)
+			drawnMost = 20
+			h.run("Fit to view (Graph)")
+			h.v.clearSelection()
+			h.frame()
+			for i := range g.cut.nodes {
+				if tr := g.cut.tree[i]; tr >= 0 && len(g.order.tree[tr].kids) > drawnMost && g.nodeAt(g.scr[i]) == int32(i) {
+					h.click(toWindow(t, h, g.scr[i]), 0)
+					break
+				}
+			}
+			h.run("Unfold (Graph)")
+			g.hovering = false
+			h.frame()
+			h.frame()
+			checkRender(t, "graph_opened_part", p, h.screenshot())
 		})
 	}
 }

@@ -380,6 +380,17 @@ dir       = "src" | "dst"
     them back to their centre. A folded node is labelled "10.1.7.0/24 · 44" (prefix and endpoint
     count). An edge between two nodes sums the conversations between their endpoints;
     conversations within a node are not drawn.
+  - Opening by hand (D142, provisional D113): a double-click on a folded node, or "Unfold
+    (Graph)" with its endpoints selected, opens it whatever its traffic; it stays open through
+    zooms, filters and recounts while the count still folds it. Each node the user opened and
+    those above it are open; while more than 500 nodes would be drawn, the subnets the room opened
+    fold again, quietest first. A part that lies inside a laid-out node is drawn on a sunflower
+    spiral around the node it opened from, about one edge length apart, its busiest part where the
+    node was, so nothing else moves. If the nodes the user opened alone need more than 500, the
+    last opened shows its busiest parts that fit and one node for the rest, labelled
+    "fd00::/64 · 300 more", and a note says "No room: 300 endpoints of fd00::/64 stay folded".
+    "Fold (Graph)", with any of its parts selected, closes the subnet the user opened and any
+    they opened inside it.
   - A node's share is the square root of its packets in the window over the busiest node's, so
     area follows packets (D85). Its room in the layout is 1 + 2 × share edge lengths (3 for the
     busiest), and two nodes keep the mean of their rooms apart. On screen a node's radius runs

@@ -147,8 +147,11 @@ func TestGraphHover(t *testing.T) {
 func checkFolding(t *testing.T, g *Graph) {
 	t.Helper()
 	c := g.cut
-	if len(c.nodes) > c.room && c.room >= len(c.data.order.roots) {
-		t.Fatalf("%d nodes for a room of %d", len(c.nodes), c.room)
+	if room := c.key.room; len(g.opened) == 0 && len(c.nodes) > room && room >= len(c.data.order.roots) {
+		t.Fatalf("%d nodes for a room of %d", len(c.nodes), room)
+	}
+	if len(c.nodes) > max(drawnMost, len(c.data.order.roots)) {
+		t.Fatalf("%d nodes, at most %d", len(c.nodes), drawnMost)
 	}
 	in := make([]int, len(g.eps))
 	for i, n := range c.nodes {
