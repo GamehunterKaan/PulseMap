@@ -335,9 +335,11 @@ dir       = "src" | "dst"
   with an argument list, unelevated; if it isn't found the bar says where it looked, and nothing
   is written. Both wait for indexing to finish, run one at a time off the frame with "Exporting
   n%" in the bar and "Cancel export", and say the result in the bar for eight seconds ("Exported n
-  packets to x", "includes decryption secrets" in the warning colour when the file has them). A
-  filter changed meanwhile stops the export ("Export stopped: the filter changed"); the engine
-  leaves no file behind. Hand-off files whose Wireshark has exited are deleted at exit, the rest
+  packets to x", "includes decryption secrets" in the warning colour when the file has them;
+  "Wireshark wasn't found in App Paths, %ProgramFiles%\Wireshark or PATH"). An export writes what
+  was shown when it started: a filter or selection changed meanwhile doesn't change it, and the
+  old filter's view is released when it ends. A cancelled or failed export leaves no file, and
+  opening another capture cancels it. Hand-off files whose Wireshark has exited are deleted at exit, the rest
   at the next start, skipping any Wireshark still holds.
 - **Layout persistence** (D17, D68): `layout.json` and `settings.json`, versioned; a bad file gives
   the default and is kept; "Reset layout" restores the default. Named layouts are later.

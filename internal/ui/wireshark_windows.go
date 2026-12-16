@@ -13,14 +13,14 @@ import (
 // places it looked, for the bar.
 func findWireshark() (string, []string) {
 	const key = `SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\Wireshark.exe`
-	tried := []string{`App Paths (HKLM, HKCU)`}
+	tried := []string{"App Paths"}
 	for _, root := range []syscall.Handle{syscall.HKEY_LOCAL_MACHINE, syscall.HKEY_CURRENT_USER} {
 		if p := regDefault(root, key); p != "" && isFile(p) {
 			return p, tried
 		}
 	}
 	p := filepath.Join(os.Getenv("ProgramFiles"), "Wireshark", "Wireshark.exe")
-	tried = append(tried, filepath.Dir(p), "PATH")
+	tried = append(tried, `%ProgramFiles%\Wireshark`, "PATH")
 	if isFile(p) {
 		return p, tried
 	}

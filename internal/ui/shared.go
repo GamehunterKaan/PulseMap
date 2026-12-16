@@ -21,6 +21,7 @@ type shared struct {
 
 	filter *engine.Filter
 	fview  *engine.View // capture.Filter(filter), made once per filter; nil while unfiltered
+	held   *engine.View // a filtered view an export is writing: released when it ends, not before
 	match  struct {     // what matched() last counted
 		view    *engine.View
 		changes uint64
@@ -54,7 +55,7 @@ func (s *shared) setFilter(f *engine.Filter) {
 	if s.capture == nil {
 		return
 	}
-	if s.fview != nil {
+	if s.fview != nil && s.fview != s.held {
 		s.fview.Release() // its pass stops: passes don't stack up
 	}
 	s.filter, s.fview = f, nil
@@ -392,6 +393,7 @@ func (s *shared) refreshShared(now time.Time) (again time.Time) {
 // resetShared forgets the previous capture's filter, window, selection and counts; a count still
 // running finishes on its own and is dropped.
 func (s *shared) resetShared() {
+	s.held = nil
 	if s.scan.running {
 		s.scan.cancel()
 	}

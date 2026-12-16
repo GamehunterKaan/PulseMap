@@ -176,11 +176,11 @@ func TestOpenInWireshark(t *testing.T) {
 
 	// Not found: where it looked, and nothing written.
 	h.v.hooks.findWireshark = func() (string, []string) {
-		return "", []string{"App Paths (HKLM, HKCU)", `C:\Program Files\Wireshark`, "PATH"}
+		return "", []string{"App Paths", `%ProgramFiles%\Wireshark`, "PATH"}
 	}
 	h.run("Open in Wireshark")
 	h.waitExport()
-	if h.v.notice.text != `Wireshark wasn't found: looked in App Paths (HKLM, HKCU), C:\Program Files\Wireshark, PATH` {
+	if h.v.notice.text != `Wireshark wasn't found in App Paths, %ProgramFiles%\Wireshark or PATH` {
 		t.Errorf("not found: %q", h.v.notice.text)
 	}
 	if ents, _ := os.ReadDir(h.v.hooks.handoffDir); len(ents) != 0 {
@@ -194,5 +194,88 @@ func TestOpenInWireshark(t *testing.T) {
 	h.waitExport()
 	if ents, _ := os.ReadDir(h.v.hooks.handoffDir); len(ents) != 0 || !strings.Contains(h.v.notice.text, "couldn't start Wireshark") {
 		t.Errorf("failed launch: %d files, bar %q", len(ents), h.v.notice.text)
+	}
+}
+
+// blockingSave is a Save dialog that stays up until answered.
+func blockingSave(h *harness) (answer chan string) {
+	answer = make(chan string)
+	h.v.hooks.pickSave = func(uintptr, string) (string, error) { return <-answer, nil }
+	return answer
+}
+
+// While the dialog is up: Cancel export writes nothing; a filter replaced or cleared doesn't
+// change what is written, and the old filter's view is released once the export ends; closing
+// the window waits for the export and writes nothing.
+func TestExportWhileThingsChange(t *testing.T) {
+	h := newHarness(t, DarkPalette, "../../testdata/small.pcap", image.Pt(1000, 640), 0.5)
+	dir := t.TempDir()
+	dst := filepath.Join(dir, "out.pcap")
+
+	// Cancelled while the dialog is up.
+	answer := blockingSave(h)
+	h.run("Export shown packets…")
+	h.run("Cancel export")
+	answer <- dst
+	h.waitExport()
+	if _, err := os.Stat(dst); err == nil || h.v.notice.text != "Export cancelled" {
+		t.Fatalf("cancelled: file %v, bar %q", err, h.v.notice.text)
+	}
+	if ents, _ := os.ReadDir(dir); len(ents) != 0 {
+		t.Fatalf("cancelled: %d files left", len(ents))
+	}
+
+	// The filter replaced, then cleared, while the dialog is up: udp's packets are written.
+	h.v.filterBar.setText("udp")
+	h.v.applyFilter()
+	h.waitFilter()
+	udp := shownPackets(h)
+	old := h.v.fview
+	for _, next := range []string{"tcp", ""} {
+		answer = blockingSave(h)
+		h.v.filterBar.setText("udp")
+		h.v.applyFilter()
+		h.waitFilter()
+		old = h.v.fview
+		h.run("Export shown packets…")
+		h.v.filterBar.setText(next)
+		h.v.applyFilter()
+		if old.Activity(h.v.capture.Span(), 1)[0].Packets == 0 {
+			t.Fatalf("%q: the exported view was released before the export ended", next)
+		}
+		answer <- dst
+		h.waitExport()
+		if got := packetsIn(t, dst); got != udp {
+			t.Fatalf("filter changed to %q meanwhile: wrote %d, want udp's %d (bar %q)", next, got, udp, h.v.notice.text)
+		}
+		if old.Activity(h.v.capture.Span(), 1)[0].Packets != 0 {
+			t.Fatalf("%q: the old filter's view outlived the export", next)
+		}
+	}
+
+	// Closed while the dialog is up.
+	os.Remove(dst)
+	answer = blockingSave(h)
+	h.run("Export shown packets…")
+	go func() { time.Sleep(20 * time.Millisecond); answer <- dst }()
+	h.v.Close()
+	if _, err := os.Stat(dst); err == nil {
+		t.Fatal("closed: the export still wrote its file")
+	}
+}
+
+// TestRenderExportNotice: the bar names every place Wireshark was looked for, at the default size.
+func TestRenderExportNotice(t *testing.T) {
+	for _, p := range palettes {
+		t.Run(p.Name, func(t *testing.T) {
+			utcClock(t)
+			h := newHarness(t, p, "../../testdata/small.pcap", image.Pt(1280, 800), 0.5)
+			h.v.dock = newDock()
+			h.v.hooks.handoffDir = t.TempDir()
+			h.v.hooks.findWireshark = func() (string, []string) { return "", []string{"App Paths", `%ProgramFiles%\Wireshark`, "PATH"} }
+			h.run("Open in Wireshark")
+			h.waitExport()
+			checkRender(t, "export_not_found", p, h.screenshot())
+		})
 	}
 }

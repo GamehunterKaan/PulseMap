@@ -30,6 +30,7 @@ type exportJob struct {
 	read    atomic.Int64      // progress: the capture's bytes read, of total
 	total   atomic.Int64
 	capture *engine.Capture // the capture it reads: a result for another is dropped
+	view    *engine.View    // what it writes: the filtered view (held, see shared.held) or a selection of one
 }
 
 type exportResult struct {
@@ -66,14 +67,23 @@ func defaultExportHooks() exportHooks {
 			}
 			return cmd.Wait, nil
 		},
-		handoffDir: filepath.Join(os.Getenv("LOCALAPPDATA"), "PulseMap", "handoff"),
+		handoffDir: handoffDir(),
 	}
 }
 
+// handoffDir is %LOCALAPPDATA%\PulseMap\handoff (D122(4)); "" if LOCALAPPDATA isn't set, so a
+// relative folder is never cleaned.
+func handoffDir() string {
+	if d := os.Getenv("LOCALAPPDATA"); d != "" {
+		return filepath.Join(d, "PulseMap", "handoff")
+	}
+	return ""
+}
+
 // exportable reports whether an export can start: a capture fully indexed (an unzoomed window
-// is the span so far) and no export running.
+// is the span so far), no export running and no dialog or open under way.
 func (v *View) exportable() bool {
-	return v.capture != nil && !v.indexing() && !v.export.running && !v.choosing
+	return v.capture != nil && !v.indexing() && !v.export.running && !v.choosing && v.opening == ""
 }
 
 func (v *View) exportCommands() []command {
@@ -107,17 +117,29 @@ func (v *View) exportView() *engine.View {
 
 // startExport asks where (or finds Wireshark) and exports, off the frame.
 func (v *View) startExport(handoff bool) {
-	if !v.exportable() {
+	switch {
+	case v.capture == nil:
+		return
+	case v.indexing():
 		v.notify("Wait for indexing to finish before exporting", roleWarning)
+		return
+	case v.export.running:
+		v.notify("An export is already running", roleWarning)
+		return
+	case !v.exportable():
+		return
+	case handoff && v.hooks.handoffDir == "":
+		v.notify("No hand-off folder: %LOCALAPPDATA% isn't set", roleWarning)
 		return
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	j := &v.export
-	j.running, j.cancel, j.capture = true, cancel, v.capture
+	j.running, j.cancel, j.capture, j.view = true, cancel, v.capture, v.exportView()
+	v.held = v.fview // what was shown when it started is written, whatever changes meanwhile
 	j.done, j.ended = make(chan exportResult, 1), make(chan struct{})
 	j.read.Store(0)
 	j.total.Store(0)
-	c, view, win, owner, hooks, name := v.capture, v.exportView(), v.window(), v.owner, v.hooks, v.name
+	c, view, win, owner, hooks, name := v.capture, j.view, v.window(), v.owner, v.hooks, v.name
 	var dst string
 	if handoff {
 		dst = v.handoffs.name(hooks.handoffDir, name)
@@ -169,7 +191,23 @@ func (v *View) stopExport() {
 	}
 	v.export.cancel()
 	<-v.export.ended
-	v.export.running = false
+	v.endExport()
+	v.notify("Export cancelled: another capture opened", roleMuted)
+}
+
+// endExport releases what the export held: its selection view, and a filtered view no longer
+// shown.
+func (v *View) endExport() {
+	j := &v.export
+	j.running = false
+	j.cancel()
+	if j.view != v.held {
+		j.view.Release() // a selection view; Release on the capture's own does nothing
+	}
+	if v.held != nil && v.held != v.fview {
+		v.held.Release()
+	}
+	v.held, j.view = nil, nil
 }
 
 // receiveExport says what an export did, in the bar.
@@ -184,8 +222,7 @@ func (v *View) receiveExport() {
 	default:
 		return
 	}
-	j.running = false
-	j.cancel()
+	v.endExport()
 	if j.capture != v.capture {
 		return
 	}
@@ -195,11 +232,9 @@ func (v *View) receiveExport() {
 	}
 	switch {
 	case r.handoff && r.tried != nil:
-		v.notify("Wireshark wasn't found: looked in "+strings.Join(r.tried, ", "), roleWarning)
+		v.notify("Wireshark wasn't found in "+orList(r.tried), roleWarning)
 	case errors.Is(r.err, context.Canceled):
 		v.notify("Export cancelled", roleMuted)
-	case r.err != nil && v.filter != nil && strings.Contains(r.err.Error(), "released"):
-		v.notify("Export stopped: the filter changed", roleWarning)
 	case r.err != nil:
 		v.notify("Export failed: "+strings.TrimPrefix(r.err.Error(), "export: "), roleWarning)
 	case r.dst == "": // the dialog was cancelled
@@ -208,6 +243,14 @@ func (v *View) receiveExport() {
 	default:
 		v.notify(secrets("Exported "+packets+" to "+filepath.Base(r.dst), r.res.Secrets))
 	}
+}
+
+// orList writes a, b or c.
+func orList(s []string) string {
+	if len(s) < 2 {
+		return strings.Join(s, "")
+	}
+	return strings.Join(s[:len(s)-1], ", ") + " or " + s[len(s)-1]
 }
 
 // secrets adds D122(2)'s warning when decryption secrets were copied.
@@ -277,6 +320,9 @@ func (h *handoffs) cleanAtExit() {
 // cleanHandoffDir deletes what earlier runs handed off, skipping a file Wireshark still holds:
 // Windows refuses to delete it (spike S23).
 func cleanHandoffDir(dir string) {
+	if dir == "" {
+		return
+	}
 	ents, err := os.ReadDir(dir)
 	if err != nil {
 		return
