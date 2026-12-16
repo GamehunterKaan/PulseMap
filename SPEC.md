@@ -331,10 +331,13 @@ dir       = "src" | "dst"
 - **Export and hand-off** (D6, D14, D122): "Export shown packets…" (with a selection "Export
   selected packets…") writes the packets that are selected, match the filter and lie in the
   window, in the source's format, to a file chosen in Windows' Save dialog (named
-  `<capture>-export.<ext>`, the overwrite asked). "Open in Wireshark" writes them to
-  `%LOCALAPPDATA%\PulseMap\handoff\` under a new name each time and opens that file in Wireshark,
-  found in App Paths (HKLM, then HKCU), then `%ProgramFiles%\Wireshark`, then PATH, and started
-  with an argument list, unelevated; if it isn't found the bar says where it looked, and nothing
+  `<stem>-export.<ext>`, the overwrite asked). "Open in Wireshark" writes them to
+  `%LOCALAPPDATA%\PulseMap\handoff\` as `pulsemap-handoff-<stem>-<random>.<ext>`, the file made
+  before the export pass, and opens that file in Wireshark, found in App Paths (HKLM, then HKCU),
+  then `%ProgramFiles%\Wireshark`, then PATH, taken only as an absolute path to an existing `.exe`,
+  and started with an argument list, unelevated. The stem is the capture's name without its
+  extension, letters, digits, space, `.`, `_` and `-` kept, anything else `_`, at most 80
+  characters; the extension is the format read (`.pcap` or `.pcapng`), whatever the name says; if it isn't found the bar says where it looked, and nothing
   is written. Both wait for indexing to finish, run one at a time off the frame with "Exporting
   n%" in the bar and "Cancel export", and say the result in the bar for eight seconds ("Exported n
   packets to x", "includes decryption secrets" in the warning colour when the file has them;
@@ -342,7 +345,9 @@ dir       = "src" | "dst"
   was shown when it started: a filter or selection changed meanwhile doesn't change it, and the
   old filter's view is released when it ends. A cancelled or failed export leaves no file, and
   opening another capture cancels it. Hand-off files whose Wireshark has exited are deleted at exit, the rest
-  at the next start, skipping any Wireshark still holds.
+  at the next start once a minute old, skipping any Wireshark still holds; the clean-up deletes
+  only `pulsemap-handoff-` files and `.pulsemap-export-` leftovers, and nothing when the folder is
+  a link or junction. Without an absolute `%LOCALAPPDATA%` there is no hand-off.
 - **Layout persistence** (D17, D68): `layout.json` and `settings.json`, versioned; a bad file gives
   the default and is kept; "Reset layout" restores the default. Named layouts are later.
 - **Keyboard** (D69): F6 moves focus between panes, Ctrl+Tab between tabs; Space, +, −, Home and

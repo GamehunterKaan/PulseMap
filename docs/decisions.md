@@ -884,7 +884,7 @@ fallback if the hand check finds that common.
 
 **D131. Export's result in the bar (track B, provisional, 2026-12-16).** The result shows in the bar for eight seconds in place of the capture's status.
 
-**D132. Hand-off files' names and deletion (track B, provisional, 2026-12-16).** Hand-off files are named `<capture>-<yyyymmdd-hhmmss>-<n>.<ext>`, so a new one never lands on a file Wireshark holds. At exit only files whose Wireshark has exited are deleted (Wireshark may not have opened the others yet); the next start deletes the rest it can. Refines D122(4).
+**D132. Hand-off files' names and deletion (track B, provisional, 2026-12-16).** Hand-off files are named `pulsemap-handoff-<stem>-<random>.<ext>` (changed by the untrusted-input review, #18: a cleaned stem of at most 80 characters, the extension of the format read, and `os.CreateTemp`'s random part, so a new one never lands on a file Wireshark holds or another PulseMap's). At exit only files whose Wireshark has exited are deleted (Wireshark may not have opened the others yet); the next start deletes the rest it can, only its own names, a minute old, and nothing through a link or junction. Refines D122(4).
 
 **D133. An export writes what was shown when it started (track B, provisional, 2026-12-16).** A filter or selection changed meanwhile doesn't change it; the old filter's view is released when it ends.
 

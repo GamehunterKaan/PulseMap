@@ -25,6 +25,7 @@ const pulseTravel = 800 * time.Millisecond
 type player struct {
 	capture   *engine.Capture
 	name      string
+	path      string
 	playhead  time.Duration
 	playing   bool
 	speedIdx  int
@@ -214,7 +215,7 @@ func (v *View) receive() {
 		if v.capture != nil {
 			v.atNote = "" // the note was about the first capture
 		}
-		v.player = player{capture: r.c, name: filepath.Base(r.path), playing: true, speedIdx: v.speedIdx}
+		v.player = player{capture: r.c, name: filepath.Base(r.path), path: r.path, playing: true, speedIdx: v.speedIdx}
 		v.resetShared()
 		v.filterBar.setText("") // a new capture opens unfiltered
 		v.message = ""

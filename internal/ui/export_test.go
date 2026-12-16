@@ -5,6 +5,7 @@ import (
 	"errors"
 	"image"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -173,9 +174,18 @@ func TestOpenInWireshark(t *testing.T) {
 	if _, err := os.Stat(started[1]); err != nil {
 		t.Error("the open Wireshark's file was deleted")
 	}
+	cleanHandoffDir(h.v.hooks.handoffDir) // a start within the minute: perhaps another PulseMap's
+	if _, err := os.Stat(started[1]); err != nil {
+		t.Error("a start deleted a hand-off younger than a minute")
+	}
+	old := time.Now().Add(-2 * handoffGrace)
+	os.Chtimes(started[1], old, old)
 	cleanHandoffDir(h.v.hooks.handoffDir) // the next start
 	if _, err := os.Stat(started[1]); err == nil {
 		t.Error("the next start left the earlier hand-off")
+	}
+	if n := filepath.Base(started[0]); !strings.HasPrefix(n, "pulsemap-handoff-small-") || filepath.Ext(n) != ".pcap" {
+		t.Errorf("hand-off name %q", n)
 	}
 
 	// Not found: where it looked, and nothing written.
@@ -352,5 +362,92 @@ func TestNoExportWhileIndexing(t *testing.T) {
 	h.v.capture.Wait()
 	if !h.v.exportable() {
 		t.Error("not exportable once indexed")
+	}
+}
+
+// Hand-off and export names come from a cleaned capture name and the format read, not the
+// name's own extension (#18, 9).
+func TestExportNames(t *testing.T) {
+	for in, want := range map[string]string{
+		"small.pcap":             "small",
+		"notes.txt:cap.pcap":     "notes.txt_cap",
+		"a&calc&.pcap":           "a_calc_",
+		"evil.cmd":               "evil",
+		"..pcap":                 "capture",
+		"résumé trace.pcapng":    "résumé trace",
+		strings.Repeat("x", 250): strings.Repeat("x", 80),
+	} {
+		if got := exportStem(in); got != want {
+			t.Errorf("%q: %q, want %q", in, got, want)
+		}
+	}
+	dir := t.TempDir()
+	for src, want := range map[string]string{"../../testdata/small.pcap": ".pcap", "../../testdata/small.pcapng": ".pcapng"} {
+		b, err := os.ReadFile(src)
+		if err != nil {
+			t.Fatal(err)
+		}
+		renamed := filepath.Join(dir, "capture.cmd")
+		os.WriteFile(renamed, b, 0o644)
+		if got := captureExt(renamed); got != want {
+			t.Errorf("%s renamed .cmd: %q, want %q", src, got, want)
+		}
+	}
+
+	// A capture named like an alternate data stream hands off under a plain name.
+	h := newHarness(t, DarkPalette, "../../testdata/small.pcapng", image.Pt(1000, 640), 0.5)
+	h.v.name = "notes.txt:cap.cmd"
+	h.v.hooks.handoffDir = t.TempDir()
+	h.v.hooks.findWireshark = func() (string, []string) { return `C:\fake\Wireshark.exe`, nil }
+	var file string
+	h.v.hooks.startWireshark = func(_, f string) (func() error, error) { file = f; return func() error { return nil }, nil }
+	h.run("Open in Wireshark")
+	h.waitExport()
+	if n := filepath.Base(file); !strings.HasPrefix(n, "pulsemap-handoff-notes.txt_cap-") || filepath.Ext(n) != ".pcapng" || packetsIn(t, file) == 0 {
+		t.Fatalf("handed off %q (bar %q)", file, h.v.notice.text)
+	}
+	var asked string
+	h.v.hooks.pickSave = func(_ uintptr, name string) (string, error) { asked = name; return "", nil }
+	h.run("Export shown packets…")
+	h.waitExport()
+	if asked != "notes.txt_cap-export.pcapng" {
+		t.Errorf("the Save dialog offered %q", asked)
+	}
+}
+
+// The clean-up deletes only its own files, a minute old, and nothing through a junction (#18, 8).
+func TestCleanHandoffDir(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "handoff")
+	other := t.TempDir()
+	os.MkdirAll(dir, 0o755)
+	old := time.Now().Add(-2 * handoffGrace)
+	put := func(d, n string, aged bool) string {
+		p := filepath.Join(d, n)
+		os.WriteFile(p, nil, 0o644)
+		if aged {
+			os.Chtimes(p, old, old)
+		}
+		return p
+	}
+	mine := put(dir, "pulsemap-handoff-a-1.pcap", true)
+	leftover := put(dir, ".pulsemap-export-123", true)
+	fresh := put(dir, "pulsemap-handoff-b-2.pcap", false)
+	notes := put(dir, "notes.txt", true)
+	cleanHandoffDir(dir)
+	for p, gone := range map[string]bool{mine: true, leftover: true, fresh: false, notes: false} {
+		if _, err := os.Stat(p); (err != nil) != gone {
+			t.Errorf("%s: gone %v, want %v", filepath.Base(p), err != nil, gone)
+		}
+	}
+
+	// handoff a junction to another folder: nothing there is touched.
+	theirs := put(other, "pulsemap-handoff-c-3.pcap", true)
+	link := filepath.Join(t.TempDir(), "handoff")
+	if out, err := exec.Command("cmd", "/c", "mklink", "/J", link, other).CombinedOutput(); err != nil {
+		t.Skipf("no junction: %v %s", err, out)
+	}
+	cleanHandoffDir(link)
+	if _, err := os.Stat(theirs); err != nil {
+		t.Error("the clean-up deleted through a junction")
 	}
 }

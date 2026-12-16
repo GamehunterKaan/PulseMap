@@ -2,8 +2,10 @@ package ui
 
 import (
 	"context"
+	"encoding/binary"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -11,6 +13,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode"
 
 	"github.com/GamehunterKaan/PulseMap/internal/engine"
 )
@@ -45,8 +48,10 @@ type exportResult struct {
 type handoffs struct {
 	mu    sync.Mutex
 	files map[string]bool // path: Wireshark has exited
-	n     int             // for unique names
 }
+
+// handoffPrefix starts every hand-off file's name: the clean-up deletes nothing else (#18, 8).
+const handoffPrefix = "pulsemap-handoff-"
 
 // exportHooks are what tests replace: the dialog, the finder, the launcher and the folder.
 type exportHooks struct {
@@ -139,15 +144,12 @@ func (v *View) startExport(handoff bool) {
 	j.done, j.ended = make(chan exportResult, 1), make(chan struct{})
 	j.read.Store(0)
 	j.total.Store(0)
-	c, view, win, owner, hooks, name := v.capture, j.view, v.window(), v.owner, v.hooks, v.name
-	var dst string
-	if handoff {
-		dst = v.handoffs.name(hooks.handoffDir, name)
-	}
+	c, view, win, owner, hooks, name, path := v.capture, j.view, v.window(), v.owner, v.hooks, v.name, v.path
 	done, ended, wake := j.done, j.ended, v.redraw
 	go func() {
 		defer close(ended)
-		r := exportResult{handoff: handoff, dst: dst}
+		r := exportResult{handoff: handoff}
+		stem, ext := exportStem(name), captureExt(path)
 		var exe string
 		if handoff {
 			if exe, r.tried = hooks.findWireshark(); exe == "" {
@@ -155,11 +157,18 @@ func (v *View) startExport(handoff bool) {
 				wake()
 				return
 			}
-			r.err = os.MkdirAll(hooks.handoffDir, 0o755)
+			// The file is made now, under a name no other run can take, so a name the folder
+			// refuses fails before the export pass (#18, 9).
+			if r.err = os.MkdirAll(hooks.handoffDir, 0o755); r.err == nil {
+				var f *os.File
+				if f, r.err = os.CreateTemp(hooks.handoffDir, handoffPrefix+stem+"-*"+ext); r.err == nil {
+					r.dst = f.Name()
+					f.Close()
+				}
+			}
 		} else {
-			stem := strings.TrimSuffix(name, filepath.Ext(name))
 			j.picking.Store(true)
-			r.dst, r.err = hooks.pickSave(owner, stem+"-export"+filepath.Ext(name))
+			r.dst, r.err = hooks.pickSave(owner, stem+"-export"+ext)
 			j.picking.Store(false)
 		}
 		if r.err == nil && r.dst != "" {
@@ -168,6 +177,9 @@ func (v *View) startExport(handoff bool) {
 				j.total.Store(total)
 				wake()
 			})
+		}
+		if handoff && r.err != nil && r.dst != "" {
+			os.Remove(r.dst) // the empty file made for it
 		}
 		if handoff && r.err == nil {
 			r.err = v.handoffs.start(hooks, exe, r.dst, wake)
@@ -272,15 +284,36 @@ func (v *View) exportProgress() (float32, bool) {
 	return 0, true
 }
 
-// name is a new hand-off file's path: the capture's name, the time and a count, so it never
-// lands on a file Wireshark still holds.
-func (h *handoffs) name(dir, capture string) string {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	h.n++
-	ext := filepath.Ext(capture)
-	stem := strings.TrimSuffix(capture, ext)
-	return filepath.Join(dir, fmt.Sprintf("%s-%s-%d%s", stem, time.Now().Format("20060102-150405"), h.n, ext))
+// exportStem is the capture's name, without its extension, made safe for a file name (#18, 9):
+// letters, digits, space, '.', '_' and '-' are kept, anything else becomes '_' (a ':' would
+// name an alternate data stream), and it is cut to 80 characters.
+func exportStem(name string) string {
+	stem := []rune(strings.TrimSuffix(name, filepath.Ext(name)))
+	for i, r := range stem {
+		if !unicode.IsLetter(r) && !unicode.IsDigit(r) && !strings.ContainsRune(" ._-", r) {
+			stem[i] = '_'
+		}
+	}
+	s := strings.Trim(string(stem[:min(len(stem), 80)]), " .")
+	if s == "" {
+		return "capture"
+	}
+	return s
+}
+
+// captureExt is the extension for the capture's format, read from its first bytes: an export is
+// in the source's format whatever the source's name says (#18, 9).
+func captureExt(path string) string {
+	f, err := os.Open(path)
+	if err != nil {
+		return ".pcap"
+	}
+	defer f.Close()
+	var magic [4]byte
+	if _, err := io.ReadFull(f, magic[:]); err == nil && binary.BigEndian.Uint32(magic[:]) == 0x0a0d0d0a {
+		return ".pcapng"
+	}
+	return ".pcap"
 }
 
 // start opens file in Wireshark and notes when it exits.
@@ -318,9 +351,14 @@ func (h *handoffs) cleanAtExit() {
 }
 
 // cleanHandoffDir deletes what earlier runs handed off, skipping a file Wireshark still holds:
-// Windows refuses to delete it (spike S23).
+// Windows refuses to delete it (spike S23). Only its own files go (#18, 8): hand-off files and
+// export leftovers, at least a minute old, so another PulseMap's file that Wireshark hasn't
+// opened yet stays; and nothing when the folder is a link or junction to somewhere else.
 func cleanHandoffDir(dir string) {
 	if dir == "" {
+		return
+	}
+	if st, err := os.Lstat(dir); err != nil || !st.IsDir() || st.Mode()&(os.ModeSymlink|os.ModeIrregular) != 0 {
 		return
 	}
 	ents, err := os.ReadDir(dir)
@@ -328,11 +366,18 @@ func cleanHandoffDir(dir string) {
 		return
 	}
 	for _, e := range ents {
-		if !e.IsDir() {
-			os.Remove(filepath.Join(dir, e.Name()))
+		n := e.Name()
+		if !e.Type().IsRegular() || !strings.HasPrefix(n, handoffPrefix) && !strings.HasPrefix(n, ".pulsemap-export-") {
+			continue
+		}
+		if st, err := e.Info(); err == nil && time.Since(st.ModTime()) >= handoffGrace {
+			os.Remove(filepath.Join(dir, n))
 		}
 	}
 }
+
+// handoffGrace is how old a hand-off file must be before a start deletes it.
+const handoffGrace = time.Minute
 
 // notice is a short message in the bar in place of the capture's status, for a while (D122).
 type notice struct {
