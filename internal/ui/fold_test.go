@@ -238,10 +238,10 @@ func TestFoldBusiestFirst(t *testing.T) {
 		room int
 		want []string
 	}{
-		{1, []string{"10.0.0.0/8", "198.51.100.7/32", "fd00::/64"}},
-		{3, []string{"10.0.0.0/8", "198.51.100.7/32", "fd00::/64"}},
-		{4, []string{"10.1.1.0/24", "198.51.100.7/32", "fd00::/64", "10.2.2.0/24"}},
-		{6, []string{"10.1.1.1/32", "10.1.1.2/32", "10.1.1.3/32", "198.51.100.7/32", "fd00::/64", "10.2.2.0/24"}},
+		{1, []string{"10.0.0.0/8", "198.51.100.7/32", "fd00::/120"}},
+		{3, []string{"10.0.0.0/8", "198.51.100.7/32", "fd00::/120"}},
+		{4, []string{"10.1.1.0/24", "198.51.100.7/32", "fd00::/120", "10.2.2.0/24"}},
+		{6, []string{"10.1.1.1/32", "10.1.1.2/32", "10.1.1.3/32", "198.51.100.7/32", "fd00::/120", "10.2.2.0/24"}},
 		{8, []string{"10.1.1.1/32", "10.1.1.2/32", "10.1.1.3/32", "198.51.100.7/32", "fd00::1/128", "fd00::2/128", "10.2.2.0/24"}},
 		{9, []string{"10.1.1.1/32", "10.1.1.2/32", "10.1.1.3/32", "198.51.100.7/32", "fd00::1/128", "fd00::2/128", "10.2.2.1/32", "10.2.2.2/32", "10.2.2.3/32"}},
 	} {
@@ -271,6 +271,61 @@ func TestFoldInclusion(t *testing.T) {
 	}
 	if f := foldTree(nil, nil).cut(10); len(f.nodes) != 0 {
 		t.Fatalf("no endpoints: %v", f.nodes)
+	}
+}
+
+// IPv6 folds byte by byte (D144): a /64 of more than 500 addresses, random or sequential, and a
+// /48 of more than 500 active /64s open at room 500, and no unfold makes more than 256 nodes.
+func TestFoldIPv6ByteByByte(t *testing.T) {
+	r := rand.New(rand.NewPCG(144, 1))
+	addr := func(set func(b *[16]byte)) netip.Addr {
+		b := [16]byte{0x20, 0x01, 0x0d, 0xb8, 7: 1}
+		set(&b)
+		return netip.AddrFrom16(b)
+	}
+	for _, tc := range []struct {
+		name string
+		at   func(i int) netip.Addr
+		top  string
+	}{
+		{"a /64 of random interface IDs", func(int) netip.Addr {
+			return addr(func(b *[16]byte) {
+				for j := 8; j < 16; j++ {
+					b[j] = byte(r.IntN(256))
+				}
+			})
+		}, "2001:db8:0:1::/64"},
+		{"a /64 of ::1 to ::600", func(i int) netip.Addr {
+			return addr(func(b *[16]byte) { b[14], b[15] = byte((i+1)>>8), byte(i+1) })
+		}, "2001:db8:0:1::/112"},
+		{"a /48 of 600 active /64s", func(i int) netip.Addr {
+			return addr(func(b *[16]byte) { b[6], b[7], b[15] = byte(i>>8), byte(i), 1 })
+		}, "2001:db8::/48"},
+	} {
+		var eps []engine.Endpoint
+		var pk []int64
+		for i := range 600 {
+			eps = append(eps, engine.Endpoint{ID: engine.EndpointID(i), Addr: tc.at(i)})
+			pk = append(pk, int64(1+r.IntN(1000)))
+		}
+		o := foldTree(eps, pk)
+		for _, s := range o.steps {
+			if k := len(o.tree[s].kids); k > 256 {
+				t.Errorf("%s: %v unfolds into %d nodes", tc.name, o.tree[s].prefix, k)
+			}
+		}
+		if f := o.cut(1); len(f.nodes) != 1 || f.nodes[0].prefix.String() != tc.top {
+			t.Fatalf("%s: room 1 gives %v, want the one node %s", tc.name, f.nodes, tc.top)
+		}
+		f := o.cut(500)
+		if len(f.nodes) < 2 || len(f.nodes) > 500 {
+			t.Fatalf("%s: room 500 gives %d nodes", tc.name, len(f.nodes))
+		}
+		for _, n := range f.nodes {
+			if !n.parent.IsValid() {
+				t.Fatalf("%s: at room 500 the top node %v is still folded", tc.name, n.prefix)
+			}
+		}
 	}
 }
 

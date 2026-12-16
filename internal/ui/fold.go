@@ -10,7 +10,7 @@ import (
 )
 
 // Subnet folding (#7, D140; spike S24): endpoints fold into subnets on byte boundaries (/8, /16,
-// /24; IPv6 /32, /48, /64) so every endpoint is inside a node the Graph has room for. All start
+// /24; IPv6 /32, /40 … /120, D144) so every endpoint is inside a node the Graph has room for. All start
 // folded at the top boundary; the busiest node unfolds into the next boundary's subnets. A node is
 // named by the narrowest boundary its endpoints share. The unfold order
 // is fixed by the traffic, and room only says how far along it to go, so a folding for more room
@@ -45,12 +45,18 @@ type foldTreeNode struct {
 	kids []int32 // the nodes it unfolds into; none for an endpoint
 }
 
-// foldBounds are the byte boundaries a family folds on, coarsest first, then the address.
+var (
+	foldBounds4 = []int{8, 16, 24, 32}
+	foldBounds6 = []int{32, 40, 48, 56, 64, 72, 80, 88, 96, 104, 112, 120, 128}
+)
+
+// foldBounds are the boundaries a family folds on, coarsest first, then the address: byte by
+// byte, so no unfold makes more than 256 nodes (D144).
 func foldBounds(a netip.Addr) []int {
 	if a.Is4() {
-		return []int{8, 16, 24, 32}
+		return foldBounds4
 	}
-	return []int{32, 48, 64, 128}
+	return foldBounds6
 }
 
 // foldNarrow is the narrowest byte boundary at or below p that still holds every member, so a
