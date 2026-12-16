@@ -648,7 +648,8 @@ folding → #7 (M2); cheaper Graph drawing past 500 endpoints → #6 (M3, D86); 
 report → gopacket/gopacket#187, corrected (D60).
 *Correction (2026-12-16):* acceptance box 1 was ticked on the engine's cache tests alone; the app
 still opens captures with `engine.Open`, in memory, and never through the cache (found by the
-Advisor). M1 is reopened until #11 lands and reopening is checked by hand.
+Advisor). M1 is reopened until #11 lands and reopening is checked by hand. Resolved the same day: #11 (97bc342), checked by hand and in
+the cache folder (results log); M1 closed again.
 
 Round M2-2: M2's tracks and the decisions that block them (the Advisor's list,
 `PulseMap-notes/M2-decisions-ahead.md`).
