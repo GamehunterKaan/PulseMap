@@ -770,8 +770,9 @@ every cell is ASCII from addresses, ports, numbers and fixed names; a column sho
 a capture (names, M3 or later) bounds it then.
 *The price:* a bigger Flows pane drops frames while paging fast: S21's table of 40 rows × 8
 columns of IPv6 took 16–17.5 ms a frame, worst 21 ms, so PageUp/PageDown held or a fast thumb
-drag over IPv6 rows runs below 60 fps once the pane is that large or E2's three columns join;
-S21b's paging case is rerun when they do and this price updated.
+drag over IPv6 rows runs below 60 fps once the pane is that large. With E2's columns joined (nine
+columns, 2026-12-16), S21b's paging in the default layout's 24 rows stays within the bar: median
+7.6–8.1 ms, worst 10.6–13.8 ms on net-large and all-IPv6, one pass at 16.3 ms.
 Cells lose kerning (none found on the table's text). Exceeding SPEC's 16.7 ms is the product
 owner's to accept: for the next review round.
 

@@ -38,14 +38,22 @@ const (
 	flowB
 	flowPackets
 	flowBytes
+	flowFromA    // packets sent by the flow's A
+	flowFromB    // packets sent by its B
+	flowFirst    // its first packet, as a capture offset, over the whole capture (D124)
+	flowDuration // from its first packet to its last, over the whole capture (D124)
 )
 
 var flowColumns = []column{
-	flowProto:   {title: "Protocol", width: 72},
-	flowA:       {title: "A", width: 250},
-	flowB:       {title: "B", width: 250},
-	flowPackets: {title: "Packets", width: 96, right: true},
-	flowBytes:   {title: "Bytes", width: 96, right: true},
+	flowProto:    {title: "Protocol", width: 72},
+	flowA:        {title: "A", width: 250},
+	flowB:        {title: "B", width: 250},
+	flowPackets:  {title: "Packets", width: 96, right: true},
+	flowBytes:    {title: "Bytes", width: 96, right: true},
+	flowFromA:    {title: "A→B", width: 80, right: true},
+	flowFromB:    {title: "B→A", width: 80, right: true},
+	flowFirst:    {title: "First seen", width: 96, right: true},
+	flowDuration: {title: "Duration", width: 96, right: true},
 }
 
 // Flows is the Flows pane.
@@ -156,6 +164,14 @@ func (p *Flows) cell(r, col int) string {
 		return strconv.FormatInt(fa.Packets, 10)
 	case flowBytes:
 		return sizeText(fa.Bytes)
+	case flowFromA:
+		return strconv.FormatInt(fa.FromA.Packets, 10)
+	case flowFromB:
+		return strconv.FormatInt(fa.FromB.Packets, 10)
+	case flowFirst:
+		return formatOffset(fa.First)
+	case flowDuration:
+		return formatOffset(fa.Last - fa.First)
 	}
 	return ""
 }
@@ -253,6 +269,14 @@ func sortFlows(fa []engine.FlowActivity, flows []engine.Flow, eps []engine.Endpo
 			key[i] = uint64(a.Packets)
 		case flowBytes:
 			key[i] = uint64(a.Bytes)
+		case flowFromA:
+			key[i] = uint64(a.FromA.Packets)
+		case flowFromB:
+			key[i] = uint64(a.FromB.Packets)
+		case flowFirst:
+			key[i] = uint64(a.First)
+		case flowDuration:
+			key[i] = uint64(a.Last - a.First)
 		}
 		if desc {
 			key[i] = ^key[i]
@@ -319,12 +343,13 @@ func (p *Flows) copyRows() {
 	out, wake := p.copied, p.wake
 	go func() {
 		var b strings.Builder
-		b.WriteString("Protocol\tA\tB\tPackets\tBytes\n")
+		b.WriteString("Protocol\tA\tB\tPackets\tBytes\tA→B packets\tB→A packets\tFirst seen (s)\tDuration (s)\n")
 		for _, r := range rows {
 			fa := o.totals.flows[o.order[r]]
 			f := flows[fa.Flow]
-			fmt.Fprintf(&b, "%s\t%s\t%s\t%d\t%d\n", protoName[f.Proto], addrPort(eps[f.A].Addr.String(), f.APort),
-				addrPort(eps[f.B].Addr.String(), f.BPort), fa.Packets, fa.Bytes)
+			fmt.Fprintf(&b, "%s\t%s\t%s\t%d\t%d\t%d\t%d\t%.9f\t%.9f\n", protoName[f.Proto], addrPort(eps[f.A].Addr.String(), f.APort),
+				addrPort(eps[f.B].Addr.String(), f.BPort), fa.Packets, fa.Bytes, fa.FromA.Packets, fa.FromB.Packets,
+				fa.First.Seconds(), (fa.Last - fa.First).Seconds())
 		}
 		select {
 		case out <- b.String():

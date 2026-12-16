@@ -442,8 +442,10 @@ dir       = "src" | "dst"
 - **Flows pane in M2** (D89(6), S21, D110): every flow with packets in the window and filter, from
   the shared count, in a table that draws only the rows in view. Columns: protocol, A, B
   (address:port, IPv6 in brackets, the address alone without ports), packets and bytes in the
-  window; packets each way, first seen and duration join when the engine's activity query gives
-  them (E2, D124). In detail:
+  window, packets each way in the window (A→B is what the flow's A, which sent its first packet,
+  sent), and first seen (a capture offset) and duration (first packet to last), both over the
+  whole capture, not limited by the window or filter (D124). A copy gives first seen and duration
+  in seconds. In detail:
   - Sorted by packets, most first; a header click sorts by that column (numbers most first,
     text A to Z), a second click turns it round; ties go by flow ID; addresses sort by address,
     then port. Each sort runs off the frame (about 0.7 s at the 3.1M-flow cap, S21) while the

@@ -3,6 +3,7 @@ package ui
 import (
 	"cmp"
 	"image"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -72,6 +73,14 @@ func flowCompare(p *Flows, col int, a, b engine.FlowActivity) int {
 		return cmp.Or(p.eps[fa.B].Addr.Compare(p.eps[fb.B].Addr), cmp.Compare(fa.BPort, fb.BPort))
 	case flowPackets:
 		return cmp.Compare(a.Packets, b.Packets)
+	case flowFromA:
+		return cmp.Compare(a.FromA.Packets, b.FromA.Packets)
+	case flowFromB:
+		return cmp.Compare(a.FromB.Packets, b.FromB.Packets)
+	case flowFirst:
+		return cmp.Compare(a.First, b.First)
+	case flowDuration:
+		return cmp.Compare(a.Last-a.First, b.Last-b.First)
 	}
 	return cmp.Compare(a.Bytes, b.Bytes)
 }
@@ -114,6 +123,29 @@ func TestFlowsListsEveryFlow(t *testing.T) {
 	if c := p.cell(0, flowA); c == "" || p.cell(0, flowProto) == "" {
 		t.Fatalf("row 0: %q", c)
 	}
+	// Packets each way add up and match the engine's; first seen and duration are the flow's
+	// over the whole capture (D124).
+	byID := map[engine.FlowID]engine.FlowActivity{}
+	for _, fa := range want {
+		byID[fa.Flow] = fa
+	}
+	lopsided := false
+	for r := range p.shown.order {
+		got, w := p.row(r), byID[p.row(r).Flow]
+		if got.FromA.Packets+got.FromB.Packets != got.Packets || got.FromA != w.FromA || got.FromB != w.FromB ||
+			got.First != w.First || got.Last != w.Last || got.First > got.Last || got.Last >= h.v.capture.Span().End {
+			t.Fatalf("row %d: %+v, engine %+v", r, got, w)
+		}
+		lopsided = lopsided || got.FromA.Packets != got.FromB.Packets
+	}
+	if !lopsided {
+		t.Fatal("no flow sends more one way than the other: the columns could be swapped unseen")
+	}
+	r := 0
+	if p.cell(r, flowFromA) != strconv.FormatInt(p.row(r).FromA.Packets, 10) || p.cell(r, flowFirst) != formatOffset(p.row(r).First) ||
+		p.cell(r, flowDuration) != formatOffset(p.row(r).Last-p.row(r).First) {
+		t.Fatalf("row 0's cells: %q %q %q", p.cell(r, flowFromA), p.cell(r, flowFirst), p.cell(r, flowDuration))
+	}
 }
 
 // A header click sorts by that column; a second click turns it round. Every column sorts.
@@ -140,7 +172,7 @@ func TestFlowsSort(t *testing.T) {
 // A click selects a flow, Ctrl+click adds or removes, Shift+click takes a range, a click on
 // empty space clears (D89(1)); the selected rows and their conversations are highlighted (D89(3)).
 func TestFlowsClickSelects(t *testing.T) {
-	h, p := openFlows(t, DarkPalette, image.Pt(1000, 900))
+	h, p := openFlows(t, DarkPalette, image.Pt(1280, 900)) // the columns take 1,076 dp
 	h.click(rowAt(t, h, p, 1, flowA), 0)
 	f1 := uint32(p.row(1).Flow)
 	if h.v.sel.kind != selFlows || h.v.sel.count() != 1 || !h.v.sel.has(selFlows, f1) {
@@ -197,7 +229,7 @@ func TestFlowsKeyboard(t *testing.T) {
 		}
 	}
 	lines := strings.Split(strings.TrimSuffix(text, "\n"), "\n")
-	if len(lines) != 4 || lines[0] != "Protocol\tA\tB\tPackets\tBytes" || !strings.HasPrefix(lines[1], p.cell(3, flowProto)+"\t"+p.cell(3, flowA)+"\t") {
+	if len(lines) != 4 || lines[0] != "Protocol\tA\tB\tPackets\tBytes\tA→B packets\tB→A packets\tFirst seen (s)\tDuration (s)" || strings.Count(lines[1], "\t") != 8 || !strings.HasPrefix(lines[1], p.cell(3, flowProto)+"\t"+p.cell(3, flowA)+"\t") {
 		t.Fatalf("copied %q", text)
 	}
 	h.press(key.NamePageDown, 0)
@@ -255,7 +287,7 @@ func TestRenderFlows(t *testing.T) {
 	for _, pal := range []Palette{DarkPalette, LightPalette} {
 		t.Run(pal.Name, func(t *testing.T) {
 			// The Flows pane in the main stack, where it has room.
-			h := newHarness(t, pal, "../../testdata/small.pcap", image.Pt(1000, 640), 0.5)
+			h := newHarness(t, pal, "../../testdata/small.pcap", image.Pt(1280, 640), 0.5)
 			h.v.dock.Move(PaneFlows, h.v.dock.Root.stackOf(PaneGraph), ZoneCentre)
 			h.frame()
 			h.frame()
