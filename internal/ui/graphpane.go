@@ -42,8 +42,9 @@ func (p graphPane) commands() []command {
 		{title: "Pan right (Graph)", keys: []key.Filter{{Name: key.NameRightArrow}}, run: func() { g.pan(0.1, 0) }, focused: true},
 		{title: "Pan up (Graph)", keys: []key.Filter{{Name: key.NameUpArrow}}, run: func() { g.pan(0, -0.1) }, focused: true},
 		{title: "Pan down (Graph)", keys: []key.Filter{{Name: key.NameDownArrow}}, run: func() { g.pan(0, 0.1) }, focused: true},
-		{title: "Zoom in (Graph)", keys: []key.Filter{{Name: "+", Required: ctrl, Optional: key.ModShift}, {Name: "=", Required: ctrl, Optional: key.ModShift}}, run: func() { g.zoom(+1) }},
-		{title: "Zoom out (Graph)", keys: []key.Filter{{Name: "-", Required: ctrl}}, run: func() { g.zoom(-1) }},
-		{title: "Fit to view (Graph)", keys: []key.Filter{{Name: "0", Required: ctrl}}, run: g.fit},
+		// Ctrl+=, Ctrl+− and Ctrl+0 act on the focused pane, Graph or Timeline (D125).
+		{title: "Zoom in (Graph)", keys: []key.Filter{{Name: "+", Required: ctrl, Optional: key.ModShift}, {Name: "=", Required: ctrl, Optional: key.ModShift}}, run: func() { g.zoom(+1) }, focused: true},
+		{title: "Zoom out (Graph)", keys: []key.Filter{{Name: "-", Required: ctrl}}, run: func() { g.zoom(-1) }, focused: true},
+		{title: "Fit to view (Graph)", keys: []key.Filter{{Name: "0", Required: ctrl}}, run: g.fit, focused: true},
 	}
 }

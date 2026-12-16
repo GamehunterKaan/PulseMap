@@ -301,6 +301,7 @@ func (v *View) Frame(gtx layout.Context) layout.Dimensions {
 		v.shortcuts(gtx, v.filterBar.typing(gtx))
 	}
 	v.advance(gtx.Now)
+	v.followPlayhead()
 	if at := v.refreshShared(gtx.Now); !at.IsZero() {
 		gtx.Execute(op.InvalidateCmd{At: at})
 	}

@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"math"
 	"math/bits"
 	"sort"
 	"time"
@@ -78,6 +79,34 @@ func (s *shared) setWindow(w engine.Window) {
 		return
 	}
 	s.win, s.zoomed = w, true
+}
+
+// placeWindow sets a window of the given width starting near start, moved as little as needed
+// to lie inside the capture.
+func (s *shared) placeWindow(start, width time.Duration) {
+	if s.capture == nil {
+		return
+	}
+	span := s.capture.Span()
+	width = min(width, span.End-span.Start)
+	start = min(max(start, span.Start), span.End-width)
+	s.setWindow(engine.Window{Start: start, End: start + width})
+}
+
+// followPlayhead keeps the playhead in a narrowed window: playing past its end pages it forward
+// by its own width, and a seek outside it moves it by whole widths to contain the playhead
+// (S4.4, as prototyped in S27).
+func (s *shared) followPlayhead() {
+	if !s.zoomed || s.capture == nil {
+		return
+	}
+	w := s.win
+	width := w.End - w.Start
+	if s.playhead >= w.Start && s.playhead < w.End || width <= 0 {
+		return
+	}
+	k := int64(math.Floor(float64(s.playhead-w.Start) / float64(width)))
+	s.placeWindow(w.Start+time.Duration(k)*width, width)
 }
 
 // wholeCapture shows the whole capture again.

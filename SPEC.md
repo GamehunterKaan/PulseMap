@@ -265,7 +265,13 @@ dir       = "src" | "dst"
   - **Graph**: endpoints and conversations, with pulses following the playhead.
   - **Matrix**: endpoint × endpoint activity.
   - **Lanes**: conversations over time, one row each.
-  - **Timeline**: activity over the whole capture and the playhead; seek by click or drag.
+  - **Timeline** (D125): the window's activity and the playhead, seek by click or drag; a 16 dp
+    strip above shows the whole capture with the window as a framed bar. The wheel zooms about
+    the pointer, Shift+wheel scrolls a tenth of the window per notch; on the strip, dragging the
+    bar moves the window, dragging its edges resizes it, a press outside centres it there, a
+    double-click shows the whole capture ("Show whole capture", Ctrl+0 with the Timeline
+    focused). Playing past the window's end pages it forward by its width; a seek outside moves
+    it to contain the playhead; while it is the whole capture it grows with indexing.
   - **Flows**: a sortable table of flows.
   - **Details**: whatever is selected.
 - **Selection and filter** are shared by every pane. Each pane kind registers its drawing and
@@ -350,9 +356,10 @@ dir       = "src" | "dst"
   Ctrl+Tab / Ctrl+Shift+Tab switch tabs in the focused pane's stack. Window-wide: Space play or
   pause, + and − speed, Home and End, Ctrl+O, Ctrl+F the filter field, Ctrl+Shift+P, Ctrl+W close
   the focused pane, Escape clear the selection.
-  The arrows belong to the focused pane: in the Timeline ← and → step a twentieth of the capture;
-  in the Graph the four arrows pan a tenth of the pane. While the Graph is open, Ctrl+= (or
-  Ctrl++) and Ctrl+− zoom about the pane's centre and Ctrl+0 fits to view.
+  The arrows belong to the focused pane: in the Timeline ← and → step a twentieth of the window;
+  in the Graph the four arrows pan a tenth of the pane. Ctrl+= (or Ctrl++), Ctrl+− and Ctrl+0 act
+  on the focused pane (D125): the Graph zooms about its centre and fits to view; the Timeline
+  zooms the window about its middle and shows the whole capture.
   A shortcut listens only while its command is available, so a key a pane doesn't want stays free.
   Docking by keyboard is in the command list: "Move pane left/right/up/down" (into the nearest
   stack on that side, else a new stack split off that side), "Move pane to next stack", "Grow
