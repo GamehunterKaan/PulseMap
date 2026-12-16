@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"context"
 	"math"
 	"math/bits"
 	"sort"
@@ -307,29 +308,40 @@ type scanner struct {
 	since   time.Time
 	at      time.Time // when the last count started
 	still   bool      // tests: count on the frame goroutine, at once
+
+	// The running count: what it is for, and how to stop it once a new window or filter settles.
+	runWin    engine.Window
+	runFilter *engine.Filter
+	cancel    context.CancelFunc
 }
 
 // refreshShared takes a finished count and starts the next one when the window, filter, index
 // or selection has moved on. It returns when to look again while a change is settling.
 func (s *shared) refreshShared(now time.Time) (again time.Time) {
+	win := s.window()
+	if win != s.scan.asked || s.filter != s.scan.filter {
+		s.scan.asked, s.scan.filter, s.scan.since = win, s.filter, now
+	}
 	if s.scan.running {
 		select {
 		case d := <-s.scan.out:
 			s.scan.running = false
-			if d.totals.filter == s.filter {
-				s.derived = d // a count for a replaced filter is dropped: its view was released
+			s.scan.cancel()
+			if d != nil && d.totals.filter == s.filter {
+				s.derived = d // a cancelled count, or one for a replaced filter, is dropped
 			}
 		default:
+			// A new window or filter, once settled, stops a count of the old one (E2 item 2).
+			moved := s.zoomed && s.scan.runWin != win || s.scan.runFilter != s.filter
+			if moved && now.Sub(s.scan.since) >= scanSettle {
+				s.scan.cancel()
+			}
 			return time.Time{}
 		}
 	}
 	view := s.view()
 	if view == nil {
 		return time.Time{}
-	}
-	win := s.window()
-	if win != s.scan.asked || s.filter != s.scan.filter {
-		s.scan.asked, s.scan.filter, s.scan.since = win, s.filter, now
 	}
 	changes, done := view.Changes(), view.Progress().Done
 	d := s.derived
@@ -352,7 +364,7 @@ func (s *shared) refreshShared(now time.Time) (again time.Time) {
 			return time.Time{}
 		}
 	}
-	in := deriveIn{c: s.capture, view: view, window: win, filter: s.filter, changes: changes, done: done,
+	in := deriveIn{ctx: context.Background(), c: s.capture, view: view, window: win, filter: s.filter, changes: changes, done: done,
 		kind: s.sel.kind, ids: s.sel.ids.clone(), selGen: s.sel.gen}
 	if !rescan {
 		in.totals = d.totals // only the selection changed: no new scan
@@ -365,6 +377,8 @@ func (s *shared) refreshShared(now time.Time) (again time.Time) {
 		s.scan.at = now
 	}
 	s.scan.running = true
+	s.scan.runWin, s.scan.runFilter = win, s.filter
+	in.ctx, s.scan.cancel = context.WithCancel(context.Background())
 	out, wake := s.scan.out, s.wake
 	go func() {
 		out <- derive(in)
@@ -378,12 +392,16 @@ func (s *shared) refreshShared(now time.Time) (again time.Time) {
 // resetShared forgets the previous capture's filter, window, selection and counts; a count still
 // running finishes on its own and is dropped.
 func (s *shared) resetShared() {
+	if s.scan.running {
+		s.scan.cancel()
+	}
 	s.filter, s.fview, s.zoomed, s.derived = nil, nil, false, nil
 	s.sel = selection{gen: s.sel.gen + 1}
 	s.scan = scanner{out: make(chan *derived, 1), still: s.scan.still}
 }
 
 type deriveIn struct {
+	ctx     context.Context // a cancelled count returns nil
 	c       *engine.Capture
 	view    *engine.View
 	window  engine.Window
@@ -401,7 +419,9 @@ type deriveIn struct {
 func derive(in deriveIn) *derived {
 	t := in.totals
 	if t == nil {
-		t = countWindow(in)
+		if t = countWindow(in); t == nil {
+			return nil
+		}
 	}
 	d := &derived{totals: t, selGen: in.selGen}
 	if in.kind == selNone {
@@ -435,7 +455,9 @@ func derive(in deriveIn) *derived {
 // countWindow scans the window once and sums its flows by conversation and endpoint.
 func countWindow(in deriveIn) *windowTotals {
 	t := &windowTotals{window: in.window, filter: in.filter, changes: in.changes, done: in.done}
-	t.flows = in.view.FlowActivity(in.window)
+	if t.flows = in.view.FlowActivityCtx(in.ctx, in.window); in.ctx.Err() != nil {
+		return nil
+	}
 	flows, convs := in.c.Flows(), in.c.Conversations()
 	conv := make([][2]engine.Bucket, len(convs)) // 0: sent by the conversation's A
 	ep := make([]engine.Bucket, len(in.c.Endpoints()))

@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"context"
 	"image"
 	"testing"
 	"time"
@@ -240,7 +241,7 @@ func TestSharedCountSettles(t *testing.T) {
 		t.Fatal("a selection change rescanned, or wasn't worked out")
 	}
 	// A count made from tables read after the capture closed (empty) doesn't fail.
-	in := deriveIn{c: s.capture, view: s.view(), window: w, kind: selEndpoints, ids: s.sel.ids.clone(), selGen: s.sel.gen}
+	in := deriveIn{ctx: context.Background(), c: s.capture, view: s.view(), window: w, kind: selEndpoints, ids: s.sel.ids.clone(), selGen: s.sel.gen}
 	s.capture.Close()
 	derive(in)
 	in.totals = tot
@@ -284,11 +285,42 @@ func TestSharedDropsStaleCount(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s.scan.running = true
+	s.scan.running, s.scan.cancel = true, func() {}
 	s.scan.out <- &derived{totals: &windowTotals{filter: f}}
 	s.scan.still = false // no new count on the frame goroutine
 	s.refreshShared(time.Now())
 	if s.derived != before {
 		t.Fatal("a count for another filter replaced the shown one")
+	}
+}
+
+// A running count of an old filter is cancelled once the new one has settled, and dropped.
+func TestSharedCancelsStaleCount(t *testing.T) {
+	h := newHarness(t, DarkPalette, "../../testdata/small.pcap", image.Pt(800, 500), 0.5)
+	s := &h.v.shared
+	before := s.derived
+	cancelled := false
+	s.scan.running, s.scan.cancel = true, func() { cancelled = true }
+	s.scan.runWin, s.scan.runFilter = s.window(), nil
+	f, err := engine.ParseFilter("udp")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.setFilter(f)
+	now := time.Now()
+	s.refreshShared(now) // sees the new filter
+	s.refreshShared(now.Add(scanSettle / 2))
+	if cancelled {
+		t.Fatal("cancelled before the filter settled")
+	}
+	s.refreshShared(now.Add(scanSettle))
+	if !cancelled {
+		t.Fatal("the old filter's count wasn't cancelled once the new one settled")
+	}
+	s.scan.out <- nil // what a cancelled count sends
+	s.scan.still = false
+	s.refreshShared(now.Add(scanSettle))
+	if s.derived != before || s.scan.running && s.scan.runFilter != f {
+		t.Fatal("a cancelled count replaced the shown one")
 	}
 }
