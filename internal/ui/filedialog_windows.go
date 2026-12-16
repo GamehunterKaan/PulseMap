@@ -2,19 +2,22 @@ package ui
 
 import (
 	"errors"
+	"path/filepath"
 	"runtime"
 	"strconv"
+	"strings"
 	"syscall"
 	"unicode/utf16"
 	"unsafe"
 )
 
-// The Windows open-file dialog through the standard library's syscall (D59, spike S18): no cgo
+// The Windows open and save dialogs through the standard library's syscall (D59, spike S18): no cgo
 // and no new module.
 
 var (
 	comdlg32             = syscall.NewLazyDLL("comdlg32.dll")
 	getOpenFileNameW     = comdlg32.NewProc("GetOpenFileNameW")
+	getSaveFileNameW     = comdlg32.NewProc("GetSaveFileNameW")
 	commDlgExtendedError = comdlg32.NewProc("CommDlgExtendedError")
 )
 
@@ -46,10 +49,11 @@ type openFileNameW struct {
 }
 
 const (
-	ofnNoChangeDir   = 0x8
-	ofnPathMustExist = 0x800
-	ofnFileMustExist = 0x1000
-	ofnExplorer      = 0x80000
+	ofnOverwritePrompt = 0x2
+	ofnNoChangeDir     = 0x8
+	ofnPathMustExist   = 0x800
+	ofnFileMustExist   = 0x1000
+	ofnExplorer        = 0x80000
 )
 
 // utf16z encodes s with a terminating NUL; unlike syscall.UTF16FromString, s may hold NULs,
@@ -74,6 +78,37 @@ func pickCapture(owner uintptr) (string, error) {
 	}
 	ofn.lStructSize = uint32(unsafe.Sizeof(ofn))
 	if r, _, _ := getOpenFileNameW.Call(uintptr(unsafe.Pointer(&ofn))); r == 0 {
+		if code, _, _ := commDlgExtendedError.Call(); code != 0 {
+			return "", errors.New("the file dialog failed (code " + strconv.Itoa(int(code)) + ")")
+		}
+		return "", nil
+	}
+	return syscall.UTF16ToString(buf), nil
+}
+
+// pickSave shows the save dialog for an export (D122(1)), owned by owner, starting at name; the
+// file keeps name's extension, the source's format. It returns "" if the user cancels. Call it
+// off the frame goroutine.
+func pickSave(owner uintptr, name string) (string, error) {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	ext := strings.TrimPrefix(filepath.Ext(name), ".")
+	filter := utf16z("Capture (*." + ext + ")\x00*." + ext + "\x00All files (*.*)\x00*.*\x00")
+	title := utf16z("Export packets")
+	defExt := utf16z(ext)
+	buf := make([]uint16, 32768)
+	copy(buf[:len(buf)-1], utf16.Encode([]rune(name)))
+	ofn := openFileNameW{
+		hwndOwner:   owner,
+		lpstrFilter: &filter[0],
+		lpstrFile:   &buf[0],
+		nMaxFile:    uint32(len(buf)),
+		lpstrTitle:  &title[0],
+		lpstrDefExt: &defExt[0],
+		flags:       ofnOverwritePrompt | ofnPathMustExist | ofnExplorer | ofnNoChangeDir,
+	}
+	ofn.lStructSize = uint32(unsafe.Sizeof(ofn))
+	if r, _, _ := getSaveFileNameW.Call(uintptr(unsafe.Pointer(&ofn))); r == 0 {
 		if code, _, _ := commDlgExtendedError.Call(); code != 0 {
 			return "", errors.New("the file dialog failed (code " + strconv.Itoa(int(code)) + ")")
 		}

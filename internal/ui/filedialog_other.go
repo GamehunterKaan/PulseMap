@@ -8,3 +8,8 @@ import "errors"
 func pickCapture(uintptr) (string, error) {
 	return "", errors.New("no file dialog on this platform")
 }
+
+// pickSave has no dialog outside Windows (D5).
+func pickSave(uintptr, string) (string, error) {
+	return "", errors.New("no file dialog on this platform")
+}

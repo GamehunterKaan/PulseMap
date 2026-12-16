@@ -43,7 +43,7 @@ func (p *Details) line(label string) (detailLine, bool) {
 
 func (p *Details) items() (out []detailLine) {
 	for _, l := range p.doc.lines {
-		if l.item() {
+		if l.kind != selNone {
 			out = append(out, l)
 		}
 	}

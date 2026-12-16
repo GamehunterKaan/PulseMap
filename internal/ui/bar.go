@@ -122,6 +122,8 @@ func (b *bar) Layout(gtx layout.Context, th *Theme, v *View) int {
 			frac = float32(p.BytesRead) / float32(p.TotalBytes)
 		}
 		children = append(children, gap, text(fmt.Sprintf("Filtering %d%%", int(frac*100)), roleMuted))
+	} else if f, ok := v.exportProgress(); ok {
+		children = append(children, gap, text(fmt.Sprintf("Exporting %d%%", int(f*100)), roleMuted))
 	} else if n, ok := v.matched(); ok && n == 0 {
 		children = append(children, gap, text("0 packets match", roleWarning)) // the bar is full: only the surprise
 	}
@@ -157,6 +159,9 @@ func (b *bar) Layout(gtx layout.Context, th *Theme, v *View) int {
 // status is the bar's description of the capture, or the last error, with the index cache's
 // note after it.
 func (v *View) status() (string, colorRole) {
+	if v.notice.text != "" {
+		return v.notice.text, v.notice.role
+	}
 	s, role := v.captureStatus()
 	if v.atNote != "" && v.message == "" && v.opening == "" && v.capture != nil {
 		s, role = s+" · "+v.atNote, roleWarning

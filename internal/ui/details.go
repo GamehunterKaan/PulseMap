@@ -33,7 +33,8 @@ import (
 
 func init() {
 	registerPane(PaneDetails, func(v *View) pane {
-		p := &Details{s: &v.shared, wake: v.redraw, focused: func() bool { return v.hasFocus(PaneDetails) }}
+		p := &Details{s: &v.shared, wake: v.redraw, focused: func() bool { return v.hasFocus(PaneDetails) },
+			handoff: func() { v.startExport(true) }}
 		p.reset()
 		return p
 	})
@@ -63,9 +64,10 @@ type detailLine struct {
 	head        bool
 	kind        selKind // selNone: not an item
 	id          uint32
+	handoff     bool // the closing "Open in Wireshark" (D121(3))
 }
 
-func (l detailLine) item() bool { return l.kind != selNone }
+func (l detailLine) item() bool { return l.kind != selNone || l.handoff }
 
 // detailsDoc is one summary and what it was made from.
 type detailsDoc struct {
@@ -79,6 +81,7 @@ type Details struct {
 	s       *shared
 	wake    func()
 	focused func() bool
+	handoff func() // opens what Details describes in Wireshark
 
 	doc      detailsDoc
 	building bool
@@ -91,7 +94,7 @@ type Details struct {
 }
 
 func (p *Details) reset() {
-	*p = Details{s: p.s, wake: p.wake, focused: p.focused, cursor: -1, built: make(chan detailsDoc, 1)}
+	*p = Details{s: p.s, wake: p.wake, focused: p.focused, handoff: p.handoff, cursor: -1, built: make(chan detailsDoc, 1)}
 }
 
 func (p *Details) stop() {}
@@ -205,6 +208,10 @@ func (p *Details) events(gtx layout.Context, rh int) {
 // pick selects line i's item alone, or with toggle adds or removes it (D89(1)).
 func (p *Details) pick(i int, toggle bool) {
 	l := p.doc.lines[i]
+	if l.handoff {
+		p.handoff()
+		return
+	}
 	if toggle {
 		p.s.toggleSelected(l.kind, l.id)
 	} else {
@@ -444,6 +451,9 @@ func buildDetails(in detailsIn) []detailLine {
 	default:
 		d.several(ids)
 	}
+	// Packets are Wireshark's (D6, D121(3)): the selection's, or what is shown.
+	d.head("Packets")
+	d.lines = append(d.lines, detailLine{text: "Open in Wireshark", handoff: true})
 	return d.lines
 }
 

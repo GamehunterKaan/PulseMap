@@ -314,7 +314,8 @@ dir       = "src" | "dst"
     conversation between two selected endpoints counted once), how many have no packets in the
     window and filter, and the ten busiest. Listed ends, conversations and flows are items: a click
     or Enter selects one, Ctrl+click or Ctrl+Enter adds or removes it, ↑ ↓ move between them, Ctrl+C
-    copies the pane as text. An endpoint's first and last seen are later.
+    copies the pane as text. It ends with "Open in Wireshark". An endpoint's first and last seen
+    are later.
 - **Times** (D121(1)): the bar and the Timeline's axis show offsets since the first packet
   (m:ss.mmm, h:mm:ss past an hour); Details and hover text show the offset and the clock time in
   local time with its UTC offset ("0:12.345 · 14:02:23.801 +03:00"; a date where a moment stands
@@ -325,8 +326,19 @@ dir       = "src" | "dst"
   still for 250 ms, are shared state every pane reads (D89, E2.3a). Escape clears the selection.
   A pane's own text field pauses the window's shortcuts while it has the caret, as the filter
   field does (only Ctrl chords and F6 work).
-- **Hand-off** (D6, D14): "Export selection as pcap"; "Open selection in Wireshark" when Wireshark
-  is installed.
+- **Export and hand-off** (D6, D14, D122): "Export shown packets…" (with a selection "Export
+  selected packets…") writes the packets that are selected, match the filter and lie in the
+  window, in the source's format, to a file chosen in Windows' Save dialog (named
+  `<capture>-export.<ext>`, the overwrite asked). "Open in Wireshark" writes them to
+  `%LOCALAPPDATA%\PulseMap\handoff\` under a new name each time and opens that file in Wireshark,
+  found in App Paths (HKLM, then HKCU), then `%ProgramFiles%\Wireshark`, then PATH, and started
+  with an argument list, unelevated; if it isn't found the bar says where it looked, and nothing
+  is written. Both wait for indexing to finish, run one at a time off the frame with "Exporting
+  n%" in the bar and "Cancel export", and say the result in the bar for eight seconds ("Exported n
+  packets to x", "includes decryption secrets" in the warning colour when the file has them). A
+  filter changed meanwhile stops the export ("Export stopped: the filter changed"); the engine
+  leaves no file behind. Hand-off files whose Wireshark has exited are deleted at exit, the rest
+  at the next start, skipping any Wireshark still holds.
 - **Layout persistence** (D17, D68): `layout.json` and `settings.json`, versioned; a bad file gives
   the default and is kept; "Reset layout" restores the default. Named layouts are later.
 - **Keyboard** (D69): F6 moves focus between panes, Ctrl+Tab between tabs; Space, +, −, Home and

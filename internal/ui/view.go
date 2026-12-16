@@ -98,6 +98,11 @@ type View struct {
 	th      *Theme
 	shared         // the capture, playback, filter, window, selection and window totals (shared.go)
 	message string // the last error, shown in the bar until the next capture opens
+	notice  notice // a passing message in the bar, such as an export's result
+
+	export   exportJob   // export.go
+	handoffs handoffs    //
+	hooks    exportHooks // what tests replace
 
 	dock      *Dock
 	dockUI    dockUI
@@ -152,6 +157,7 @@ type openResult struct {
 func NewView(th *Theme) *View {
 	v := &View{th: th, dock: newDock(), prefs: prefs{settings: defaultSettings()}, opened: make(chan openResult, 1), picked: make(chan pickResult, 1), cleared: make(chan error, 1)}
 	v.speedIdx = 2
+	v.hooks = defaultExportHooks()
 	v.resetShared()
 	v.makePanes()
 	v.commands = v.buildCommands()
@@ -202,6 +208,7 @@ func (v *View) receive() {
 			return
 		}
 		if v.capture != nil {
+			v.stopExport() // it reads the capture
 			v.capture.Close()
 		}
 		if v.capture != nil {
@@ -304,6 +311,17 @@ func (v *View) setTheme(t string) {
 // Frame handles input, advances the playhead and draws the window.
 func (v *View) Frame(gtx layout.Context) layout.Dimensions {
 	v.receive()
+	v.receiveExport()
+	if n := &v.notice; n.text != "" {
+		if n.until.IsZero() {
+			n.until = gtx.Now.Add(noticeFor)
+		}
+		if gtx.Now.Before(n.until) {
+			gtx.Execute(op.InvalidateCmd{At: n.until})
+		} else {
+			*n = notice{}
+		}
+	}
 	if !v.palette.open {
 		// Window-wide shortcuts; while the command list is open its search box takes the keys,
 		// and while the filter field has the caret it takes all but Ctrl chords and F6 (S6).
@@ -355,6 +373,8 @@ func hint(gtx layout.Context, th *Theme, s string) {
 
 // Close stops the panes and releases the capture.
 func (v *View) Close() {
+	v.stopExport()
+	v.handoffs.cleanAtExit()
 	for _, k := range paneKinds {
 		if p := v.panes[k]; p != nil {
 			p.stop()

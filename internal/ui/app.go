@@ -23,6 +23,7 @@ func Run(v *View, capture string) error {
 	}
 	var pxPerDp float32 // unknown until the first frame; a size seen before it is not kept
 	v.wake = w.Invalidate
+	go cleanHandoffDir(v.hooks.handoffDir) // what earlier runs handed off (D122(4))
 	v.followSystem()
 	if capture != "" {
 		v.openAsync(capture)
