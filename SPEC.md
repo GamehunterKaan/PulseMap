@@ -241,7 +241,7 @@ dir       = "src" | "dst"
   the default and is kept; "Reset layout" restores the default. Named layouts are later.
 - **Keyboard** (D69): F6 moves focus between panes, Ctrl+Tab between tabs; Space, +, −, Home and
   End work everywhere; arrows go to the focused pane.
-- **Graph pane in M1** (D70, D71, D72, D77–D84): pan, zoom, fit, hover details; Barnes–Hut
+- **Graph pane in M1** (D70, D71, D72, D77–D85): pan, zoom, fit, hover details; Barnes–Hut
   layout off the UI goroutine; the busiest endpoints that fit the pane readably drawn (about
   150–300 at default size) with a "+k more" note; nodes never overlap, sized by traffic with room
   for hubs; a subnet's endpoints pulled together and shaded behind, named by prefix; labels only
@@ -249,11 +249,13 @@ dir       = "src" | "dst"
   rows; a pulse shape per protocol (D74: TCP circle, UDP square, ICMP diamond, other triangle,
   3.5 dp) with a halo that quietens as the view gets denser (D84); a legend. In detail:
   - The tables are counted off the frame, at most twice a second while indexing. The 500 busiest
-    endpoints by bytes are laid out (N, D44, spike S13: the GPU's ceiling). Of those, the pane
+    endpoints, by packets sent and received in the window, are laid out (D85; ranked off the frame
+    once the window settles) (N, D44, spike S13: the GPU's ceiling). Of those, the pane
     shows as many, busiest first, as it has room for: one per 64 × 64 dp at the fitted view,
     growing with the square of the zoom (D77, D81). A note in the top left counts the rest, "+k more
     endpoints, not drawn". An edge is drawn when both its endpoints are.
-  - A node's share is the square root of its bytes over the busiest's, so area follows bytes.
+  - A node's share is the square root of its packets in the window over the busiest's, so area
+    follows packets (D85).
     Its room in the layout is 1 + 2 × share edge lengths (3 for the busiest), and two nodes keep
     the mean of their rooms apart. On screen a node's radius runs from 3 to 22 dp by share, but
     never past 0.7 of its room, so nodes never overlap (D78, D84).

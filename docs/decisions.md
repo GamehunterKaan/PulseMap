@@ -463,7 +463,7 @@ per flow at peak while indexing).
 256 MiB) was declined. *The price:* a crafted or scan-heavy capture can make PulseMap use about
 0.9 GiB before its tail is counted as untracked.
 
-**D35. Blocks keep totals only; keyed window queries scan the window (provisional (advisor), track A, 2026-12-11).**
+**D35. Blocks keep totals only; keyed window queries scan the window (track A, 2026-12-11; confirmed in D85).**
 Amends D65's "a summary per block" and its price. Measured: a summary keyed by flow or by
 conversation, direction and protocol holds 0.91–1.0 entries per packet in 1024-record blocks and
 0.32–0.99 in 64K-record chunks (two generated 2M-packet captures), so keyed summaries would grow
@@ -520,7 +520,7 @@ active at the playhead stay bright. Edge bundling was declined as too much work 
 and light, zoomed out and in; the product owner picks, as for D52 and D74, and track B builds the
 pick. *The price:* one round trip before the Graph work resumes.
 
-**D44. The Graph pane draws at most 500 endpoints and 2,000 pulses (provisional (advisor), track B, 2026-12-11).**
+**D44. The Graph pane draws at most 500 endpoints and 2,000 pulses (track B, 2026-12-11; confirmed in D85).**
 Sets D71's N from spike S13 (results log, c94d28a). D77's readability limit (about 150–300 at the
 default size) sits below it, so this is the GPU ceiling. The layout itself copes with 20k
 endpoints (a step takes 20 ms); the GPU frame is the limit, and pulses cost as much as nodes.
@@ -534,7 +534,7 @@ cap first, then N, never the halo; so N = 500 and a pulse cap of 2,000, with D74
 "zooming in draws more" stops at 500 until #6 makes drawing cheaper. The figures are one
 machine's GPU, measured headless on a busy machine; a slower GPU drops frames on dense captures.
 
-**D45. Small Graph pane choices (provisional, track B, 2026-12-11).**
+**D45. Small Graph pane choices (track B, 2026-12-11; amended by D85).**
 *Decision:* "busiest" means most bytes over the whole capture; the legend counts packets in the
 pulse window, hidden endpoints included (from `ProtocolActivity`); while the Graph is open,
 Ctrl+= and Ctrl+− zoom and Ctrl+0 fits to view, and with the Graph focused the arrows pan.
@@ -578,3 +578,15 @@ and fade as the drawn view gets denser (amends D74's fixed halo). (4) The layout
 every drawable endpoint (D44), not only those shown, so nodes don't move on zoom.
 *The price:* a new visual element (the subnet shading) for the legend and themes to cover; the
 pane looks emptier when zoomed out, since shown endpoints sit in groups spaced for 500.
+
+**D85. M1's provisional decisions reviewed; "busiest" is packets in the window (the product owner, 2026-12-16).**
+Round M1-4.
+*Decision:* (1) D35 is confirmed: blocks keep per-protocol totals, keyed window queries scan the
+window, Pulses sample past 65,536 records. (2) D44 is confirmed: at most 500 endpoints laid out
+and 2,000 pulses drawn; spike S13 runs again on a quiet machine before either limit rises.
+(3) D45 is confirmed except "busiest", which now means the most packets sent and received in the
+window (the time range the panes show), not bytes over the whole capture; node size follows the
+same measure. The legend and the keys stay as D45 set them.
+*The price:* the drawn set and the layout change when the timeline's window changes (zooming or
+scrolling the timeline), though not on a Graph zoom (D84) and not while playing; ranking costs a
+window scan (D35's speed, about 9M records/s), so it runs off the frame, after the window settles.
