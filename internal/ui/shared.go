@@ -435,7 +435,7 @@ func countWindow(in deriveIn) *windowTotals {
 	t := &windowTotals{window: in.window, filter: in.filter, changes: in.changes, done: in.done}
 	t.flows = in.view.FlowActivity(in.window)
 	flows, convs := in.c.Flows(), in.c.Conversations()
-	conv := make([]engine.Bucket, len(convs))
+	conv := make([][2]engine.Bucket, len(convs)) // 0: sent by the conversation's A
 	ep := make([]engine.Bucket, len(in.c.Endpoints()))
 	for _, fa := range t.flows {
 		// The tables are read after the scan, so they hold every flow it found, unless the
@@ -447,17 +447,22 @@ func countWindow(in deriveIn) *windowTotals {
 		if int(f.Conv) >= len(conv) || int(max(f.A, f.B)) >= len(ep) {
 			continue
 		}
+		// The flow's A may be its conversation's B.
+		fromA, fromB := fa.FromA, fa.FromB
+		if f.A != convs[f.Conv].A {
+			fromA, fromB = fromB, fromA
+		}
 		c := &conv[f.Conv]
-		c.Packets += fa.Packets
-		c.Bytes += fa.Bytes
+		c[0].Packets, c[0].Bytes = c[0].Packets+fromA.Packets, c[0].Bytes+fromA.Bytes
+		c[1].Packets, c[1].Bytes = c[1].Packets+fromB.Packets, c[1].Bytes+fromB.Bytes
 		for _, e := range [2]engine.EndpointID{f.A, f.B} {
 			ep[e].Packets += fa.Packets
 			ep[e].Bytes += fa.Bytes
 		}
 	}
 	for id, b := range conv {
-		if b.Packets > 0 {
-			t.convs = append(t.convs, engine.ConversationActivity{Conv: engine.ConversationID(id), Packets: b.Packets, Bytes: b.Bytes})
+		if n := b[0].Packets + b[1].Packets; n > 0 {
+			t.convs = append(t.convs, engine.ConversationActivity{Conv: engine.ConversationID(id), Packets: n, Bytes: b[0].Bytes + b[1].Bytes})
 		}
 	}
 	for id, b := range ep {

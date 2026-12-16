@@ -564,6 +564,14 @@ func (d *detailsDocBuilder) flow(id engine.FlowID) {
 	d.item("Conversation", d.convText(f.Conv), selConversations, uint32(f.Conv))
 	a, ok := in.tot.flow(id)
 	d.shown(a.Packets, a.Bytes, ok)
+	if !ok {
+		return
+	}
+	d.field("A → B", totals(a.FromA.Packets, a.FromA.Bytes))
+	d.field("B → A", totals(a.FromB.Packets, a.FromB.Bytes))
+	// First and last seen are the flow's own, over the whole capture (D124).
+	d.field("First seen", timeText(in.start, a.First))
+	d.field("Last seen", timeText(in.start, a.Last))
 }
 
 func (d *detailsDocBuilder) several(ids []uint32) {

@@ -190,6 +190,16 @@ func TestDetailsFlow(t *testing.T) {
 	if l, _ := p.line("Shown"); l.text != totals(fa.Packets, fa.Bytes) {
 		t.Errorf("Shown %q", l.text)
 	}
+	if l, _ := p.line("A → B"); l.text != totals(fa.FromA.Packets, fa.FromA.Bytes) || fa.FromA.Packets+fa.FromB.Packets != fa.Packets {
+		t.Errorf("A → B %q", l.text)
+	}
+	start := h.v.capture.Start()
+	if l, _ := p.line("First seen"); l.text != timeText(start, fa.First) {
+		t.Errorf("First seen %q", l.text)
+	}
+	if l, _ := p.line("Last seen"); l.text != timeText(start, fa.Last) || fa.Last < fa.First {
+		t.Errorf("Last seen %q", l.text)
+	}
 }
 
 func TestDetailsSeveral(t *testing.T) {
