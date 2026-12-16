@@ -135,7 +135,8 @@ caught, logged and shown in a dialog with the log path (D18).
     own, cut into blocks of 1,024 records. Readers see a chunk once it is sealed; the records not
     yet in one (the tail) are kept in memory and scanned.
   - `meta`, written when indexing ends: format version, the capture's key, start, span, stats,
-    the endpoint, conversation and flow tables, per-flow totals per direction, and the directory
+    the endpoint, conversation and flow tables, per-flow totals per direction, each flow's first
+    and last packet offset (16 bytes per flow, D124; format version 4), and the directory
     of chunks with each block's time range, packet and byte totals per protocol and the CRC-32C of
     its records; a SHA-256 of it all at the end.
   - Decoded blocks are kept in a bounded cache (2,048 blocks, 48 MiB). An uncached `Open` keeps

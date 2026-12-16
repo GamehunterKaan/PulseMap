@@ -7,6 +7,7 @@ import (
 	"errors"
 	"hash/crc32"
 	"io"
+	"math"
 	"net/netip"
 	"slices"
 	"sort"
@@ -55,9 +56,13 @@ type index struct {
 	convs      []Conversation
 	flows      []Flow
 	flowTotals [][2]Bucket // per flow and direction (0: sent by the flow's A)
+	flowTimes  []flowTime  // per flow: its first and last packet so far (D124)
 	finished   bool
 	err        error
 }
+
+// flowTime is one flow's first and last packet offset, both directions (D124).
+type flowTime struct{ first, last int64 }
 
 // tableCaps bound the distinct endpoints, conversations and flows of one capture (D34). Spike
 // S17 measured the heap while indexing at about 138 B per endpoint, 87 B per conversation and
@@ -112,6 +117,13 @@ func (x *index) run(ctx context.Context, fr frameReader) {
 			t.Bytes += b.Bytes
 		}
 		clear(delta)
+		for len(x.flowTimes) < len(x.flows) { // a new flow's first packet is in this batch
+			x.flowTimes = append(x.flowTimes, flowTime{math.MaxInt64, math.MinInt64})
+		}
+		for _, r := range recs {
+			t := &x.flowTimes[r.flow&flowMask]
+			t.first, t.last = min(t.first, r.off), max(t.last, r.off)
+		}
 		recs, newEps, newConvs, newFlows = recs[:0], newEps[:0], newConvs[:0], newFlows[:0]
 		if final {
 			x.finished, x.err = true, err
@@ -284,7 +296,7 @@ func (x *index) release() error {
 	x.closed.Store(true)
 	x.mu.Lock()
 	defer x.mu.Unlock()
-	x.chunks, x.tail, x.endpoints, x.convs, x.flows, x.flowTotals = nil, nil, nil, nil, nil, nil
+	x.chunks, x.tail, x.endpoints, x.convs, x.flows, x.flowTotals, x.flowTimes = nil, nil, nil, nil, nil, nil, nil
 	x.span = Window{}
 	x.changes.Add(1)
 	if x.file == nil {

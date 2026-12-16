@@ -335,3 +335,40 @@ func TestPulsesSampled(t *testing.T) {
 		t.Fatalf("sampled %d packets, exact %d", st, et)
 	}
 }
+
+// Each flow's first and last packet (D124) equal a walk of every packet, in a capture whose
+// chunks overlap in time, and survive the meta file.
+func TestFlowTimes(t *testing.T) {
+	b, _, _ := shuffledCapture(t, 3*chunkLen+777, 40*time.Millisecond)
+	c := openBytes(t, b)
+	want := map[FlowID]flowTime{}
+	c.Packets(c.Span(), func(p Packet) bool {
+		ft, ok := want[p.Flow]
+		if !ok {
+			ft = flowTime{int64(p.Offset), int64(p.Offset)}
+		}
+		want[p.Flow] = flowTime{min(ft.first, int64(p.Offset)), max(ft.last, int64(p.Offset))}
+		return true
+	})
+	var key [32]byte
+	c.x.mu.RLock()
+	meta := writeMeta(c.x, key)
+	got := c.x.flowTimes
+	c.x.mu.RUnlock()
+	x, err := readMeta(meta, key, c.x.fileEnd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != len(c.Flows()) || len(want) != len(got) || len(x.flowTimes) != len(got) {
+		t.Fatalf("%d flow times, %d flows, %d walked, %d reread", len(got), len(c.Flows()), len(want), len(x.flowTimes))
+	}
+	for id, ft := range got {
+		if ft != want[FlowID(id)] || x.flowTimes[id] != ft {
+			t.Fatalf("flow %d: %+v, walked %+v, reread %+v", id, ft, want[FlowID(id)], x.flowTimes[id])
+		}
+	}
+	x.flowTimes[0].first = int64(x.span.Start) - 1 // outside the span: a damaged entry
+	if _, err := readMeta(writeMeta(x, key), key, c.x.fileEnd); err == nil {
+		t.Fatal("a flow time outside the span was accepted")
+	}
+}

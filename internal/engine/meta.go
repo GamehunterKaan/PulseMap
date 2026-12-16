@@ -15,10 +15,10 @@ import (
 
 const (
 	metaMagic   = "PMIX"
-	metaVersion = 3
+	metaVersion = 4 // 4: per-flow first and last packet (D124)
 	// blockMetaSize is one block's entry: its first and last offsets, per-protocol totals and CRC.
 	blockMetaSize = 16 + 16*int(ProtoICMP+1) + 4
-	flowMetaSize  = 17 + 32 // a flow's fields and its totals per direction
+	flowMetaSize  = 17 + 32 + 16 // a flow's fields, its totals per direction, its first and last packet
 	chunkMetaSize = 28
 	maxWireSize   = 1<<32 - 1 // a record's size is a uint32
 )
@@ -67,6 +67,8 @@ func writeMeta(x *index, key [32]byte) []byte {
 			i64(t.Packets)
 			i64(t.Bytes)
 		}
+		i64(x.flowTimes[i].first)
+		i64(x.flowTimes[i].last)
 	}
 	u32(uint32(len(x.chunks)))
 	for _, c := range x.chunks {
@@ -171,7 +173,7 @@ func readMeta(b []byte, key [32]byte, fileSize int64) (*index, error) {
 		x.convs[i] = c
 	}
 	nFlows := r.count(flowMetaSize, int(maxFlows))
-	x.flows, x.flowTotals = make([]Flow, nFlows), make([][2]Bucket, nFlows)
+	x.flows, x.flowTotals, x.flowTimes = make([]Flow, nFlows), make([][2]Bucket, nFlows), make([]flowTime, nFlows)
 	left := s.IP // packets the flow totals have yet to account for
 	for i := range x.flows {
 		f := Flow{ID: FlowID(i), Conv: ConversationID(r.u32()), IPProto: r.take(1)[0], A: EndpointID(r.u32()), B: EndpointID(r.u32()), APort: r.u16(), BPort: r.u16()}
@@ -188,6 +190,11 @@ func readMeta(b []byte, key [32]byte, fileSize int64) (*index, error) {
 			x.flowTotals[i][d] = t
 			left -= t.Packets
 		}
+		ft := flowTime{r.i64(), r.i64()}
+		if ft.first > ft.last || ft.first < int64(x.span.Start) || ft.last >= int64(x.span.End) {
+			return nil, errBadMeta
+		}
+		x.flowTimes[i] = ft
 	}
 	if left != 0 || s.IP > fileSize/recordSize {
 		return nil, errBadMeta
