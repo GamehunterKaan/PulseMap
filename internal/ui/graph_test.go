@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"fmt"
 	"image"
 	"math"
 	"slices"
@@ -34,15 +35,14 @@ func graphRect(t *testing.T, h *harness) image.Rectangle {
 	return image.Rectangle{}
 }
 
-// busiest returns the busiest drawn endpoint's centre in window coordinates.
+// busiest returns the busiest node's centre in window coordinates.
 func busiest(t *testing.T, h *harness) f32.Point {
 	t.Helper()
 	g := &h.v.graph
-	id := g.drawn[0]
-	if !g.visible(engine.EndpointID(id)) {
-		t.Fatal("the busiest endpoint isn't drawn")
+	if !g.visible(0) {
+		t.Fatal("the busiest node isn't drawn")
 	}
-	return g.scr[id].Add(f32.Pt(float32(graphRect(t, h).Min.X), float32(graphRect(t, h).Min.Y)))
+	return g.scr[0].Add(f32.Pt(float32(graphRect(t, h).Min.X), float32(graphRect(t, h).Min.Y)))
 }
 
 func (h *harness) scroll(at f32.Point, notches float32) {
@@ -120,53 +120,105 @@ func TestGraphHover(t *testing.T) {
 	at := busiest(t, h)
 	h.pointer(pointer.Move, at.X, at.Y)
 	tip := g.hovered(h.gtx(), h.v.th)
-	if len(tip) != 2 || tip[0] != g.eps[g.drawn[0]].Addr.String() {
+	if len(tip) != 2 || tip[0] != g.cut.name[0] || tip[0] != g.eps[g.cut.nodes[0].members[0]].Addr.String() {
 		t.Fatalf("tooltip %q", tip)
 	}
 	// Midway along one of its edges, away from both ends.
-	for _, ci := range g.edges {
-		cv := g.convs[ci]
-		if cv.A != g.eps[g.drawn[0]].ID && cv.B != g.eps[g.drawn[0]].ID {
+	for _, e := range g.cut.edges {
+		if e.a != 0 && e.b != 0 {
 			continue
 		}
-		a, b := g.scr[cv.A], g.scr[cv.B]
+		a, b := g.scr[e.a], g.scr[e.b]
 		if d := b.Sub(a); d.X*d.X+d.Y*d.Y < 80*80 {
 			continue
 		}
 		mid := a.Add(b).Mul(0.5)
 		g.hover = mid
-		if tip := g.hovered(h.gtx(), h.v.th); len(tip) == 2 && tip[0] != g.eps[g.drawn[0]].Addr.String() {
+		if tip := g.hovered(h.gtx(), h.v.th); len(tip) == 2 && tip[0] == g.cut.name[e.a]+" ↔ "+g.cut.name[e.b] {
 			return
 		}
 	}
 	t.Fatal("no edge of the busiest endpoint gave a conversation tooltip")
 }
 
-// Only the busiest drawnMost endpoints are drawn; the rest are counted (D71).
-func TestGraphDrawsTheBusiest(t *testing.T) {
+// checkFolding checks the cut drawn: every endpoint with packets in the view is inside exactly
+// one node, the nodes fit the room, busiest first, and each edge sums the conversations between
+// its nodes while those within a node are its inside traffic (D140).
+func checkFolding(t *testing.T, g *Graph) {
+	t.Helper()
+	c := g.cut
+	if len(c.nodes) > c.room && c.room >= len(c.data.order.roots) {
+		t.Fatalf("%d nodes for a room of %d", len(c.nodes), c.room)
+	}
+	in := make([]int, len(g.eps))
+	for i, n := range c.nodes {
+		if i > 0 && n.packets > c.nodes[i-1].packets {
+			t.Fatal("nodes not busiest first")
+		}
+		for _, id := range n.members {
+			in[id]++
+			if c.nodeOf(engine.EndpointID(id)) != int32(i) {
+				t.Fatalf("endpoint %d is in node %d, nodeOf says %d", id, i, c.nodeOf(engine.EndpointID(id)))
+			}
+		}
+	}
+	for id := range g.eps {
+		if want := min(int(g.epPackets[id]), 1); in[id] != want {
+			t.Fatalf("endpoint %d (%d packets) is in %d nodes", id, g.epPackets[id], in[id])
+		}
+	}
+	type pair = [2]int32
+	sums := map[pair][3]int64{}
+	inside := make([][2]int64, len(c.nodes))
+	for ci, cv := range g.convs {
+		if g.convPacks[ci] == 0 || cv.A == cv.B {
+			continue
+		}
+		a, b := c.nodeOf(cv.A), c.nodeOf(cv.B)
+		if a == b {
+			inside[a][0] += g.convPacks[ci]
+			inside[a][1] += g.convBytes[ci]
+			continue
+		}
+		k := pair{min(a, b), max(a, b)}
+		s := sums[k]
+		sums[k] = [3]int64{s[0] + g.convPacks[ci], s[1] + g.convBytes[ci], s[2] + 1}
+	}
+	if len(sums) != len(c.edges) {
+		t.Fatalf("%d edges, %d node pairs with conversations", len(c.edges), len(sums))
+	}
+	for _, e := range c.edges {
+		if s := sums[pair{e.a, e.b}]; s != [3]int64{e.packets, e.bytes, int64(e.convs)} {
+			t.Fatalf("edge %d–%d: %d packets, %d bytes, %d conversations; want %v", e.a, e.b, e.packets, e.bytes, e.convs, s)
+		}
+	}
+	if !slices.Equal(inside, c.inside) {
+		t.Fatal("inside traffic doesn't sum the conversations within nodes")
+	}
+}
+
+// With room for fewer nodes than endpoints, they fold into subnets: every endpoint is inside a
+// node and nothing is left out (D140).
+func TestGraphFolds(t *testing.T) {
 	defer func(n int) { drawnMost = n }(drawnMost)
 	drawnMost = 12
 	h := newHarness(t, DarkPalette, "../../testdata/small.pcap", image.Pt(1000, 640), 0.5)
 	g := &h.v.graph
-	if len(g.drawn) != 12 || g.hidden != len(g.eps)-12 {
-		t.Fatalf("drawn %d hidden %d of %d", len(g.drawn), g.hidden, len(g.eps))
+	if len(g.cut.nodes) > 12 || len(g.cut.nodes) < 2 || len(g.cut.nodes) == len(g.eps) {
+		t.Fatalf("%d nodes for %d endpoints and a room of 12", len(g.cut.nodes), len(g.eps))
 	}
-	for i := 1; i < len(g.drawn); i++ {
-		if g.winPk[g.drawn[i]] > g.winPk[g.drawn[i-1]] {
-			t.Fatal("drawn endpoints not busiest first")
-		}
-	}
-	for _, id := range g.drawn[len(g.drawn)-1:] {
-		for other := range g.eps {
-			if g.slot[other] < 0 && g.winPk[other] > g.winPk[id] {
-				t.Fatalf("endpoint %d is hidden but busier than drawn %d", other, id)
+	checkFolding(t, g)
+	folded := false
+	for i, n := range g.cut.nodes {
+		if len(n.members) > 1 {
+			folded = true
+			if want := fmt.Sprintf("%s · %d", n.prefix, len(n.members)); g.cut.name[i] != want {
+				t.Fatalf("folded node named %q, want %q", g.cut.name[i], want)
 			}
 		}
 	}
-	for _, ci := range g.edges {
-		if cv := g.convs[ci]; g.slot[cv.A] < 0 || g.slot[cv.B] < 0 {
-			t.Fatal("an edge to a hidden endpoint is drawn")
-		}
+	if !folded {
+		t.Fatal("nothing folded")
 	}
 }
 
@@ -191,7 +243,7 @@ func TestGraphWorkerPath(t *testing.T) {
 		t.Fatal("no layout goroutine")
 	}
 	deadline := time.After(10 * time.Second)
-	for g.graphData == nil || g.snap == nil || !g.snap.settled || len(g.snap.nodes) < len(g.drawn) {
+	for g.graphData == nil || g.snap == nil || !g.snap.settled || len(g.snap.nodes) < len(g.fineRep) {
 		select {
 		case <-woke:
 		case <-deadline:
@@ -199,8 +251,8 @@ func TestGraphWorkerPath(t *testing.T) {
 		}
 		h.frame()
 	}
-	if !g.visible(engine.EndpointID(g.drawn[0])) {
-		t.Fatal("the busiest endpoint isn't drawn")
+	if !g.visible(0) {
+		t.Fatal("the busiest node isn't drawn")
 	}
 	h.v.Close()
 	if g.worker != nil {
@@ -223,44 +275,51 @@ func TestRenderGraphZoomHover(t *testing.T) {
 	}
 }
 
-// The readable limit shows fewer endpoints than drawn on a small pane and more on zooming in
-// (D77); shown nodes never overlap, and labels collide with no node, label or box (D78).
+// The room shows fewer nodes than endpoints on a small pane, folding the rest into subnets, and
+// unfolds on zooming in, in place: a node that doesn't unfold stays where it was (D77, D140,
+// D84.4). Shown nodes never overlap, and labels collide with no node, label or box (D78).
 func TestGraphReadable(t *testing.T) {
-	h := newHarness(t, DarkPalette, "../../testdata/small.pcap", image.Pt(600, 400), 0.5)
+	h := newHarness(t, DarkPalette, "../../testdata/net-small.pcapng", image.Pt(600, 400), 0.5)
 	g := &h.v.graph
 	check := func() {
 		t.Helper()
-		var shown []int32
-		for _, id := range g.drawn[:g.shownN] {
-			if g.visible(engine.EndpointID(id)) {
-				shown = append(shown, id)
-			}
-		}
-		for i, a := range shown {
-			for _, b := range shown[i+1:] {
+		checkFolding(t, g)
+		for a := range int32(len(g.cut.nodes)) {
+			for b := a + 1; b < int32(len(g.cut.nodes)); b++ {
+				if !g.visible(a) || !g.visible(b) {
+					continue
+				}
 				d := g.scr[a].Sub(g.scr[b])
 				if dist := float32(math.Hypot(float64(d.X), float64(d.Y))); dist < g.radius[a]+g.radius[b] {
-					t.Fatalf("nodes %d and %d overlap: %.1f apart, radii %.1f and %.1f", a, b, dist, g.radius[a], g.radius[b])
+					t.Fatalf("nodes %s and %s overlap: %.1f apart, radii %.1f and %.1f", g.cut.name[a], g.cut.name[b], dist, g.radius[a], g.radius[b])
 				}
 			}
 		}
 		for i, l := range g.labels {
-			if overlaps(g.labels[i+1:], l) || i >= 2 && overlaps(g.nodeRects, l) {
+			if overlaps(g.labels[i+1:], l) || i >= 1 && overlaps(g.nodeRects, l) {
 				t.Fatalf("label %v collides", l)
 			}
 		}
 	}
-	before := g.shownN
-	if before >= len(g.drawn) || before < 5 {
-		t.Fatalf("%d of %d drawn shown at the fitted view, want a readable subset", before, len(g.drawn))
+	before := len(g.cut.nodes)
+	if before >= len(g.fineRep) || before < 5 {
+		t.Fatalf("%d nodes at the fitted view of %d laid out, want fewer", before, len(g.fineRep))
 	}
-	if len(g.labels) < 3 {
-		t.Fatalf("%d boxes and labels placed, want the legend, the note and labels", len(g.labels))
+	if len(g.labels) < 2 {
+		t.Fatalf("%d boxes and labels placed, want the legend and labels", len(g.labels))
 	}
 	check()
-	h.scroll(f32.Pt(300, 150), 4)
-	if g.shownN <= before {
-		t.Fatalf("zooming in shows %d endpoints, was %d", g.shownN, before)
+	old, oldPos := g.cut, slices.Clone(g.pos)
+	h.scroll(f32.Pt(300, 150), 2)
+	if len(g.cut.nodes) <= before {
+		t.Fatalf("zooming in shows %d nodes, was %d", len(g.cut.nodes), before)
+	}
+	// A node the zoom didn't unfold is where it was; one it did starts where its parent was.
+	for i, n := range g.cut.nodes {
+		o := old.nodeOf(engine.EndpointID(n.members[0]))
+		if len(old.nodes[o].members) == len(n.members) && g.pos[i] != oldPos[o] {
+			t.Fatalf("%s moved from %v to %v as the zoom unfolded others", g.cut.name[i], oldPos[o], g.pos[i])
+		}
 	}
 	check()
 }
@@ -340,9 +399,18 @@ func TestGraphRanksByWindow(t *testing.T) {
 	if !narrower {
 		t.Fatal("the window counts the same as the whole capture: the test doesn't test")
 	}
-	for i := 1; i < len(g.drawn); i++ {
-		if want[g.drawn[i]] > want[g.drawn[i-1]] {
-			t.Fatal("drawn endpoints not busiest in the window first")
+	for i := 1; i < len(g.fine.nodes); i++ {
+		if g.fine.nodes[i].packets > g.fine.nodes[i-1].packets {
+			t.Fatal("nodes not busiest in the window first")
+		}
+	}
+	for _, n := range g.fine.nodes {
+		var sum int64
+		for _, id := range n.members {
+			sum += want[id]
+		}
+		if n.packets != sum {
+			t.Fatalf("%v: %d packets, want the window's %d", n.prefix, n.packets, sum)
 		}
 	}
 }
@@ -371,7 +439,8 @@ func TestGraphDrawnSetStable(t *testing.T) {
 func TestGraphFollowsFilter(t *testing.T) {
 	h := newHarness(t, DarkPalette, "../../testdata/small.pcap", image.Pt(1000, 640), 0.5)
 	g := &h.v.graph
-	before := slices.Clone(g.drawn)
+	before := slices.Clone(g.fineRep)
+	all := len(g.eps)
 	f, err := engine.ParseFilter("udp")
 	if err != nil {
 		t.Fatal(err)
@@ -390,25 +459,18 @@ func TestGraphFollowsFilter(t *testing.T) {
 			want[cv.B] += a.Packets
 		}
 	}
-	if len(want) == 0 || len(want) == len(before) {
-		t.Fatalf("udp matches %d of %d endpoints: pick another filter", len(want), len(before))
+	if len(want) == 0 || len(want) == all {
+		t.Fatalf("udp matches %d of %d endpoints: pick another filter", len(want), all)
 	}
-	if len(g.drawn)+g.hidden != len(want) {
-		t.Fatalf("drawn %d + hidden %d, want %d endpoints with udp packets", len(g.drawn), g.hidden, len(want))
-	}
-	for _, id := range g.drawn {
-		if want[engine.EndpointID(id)] == 0 || g.epPackets[id] != want[engine.EndpointID(id)] {
-			t.Fatalf("endpoint %d: %d packets drawn, %d with udp", id, g.epPackets[id], want[engine.EndpointID(id)])
-		}
-	}
-	for _, ci := range g.edges {
-		if g.convPacks[ci] == 0 {
-			t.Fatalf("conversation %d has no udp packets but is drawn", ci)
+	checkFolding(t, g) // with every endpoint with udp packets inside a node, and no other
+	for id, n := range want {
+		if g.epPackets[id] != n {
+			t.Fatalf("endpoint %d: %d packets drawn, %d with udp", id, g.epPackets[id], n)
 		}
 	}
 	h.v.setFilter(nil)
 	h.frame()
-	if g.view != h.v.capture.View || !slices.Equal(g.drawn, before) {
+	if g.view != h.v.capture.View || !slices.Equal(g.fineRep, before) {
 		t.Fatal("clearing the filter doesn't draw every endpoint again")
 	}
 }
@@ -426,16 +488,7 @@ func TestRenderGraphFiltered(t *testing.T) {
 			h.press(key.NameReturn, 0)
 			h.waitFilter()
 			h.press(key.NameEscape, 0)
-			g := &h.v.graph
-			with := 0
-			for _, n := range g.epPackets {
-				if n > 0 {
-					with++
-				}
-			}
-			if with == len(g.eps) || with != g.hidden+len(g.drawn) {
-				t.Fatalf("%d endpoints of %d have udp packets; drawn %d and hidden %d", with, len(g.eps), len(g.drawn), g.hidden)
-			}
+			checkFolding(t, &h.v.graph)
 			checkRender(t, "graph_filtered", p, h.screenshot())
 		})
 	}

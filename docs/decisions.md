@@ -862,6 +862,22 @@ that /24 and every unfold splits a node into two or more (track A, 87cc9f7). The
 function in `internal/ui/fold.go` (track A, 87cc9f7); track C wires it into the Graph. No engine change.
 *The price:* the largest UI item in M2; a /8 node of public addresses is a truthful but weak name.
 
+**D111. How the Graph lays out and draws folding (track C, provisional (advisor), 2026-12-16).**
+D140 lets the zoom fold and unfold at every notch; laying out each folding afresh would move every
+node as the zoom changed, against D84(4). *Decision:* (1) one folding is laid out per count, the
+one for D44's 500 nodes; a coarser folding draws each node at the centre of the laid-out nodes it
+holds, and eases there, so an unfold spreads in place and nothing else moves. (2) The view fits the
+folding for the fitted view's room, which depends only on the pane's size, and the room stays at
+the fitted view's while the view follows the fit, so folds hold still while the layout settles. (3)
+A node's radius is capped at 0.35 of the distance to the nearest drawn node, not by the laid-out
+spacing, which is the 500-node layout's and would draw a folded /24 as a dot. (4) A click on an edge
+that sums several conversations selects them all; on a folded node, its endpoints. Measured
+(`spikes/fold`): no overlapping nodes on net-small or net-large, plain or under udp, fitted or
+zoomed in; live on net-large, one folding through the settle, zoom frames 1.7–2.7 ms median and
+8.5–13.1 ms worst. *The price:* a folded node sits where its parts would be, so two subnets whose
+parts interleave can sit close together and draw small; laying out each folding afresh is the
+fallback if the hand check finds that common.
+
 **D109. No export or hand-off while indexing (track B, provisional, 2026-12-16).** An unzoomed window is the span indexed so far, so an export during indexing would cut off; the commands are absent and Details' "Open in Wireshark" says to wait. *The price:* nothing can be exported from a capture still indexing.
 
 **D130. Export's commands (track B, provisional, 2026-12-16).** "Export shown packets…" and "Export selected packets…", one available at a time; "Open in Wireshark" as a command and as Details' last line; "Cancel export".

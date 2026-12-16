@@ -25,7 +25,7 @@ import (
 
 // Graph is the Graph pane (SPEC §6; D70–D72, D74): endpoints as nodes, conversations as edges,
 // packets as pulses travelling along them while the playhead passes. The layout runs on its own
-// goroutine; the busiest drawnMost endpoints are drawn and the rest counted in a note.
+// goroutine; every endpoint is drawn, folded into subnets to fit at most drawnMost nodes (D140).
 type Graph struct {
 	wake   func()        // asks for a frame; the layout and the counting goroutines call it
 	s      *shared       // the selection a click changes and the highlight shows; nil in some tests
@@ -61,7 +61,18 @@ type Graph struct {
 	size     image.Point
 	dp       float32 // pixels per dp, last frame
 
-	shownN    int // endpoints shown this frame: the busiest of drawn that the zoom has room for
+	cut    *graphCut   // the folding drawn at this zoom (D140)
+	pos    []f32.Point // world, by node of cut: eased towards the centre of its fine nodes
+	posSet []bool
+	ctrSum []f32.Point
+	ctrN   []int32
+	near   []float32 // by node: the distance to the nearest drawn node, in pixels
+
+	fitData *graphData // the folding the fitted view shows: fine node → its node
+	fitRoom int
+	fitTo   []int32
+	fitN    int
+
 	dragging  bool
 	last      f32.Point
 	hovering  bool
@@ -72,11 +83,13 @@ type Graph struct {
 
 	// scratch, reused every frame
 	gen       uint32      // this frame's number: marks visGen and active
-	scr       []f32.Point // screen position by endpoint ID, valid where visible
-	visGen    []uint32    // by endpoint ID: gen when on screen this frame
-	radius    []float32   // node radius by endpoint ID
-	active    []uint32    // by index in edges: gen while carrying pulses
-	edgePk    []int64     // by index in edges: packets in the pulse window, when active
+	scr       []f32.Point // screen position by node of cut, valid where visible
+	visGen    []uint32    // by node: gen when on screen this frame
+	radius    []float32   // by node
+	active    []uint32    // by index in cut.edges: gen while carrying pulses
+	edgePk    []int64     // by index in cut.edges: packets in the pulse window, when active
+	nodeStr   []strength  // by node: the strongest of its endpoints' selection strengths
+	edgeStr   []strength  // by edge: the strongest of its conversations'
 	busy      []int32     // the edges carrying pulses this frame, busiest first once sorted
 	pulses    [4][]f32.Point
 	legend    [4]int64
@@ -87,7 +100,7 @@ type Graph struct {
 	rads      []float32
 	labels    []image.Rectangle // placed this frame: the legend, the note, subnet names, then address labels
 	subLabels []subnetLabel     // subnet names placed this frame, for a click to select their endpoints
-	subN      []int32           // by subnet: endpoints shown this frame
+	subN      []int32           // by subnet: nodes shown this frame
 	subMin    []f32.Point       // by subnet: its shaded area's bounds
 	subMax    []f32.Point
 	subOrder  []int32 // the shaded subnets, the most endpoints first
@@ -115,19 +128,28 @@ type graphData struct {
 	epPackets []int64
 	convBytes []int64 // by conversation ID
 	convPacks []int64
-	drawn     []int32   // endpoint IDs drawn, busiest first
-	slot      []int32   // endpoint ID → index in drawn, or -1 when not drawn
-	edges     []int32   // conversation IDs drawn: both ends drawn, not a loop
-	edgeOf    []int32   // conversation ID → index in edges, or -1
-	edgeTier  []uint8   // by index in edges: brighter and wider with traffic
-	hidden    int       // endpoints with packets in the view not drawn
-	share     []float32 // by slot: the square root of bytes over the busiest's
-	groupOf   []int32   // by slot: the endpoint's subnet
-	prefix    []string  // by subnet: its name, such as 10.1.7.0/24
-	layout    layoutGraph
+	// Subnet folding (D140): every endpoint with packets in the view folds into subnets as the
+	// room asks. The finest folding drawn, for drawnMost nodes, is the one laid out; a coarser one
+	// for less room draws each node at the centre of the fine nodes it holds, so zooming never
+	// moves a node it doesn't fold or unfold (D84(4)).
+	order      *foldOrder
+	fine       *folding    // cut(drawnMost): the nodes laid out, busiest first
+	fineRep    []int32     // by fine node: its first member, the ID the layout knows it by
+	fineEdges  []graphEdge // conversations summed between two fine nodes
+	convEdge   []int32     // conversation ID → index in fineEdges, or -1
+	fineInside [][2]int64  // by fine node: packets and bytes of conversations within it
+	layout     layoutGraph
 }
 
-// drawnMost is how many endpoints are drawn, busiest first (D71, D44; spike S13). Tests lower it.
+// graphEdge is conversations summed between two nodes: over the capture in the view.
+type graphEdge struct {
+	a, b           int32 // node indices, a < b
+	packets, bytes int64
+	convs          int32
+	tier           uint8 // brighter and wider with traffic (D82)
+}
+
+// drawnMost is how many nodes are drawn at most (D71, D44, D140; spike S13). Tests lower it.
 var drawnMost = 500
 
 const (
@@ -306,72 +328,119 @@ func countGraph(v *engine.View, most int, win engine.Window) *graphData {
 		}
 	}
 
-	// The busiest endpoints: the most packets in the window, then by ID so the choice is stable.
-	d.drawn = make([]int32, 0, ne)
+	// Every endpoint with packets in the view folds, weighed by its packets in the window (D85,
+	// D140); the finest folding drawn is laid out.
+	weight := make([]int64, ne)
 	for id := range ne {
+		weight[id] = -1
 		if d.epPackets[id] > 0 {
-			d.drawn = append(d.drawn, int32(id))
+			weight[id] = d.winPk[id]
 		}
 	}
-	slices.SortStableFunc(d.drawn, func(a, b int32) int { return cmp.Compare(d.winPk[b], d.winPk[a]) })
-	d.hidden = max(len(d.drawn)-most, 0)
-	d.drawn = d.drawn[:min(len(d.drawn), most)]
-	d.slot = make([]int32, ne)
-	for i := range d.slot {
-		d.slot[i] = -1
-	}
-	for i, id := range d.drawn {
-		d.slot[id] = int32(i)
+	d.order = foldTree(d.eps, weight)
+	d.fine = d.order.cut(most)
+	nf := len(d.fine.nodes)
+	d.fineRep = make([]int32, nf)
+	for i, n := range d.fine.nodes {
+		d.fineRep[i] = n.members[0]
 	}
 
-	d.edgeOf = make([]int32, nc)
-	var peak int64 = 1
+	// Conversations summed between fine nodes; those within one are its inside traffic.
+	d.convEdge = make([]int32, nc)
+	d.fineInside = make([][2]int64, nf)
+	pair := map[[2]int32]int32{}
 	for i, cv := range d.convs {
-		d.edgeOf[i] = -1
-		if cv.A != cv.B && d.convPacks[i] > 0 && d.drawnID(int32(cv.A)) && d.drawnID(int32(cv.B)) {
-			d.edgeOf[i] = int32(len(d.edges))
-			d.edges = append(d.edges, int32(i))
-			peak = max(peak, d.convBytes[i])
+		d.convEdge[i] = -1
+		if d.convPacks[i] == 0 {
+			continue
 		}
-	}
-	// A node's share of the packets in the window sets its size and, with hubs, its room in the
-	// layout: the square root, so area follows packets (D83, D85); without hubs, D81's log scale.
-	d.share = make([]float32, len(d.drawn))
-	peakB := 1.0
-	if len(d.drawn) > 0 {
-		peakB = float64(max(d.winPk[d.drawn[0]], 1))
-	}
-	for i, id := range d.drawn {
-		b := float64(d.winPk[id])
-		if look.hub > 1 {
-			d.share[i] = float32(math.Sqrt(b / peakB))
-		} else {
-			d.share[i] = float32(math.Log1p(b) / math.Log1p(peakB))
+		a, b := d.fine.of[cv.A], d.fine.of[cv.B]
+		if a < 0 || b < 0 {
+			continue
 		}
-	}
-	d.layout.nodes = slices.Sorted(slices.Values(d.drawn))
-	d.layout.sep, d.layout.pull, d.layout.soften = look.minSep, look.pull, look.soften
-	subnets := map[[8]byte]int32{}
-	d.groupOf = make([]int32, len(d.drawn))
-	for _, id := range d.layout.nodes {
-		d.layout.weight = append(d.layout.weight, 1+(look.hub-1)*d.share[d.slot[id]])
-		k := subnet(d.eps[id].Addr)
-		g, ok := subnets[k]
+		if cv.A == cv.B {
+			continue // an endpoint with itself: counted once in its totals, not drawn
+		}
+		if a == b {
+			d.fineInside[a][0] += d.convPacks[i]
+			d.fineInside[a][1] += d.convBytes[i]
+			continue
+		}
+		k := [2]int32{min(a, b), max(a, b)}
+		e, ok := pair[k]
 		if !ok {
-			g = int32(len(subnets))
-			subnets[k] = g
-			d.prefix = append(d.prefix, prefixOf(d.eps[id].Addr))
+			e = int32(len(d.fineEdges))
+			pair[k] = e
+			d.fineEdges = append(d.fineEdges, graphEdge{a: k[0], b: k[1]})
+		}
+		d.fineEdges[e].packets += d.convPacks[i]
+		d.fineEdges[e].bytes += d.convBytes[i]
+		d.fineEdges[e].convs++
+		d.convEdge[i] = e
+	}
+
+	// A node's share of the packets in the window sets its room in the layout (D83, D85).
+	share := nodeShares(d.fine.nodes)
+	d.layout.sep, d.layout.pull, d.layout.soften = look.minSep, look.pull, look.soften
+	at := make([]int32, ne) // the layout's nodes are sorted by ID: their fine node
+	for i, id := range d.fineRep {
+		at[id] = int32(i)
+	}
+	d.layout.nodes = slices.Sorted(slices.Values(d.fineRep))
+	groups := map[string]int32{}
+	for _, id := range d.layout.nodes {
+		i := at[id]
+		d.layout.weight = append(d.layout.weight, 1+(look.hub-1)*share[i])
+		k := groupName(d.fine.nodes[i], d.eps)
+		g, ok := groups[k]
+		if !ok {
+			g = int32(len(groups))
+			groups[k] = g
 		}
 		d.layout.group = append(d.layout.group, g)
-		d.groupOf[d.slot[id]] = g
 	}
-	for _, ci := range d.edges {
-		f := math.Log1p(float64(d.convBytes[ci])) / math.Log1p(float64(peak))
-		d.edgeTier = append(d.edgeTier, uint8(min(int(f*3), 2)))
-		cv := d.convs[ci]
-		d.layout.edges = append(d.layout.edges, [2]int32{int32(cv.A), int32(cv.B)})
+	for _, e := range d.fineEdges {
+		d.layout.edges = append(d.layout.edges, [2]int32{d.fineRep[e.a], d.fineRep[e.b]})
 	}
 	return d
+}
+
+// nodeShares is each node's share of the packets in the window, from the busiest's (nodes are
+// busiest first): the square root, so area follows packets (D83, D85); without hubs, D81's log
+// scale.
+func nodeShares(nodes []foldNode) []float32 {
+	share := make([]float32, len(nodes))
+	if len(nodes) == 0 {
+		return share
+	}
+	peak := float64(max(nodes[0].packets, 1))
+	for i, n := range nodes {
+		b := float64(max(n.packets, 0))
+		if look.hub > 1 {
+			share[i] = float32(math.Sqrt(b / peak))
+		} else {
+			share[i] = float32(math.Log1p(b) / math.Log1p(peak))
+		}
+	}
+	return share
+}
+
+// groupName is the subnet a node is shaded and pulled together with (D83, D84): an endpoint's
+// /24 or /64; a folded node is a group of its own.
+func groupName(n foldNode, eps []engine.Endpoint) string {
+	if len(n.members) == 1 {
+		return prefixOf(eps[n.members[0]].Addr)
+	}
+	return "folded " + n.prefix.String()
+}
+
+// nodeName is how a node is labelled: an endpoint's address, or a folded subnet's prefix and
+// member count, "10.1.7.0/24 · 44" (D140(1)).
+func nodeName(n foldNode, eps []engine.Endpoint) string {
+	if len(n.members) == 1 {
+		return eps[n.members[0]].Addr.String()
+	}
+	return fmt.Sprintf("%s · %d", n.prefix, len(n.members))
 }
 
 // subnet is an address's /24 (IPv4) or /64 (IPv6), the group the layout pulls together (D83).
@@ -398,7 +467,162 @@ func prefixOf(a netip.Addr) string {
 	return p.String()
 }
 
-func (d *graphData) drawnID(id int32) bool { return int(id) < len(d.slot) && d.slot[id] >= 0 }
+// graphCut is the folding drawn at one room: a coarser cut of the same tree as data.fine, whose
+// nodes are each one or more fine nodes (D140).
+type graphCut struct {
+	data   *graphData
+	room   int
+	nodes  []foldNode  // busiest first
+	name   []string    // by node: its label
+	fineTo []int32     // fine node → node
+	edges  []graphEdge // fine edges summed between nodes
+	edgeOf []int32     // fine edge → index in edges, or -1 when within a node
+	inside [][2]int64  // by node: packets and bytes of conversations within it
+	share  []float32   // by node: its size (D85)
+	group  []int32     // by node: its shaded subnet, or -1 for a folded node
+	prefix []string    // by group: its name, such as 10.1.7.0/24
+}
+
+// cutGraph draws d's endpoints folded as f, a coarser cut than d.fine, from the fine folding:
+// no scan of the conversations.
+func cutGraph(d *graphData, f *folding, room int) *graphCut {
+	c := &graphCut{data: d, room: room}
+	c.nodes = f.nodes
+	c.fineTo = make([]int32, len(d.fine.nodes))
+	for i, n := range d.fine.nodes {
+		c.fineTo[i] = f.of[n.members[0]]
+	}
+	c.inside = make([][2]int64, len(c.nodes))
+	for i, in := range d.fineInside {
+		n := c.fineTo[i]
+		c.inside[n][0] += in[0]
+		c.inside[n][1] += in[1]
+	}
+	c.edgeOf = make([]int32, len(d.fineEdges))
+	pair := map[[2]int32]int32{}
+	var peak int64 = 1
+	for i, fe := range d.fineEdges {
+		a, b := c.fineTo[fe.a], c.fineTo[fe.b]
+		c.edgeOf[i] = -1
+		if a == b {
+			c.inside[a][0] += fe.packets
+			c.inside[a][1] += fe.bytes
+			continue
+		}
+		k := [2]int32{min(a, b), max(a, b)}
+		e, ok := pair[k]
+		if !ok {
+			e = int32(len(c.edges))
+			pair[k] = e
+			c.edges = append(c.edges, graphEdge{a: k[0], b: k[1]})
+		}
+		c.edges[e].packets += fe.packets
+		c.edges[e].bytes += fe.bytes
+		c.edges[e].convs += fe.convs
+		c.edgeOf[i] = e
+	}
+	for _, e := range c.edges {
+		peak = max(peak, e.bytes)
+	}
+	for i := range c.edges {
+		t := math.Log1p(float64(c.edges[i].bytes)) / math.Log1p(float64(peak))
+		c.edges[i].tier = uint8(min(int(t*3), 2))
+	}
+	c.share = nodeShares(c.nodes)
+	groups := map[string]int32{}
+	c.group = make([]int32, len(c.nodes))
+	for i, n := range c.nodes {
+		c.name = append(c.name, nodeName(n, d.eps))
+		c.group[i] = -1
+		if len(n.members) > 1 {
+			continue
+		}
+		k := groupName(n, d.eps)
+		g, ok := groups[k]
+		if !ok {
+			g = int32(len(groups))
+			groups[k] = g
+			c.prefix = append(c.prefix, k)
+		}
+		c.group[i] = g
+	}
+	return c
+}
+
+// nodeOf is the node holding endpoint id, or -1.
+func (c *graphCut) nodeOf(id engine.EndpointID) int32 {
+	if int(id) >= len(c.data.fine.of) {
+		return -1
+	}
+	if f := c.data.fine.of[id]; f >= 0 {
+		return c.fineTo[f]
+	}
+	return -1
+}
+
+// recut folds for the room at this zoom when it or the count has changed. A node that unfolds
+// starts where it was, so its parts spread from there; one that folds starts at its parts'
+// centre (D84.4).
+func (g *Graph) recut() {
+	room := g.readable()
+	if g.cut != nil && g.cut.data == g.graphData && g.cut.room == room {
+		return
+	}
+	old, oldPos, oldSet := g.cut, g.pos, g.posSet
+	f := g.order.cut(min(room, len(g.fine.nodes)))
+	if old != nil && old.data == g.graphData && len(old.nodes) == len(f.nodes) {
+		old.room = room // the same folding: cuts of one tree nest
+		return
+	}
+	c := cutGraph(g.graphData, f, room)
+	g.cut = c
+	g.pos, g.posSet = make([]f32.Point, len(c.nodes)), make([]bool, len(c.nodes))
+	if old == nil {
+		return
+	}
+	for i, n := range c.nodes {
+		o := old.nodeOf(engine.EndpointID(n.members[0]))
+		if o >= 0 && oldSet[o] && len(old.nodes[o].members) >= len(n.members) {
+			g.pos[i], g.posSet[i] = oldPos[o], true
+		}
+	}
+}
+
+// place moves each node of the cut towards the centre of its fine nodes as laid out, by k; it
+// reports whether any still moves.
+func (g *Graph) place(k float32) bool {
+	c := g.cut
+	n := len(c.nodes)
+	g.ctrSum, g.ctrN = grow(g.ctrSum[:0], n)[:n], grow(g.ctrN[:0], n)[:n]
+	clear(g.ctrSum)
+	clear(g.ctrN)
+	for i, id := range g.fineRep {
+		if g.isShown(id) {
+			t := c.fineTo[i]
+			g.ctrSum[t] = g.ctrSum[t].Add(g.shown[id])
+			g.ctrN[t]++
+		}
+	}
+	moving := false
+	for i := range n {
+		if g.ctrN[i] == 0 {
+			continue
+		}
+		t := g.ctrSum[i].Mul(1 / float32(g.ctrN[i]))
+		if !g.posSet[i] || k >= 1 {
+			g.pos[i], g.posSet[i] = t, true
+			continue
+		}
+		d := t.Sub(g.pos[i])
+		if d.X*d.X+d.Y*d.Y < 1e-6 {
+			g.pos[i] = t
+			continue
+		}
+		g.pos[i] = g.pos[i].Add(d.Mul(k))
+		moving = true
+	}
+	return moving
+}
 
 func (g *Graph) snapStill() {
 	nodes := g.still.nodesOf()
@@ -466,7 +690,7 @@ func (g *Graph) easing(now time.Time) float32 {
 func (g *Graph) ease(k float32) bool {
 	g.shown, g.placed = grow(g.shown, len(g.target)), grow(g.placed, len(g.target))
 	moving := false
-	for _, id := range g.drawn {
+	for _, id := range g.fineRep {
 		if int(id) >= len(g.inSnap) || !g.inSnap[id] {
 			continue
 		}
@@ -494,11 +718,12 @@ func grow[T any](s []T, n int) []T {
 	return s
 }
 
-// readable is how many of the drawn endpoints, busiest first, the pane has room for at this zoom:
-// one per cellDp² of the pane at the fitted view, more as the user zooms in (D77).
+// readable is how many nodes the pane has room for at this zoom: one per cellDp² of the pane at
+// the fitted view, more as the user zooms in (D77), and at most drawnMost (D44). The endpoints
+// fold to fit it (D140).
 func (g *Graph) readable() int {
-	z := float32(1)
-	if g.fitScale > 0 {
+	z := float32(1) // the fitted view, also while easing to it, so the folds hold still
+	if g.manual && g.fitScale > 0 {
 		z = g.scale / g.fitScale
 	}
 	return g.readableAt(z)
@@ -508,30 +733,51 @@ func (g *Graph) readable() int {
 func (g *Graph) readableAt(z float32) int {
 	cell := float64(look.cellDp * g.dp)
 	n := float64(g.size.X) * float64(g.size.Y) / (cell * cell) * float64(z*z)
-	return min(len(g.drawn), max(int(n), 1))
+	return min(drawnMost, max(int(n), 1))
 }
 
-// isShown reports whether an endpoint is drawn and has a position.
+// isShown reports whether a laid-out node (by the ID the layout knows it by) has a position.
 func (g *Graph) isShown(id int32) bool {
-	return g.drawnID(id) && int(id) < len(g.inSnap) && g.inSnap[id] && g.placed[id]
+	return int(id) < len(g.inSnap) && g.inSnap[id] && int(id) < len(g.placed) && g.placed[id]
 }
 
-// visible reports whether an endpoint is on screen this frame.
-func (g *Graph) visible(id engine.EndpointID) bool {
-	return int(id) < len(g.visGen) && g.visGen[id] == g.gen
+// visible reports whether a node of the cut is on screen this frame.
+func (g *Graph) visible(n int32) bool {
+	return n >= 0 && int(n) < len(g.visGen) && g.visGen[n] == g.gen
 }
 
-// fitView works out the view that shows the endpoints readable at the fitted view (D77) and eases
-// towards it, unless the user has panned or zoomed; it reports whether it still moves.
+// fitView works out the view that shows the nodes drawn at the fitted view, folded for its room
+// (D77, D140): that room depends only on the pane's size, so the view doesn't change as the zoom
+// folds or unfolds them. It eases towards it, unless the user has panned or zoomed; it reports
+// whether it still moves.
 func (g *Graph) fitView(gtx layout.Context, k float32) bool {
+	if room := g.readableAt(1); g.fitData != g.graphData || g.fitRoom != room {
+		g.fitData, g.fitRoom = g.graphData, room
+		f := g.order.cut(min(room, len(g.fine.nodes)))
+		g.fitTo = g.fitTo[:0]
+		for _, n := range g.fine.nodes {
+			g.fitTo = append(g.fitTo, f.of[n.members[0]])
+		}
+		g.fitN = len(f.nodes)
+	}
+	g.ctrSum, g.ctrN = grow(g.ctrSum[:0], g.fitN)[:g.fitN], grow(g.ctrN[:0], g.fitN)[:g.fitN]
+	clear(g.ctrSum)
+	clear(g.ctrN)
+	for i, id := range g.fineRep {
+		if g.isShown(id) {
+			t := g.fitTo[i]
+			g.ctrSum[t] = g.ctrSum[t].Add(g.shown[id])
+			g.ctrN[t]++
+		}
+	}
 	minP := f32.Pt(math.MaxFloat32, math.MaxFloat32)
 	maxP := f32.Pt(-math.MaxFloat32, -math.MaxFloat32)
 	found := false
-	for _, id := range g.drawn[:g.readableAt(1)] {
-		if !g.isShown(id) {
+	for i, n := range g.ctrN {
+		if n == 0 {
 			continue
 		}
-		p := g.shown[id]
+		p := g.ctrSum[i].Mul(1 / float32(n))
 		minP = f32.Pt(min(minP.X, p.X), min(minP.Y, p.Y))
 		maxP = f32.Pt(max(maxP.X, p.X), max(maxP.Y, p.Y))
 		found = true
@@ -677,29 +923,38 @@ func (g *Graph) Layout(gtx layout.Context, th *Theme, v *engine.View, win engine
 	if g.fitView(gtx, k) {
 		moving = true
 	}
+	g.recut()
+	if g.place(k) {
+		moving = true
+	}
 	if moving {
 		gtx.Execute(op.InvalidateCmd{})
 	}
 
+	c := g.cut
 	dp := gtx.Metric.PxPerDp
-	ne := len(g.eps)
-	g.scr, g.visGen, g.radius = grow(g.scr, ne), grow(g.visGen, ne), grow(g.radius, ne)
+	nn := len(c.nodes)
+	g.scr, g.visGen, g.radius = grow(g.scr, nn), grow(g.visGen, nn), grow(g.radius, nn)
 	g.gen++
-	// The busiest endpoints the pane has room for at this zoom are shown (D77). A node is sized by
-	// its traffic but never wider than the layout's spacing allows, so none overlap (D78).
-	g.shownN = g.readable()
-	room := look.fill * look.minSep * g.scale / 2
-	for _, id := range g.drawn[:g.shownN] {
-		if g.isShown(id) {
-			g.scr[id], g.visGen[id] = g.toScreen(g.shown[id]), g.gen
-			f := g.share[g.slot[id]]
-			g.radius[id] = min((look.sizeMinDp+(look.sizeMaxDp-look.sizeMinDp)*f)*dp, room*(1+(look.hub-1)*f))
+	// Every node of the cut is shown (D140). A node is sized by its traffic but never wider than
+	// a share of the way to the nearest node, so none overlap (D78).
+	for i := range nn {
+		if g.posSet[i] {
+			g.scr[i], g.visGen[i] = g.toScreen(g.pos[i]), g.gen
 		}
 	}
+	g.nearest(nn)
+	for i := range int32(nn) {
+		if g.visible(i) {
+			f := c.share[i]
+			g.radius[i] = min((look.sizeMinDp+(look.sizeMaxDp-look.sizeMinDp)*f)*dp, look.fill*g.near[i]/2)
+		}
+	}
+	g.strengths()
 
 	// Pulses: packets sent in the last `travel`, where they are along their edge. Their
 	// conversations' edges are drawn brightest.
-	g.active, g.edgePk = grow(g.active, len(g.edges)), grow(g.edgePk, len(g.edges))
+	g.active, g.edgePk = grow(g.active, len(c.edges)), grow(g.edgePk, len(c.edges))
 	g.busy = g.busy[:0]
 	for i := range g.pulses {
 		g.pulses[i] = g.pulses[i][:0]
@@ -720,14 +975,18 @@ func (g *Graph) Layout(gtx layout.Context, th *Theme, v *engine.View, win engine
 			}
 			f0 := float32(playhead-mid) / float32(travel)
 			for _, p := range sl.pulses {
-				if int(p.Conv) >= len(g.edgeOf) || g.edgeOf[p.Conv] < 0 {
+				if int(p.Conv) >= len(g.convEdge) || g.convEdge[p.Conv] < 0 {
 					continue
+				}
+				e := c.edgeOf[g.convEdge[p.Conv]]
+				if e < 0 {
+					continue // within a folded node: not drawn (D140)
 				}
 				cv := g.convs[p.Conv]
-				if !g.visible(cv.A) || !g.visible(cv.B) {
+				a, b := c.nodeOf(cv.A), c.nodeOf(cv.B)
+				if !g.visible(a) || !g.visible(b) {
 					continue
 				}
-				e := g.edgeOf[p.Conv]
 				if g.active[e] != g.gen {
 					g.active[e], g.edgePk[e] = g.gen, 0
 					g.busy = append(g.busy, e)
@@ -741,8 +1000,8 @@ func (g *Graph) Layout(gtx layout.Context, th *Theme, v *engine.View, win engine
 				if !p.AtoB {
 					f = 1 - f
 				}
-				a, b := g.scr[cv.A], g.scr[cv.B]
-				g.pulses[p.Proto] = append(g.pulses[p.Proto], a.Add(b.Sub(a).Mul(f)))
+				pa, pb := g.scr[a], g.scr[b]
+				g.pulses[p.Proto] = append(g.pulses[p.Proto], pa.Add(pb.Sub(pa).Mul(f)))
 			}
 		})
 	}
@@ -755,10 +1014,9 @@ func (g *Graph) Layout(gtx layout.Context, th *Theme, v *engine.View, win engine
 	for i := range g.segs {
 		g.segs[i] = g.segs[i][:0]
 	}
-	for i, ci := range g.edges {
-		cv := g.convs[ci]
-		if g.visible(cv.A) && g.visible(cv.B) {
-			g.segs[g.edgeTier[i]] = append(g.segs[g.edgeTier[i]], g.scr[cv.A], g.scr[cv.B])
+	for _, e := range c.edges {
+		if g.visible(e.a) && g.visible(e.b) {
+			g.segs[e.tier] = append(g.segs[e.tier], g.scr[e.a], g.scr[e.b])
 		}
 	}
 	slices.SortFunc(g.busy, func(a, b int32) int {
@@ -769,8 +1027,8 @@ func (g *Graph) Layout(gtx layout.Context, th *Theme, v *engine.View, win engine
 	})
 	g.segActive = g.segActive[:0]
 	for _, e := range g.busy[:min(len(g.busy), look.brightMost)] {
-		cv := g.convs[g.edges[e]]
-		g.segActive = append(g.segActive, g.scr[cv.A], g.scr[cv.B])
+		ed := c.edges[e]
+		g.segActive = append(g.segActive, g.scr[ed.a], g.scr[ed.b])
 	}
 	// Every edge is dim, and dimmer as edges cover more of the pane.
 	tierAlpha := [3]float32{0.45, 0.8, 1.3}
@@ -809,9 +1067,9 @@ func (g *Graph) Layout(gtx layout.Context, th *Theme, v *engine.View, win engine
 	// Nodes, sized by their traffic. A ring is a disc under a smaller disc: stroking many
 	// circles in one path leaves streaks (lessons: Gio).
 	g.ctrs, g.rads = g.ctrs[:0], g.rads[:0]
-	for _, id := range g.drawn {
-		if g.visible(engine.EndpointID(id)) {
-			g.ctrs, g.rads = append(g.ctrs, g.scr[id]), append(g.rads, g.radius[id])
+	for i := range int32(nn) {
+		if g.visible(i) {
+			g.ctrs, g.rads = append(g.ctrs, g.scr[i]), append(g.rads, g.radius[i])
 		}
 	}
 	dots(gtx.Ops, g.ctrs, g.rads, th.NodeStroke)
@@ -823,14 +1081,8 @@ func (g *Graph) Layout(gtx layout.Context, th *Theme, v *engine.View, win engine
 
 	tip := g.hovered(gtx, th)
 	g.labels = append(g.labels[:0], g.drawLegend(gtx, th))
-	note := ""
 	if n, ok := g.s.matched(); ok && n == 0 && g.s.filter != nil {
-		note = "No packets match " + g.s.filter.String()
-	} else if more := g.hidden + len(g.drawn) - g.shownN; more > 0 { // endpoints with packets in the view
-		note = fmt.Sprintf("+%d more endpoints, not drawn", more)
-	}
-	if note != "" {
-		g.labels = append(g.labels, box(gtx, th, image.Pt(gtx.Dp(8), gtx.Dp(8)), []string{note}, nil))
+		g.labels = append(g.labels, box(gtx, th, image.Pt(gtx.Dp(8), gtx.Dp(8)), []string{"No packets match " + g.s.filter.String()}, nil))
 	}
 	g.drawLabels(gtx, th)
 	if tip != nil {
@@ -839,23 +1091,82 @@ func (g *Graph) Layout(gtx layout.Context, th *Theme, v *engine.View, win engine
 	return layout.Dimensions{Size: size}
 }
 
-// highlightEdges draws the edges of selected conversations in the warm accent, wider, and those
-// carrying selected packets lightly (D89(3)).
-func (g *Graph) highlightEdges(gtx layout.Context, th *Theme) {
+// nearest finds each drawn node's distance to the nearest other: a grid of cells as wide as the
+// largest node, so a node's nearest is in its own cell or the eight around it, or beyond the size
+// that matters.
+func (g *Graph) nearest(nn int) {
+	g.near = grow(g.near[:0], nn)[:nn]
+	cell := 2 * look.sizeMaxDp * g.dp / look.fill
+	type key struct{ x, y int32 }
+	grid := make(map[key][]int32, nn)
+	at := func(p f32.Point) key {
+		return key{int32(math.Floor(float64(p.X / cell))), int32(math.Floor(float64(p.Y / cell)))}
+	}
+	for i := range int32(nn) {
+		if g.visible(i) {
+			k := at(g.scr[i])
+			grid[k] = append(grid[k], i)
+		}
+	}
+	for i := range int32(nn) {
+		if !g.visible(i) {
+			continue
+		}
+		best := cell
+		k := at(g.scr[i])
+		for dx := int32(-1); dx <= 1; dx++ {
+			for dy := int32(-1); dy <= 1; dy++ {
+				for _, j := range grid[key{k.x + dx, k.y + dy}] {
+					if j != i {
+						d := g.scr[i].Sub(g.scr[j])
+						best = min(best, float32(math.Hypot(float64(d.X), float64(d.Y))))
+					}
+				}
+			}
+		}
+		g.near[i] = best
+	}
+}
+
+// strengths works out each node's and edge's selection strength: the strongest of its
+// endpoints' or conversations' (D89(3), D140).
+func (g *Graph) strengths() {
+	c := g.cut
+	g.nodeStr = grow(g.nodeStr[:0], len(c.nodes))[:len(c.nodes)]
+	g.edgeStr = grow(g.edgeStr[:0], len(c.edges))[:len(c.edges)]
+	clear(g.nodeStr)
+	clear(g.edgeStr)
 	if g.s == nil || g.s.sel.count() == 0 {
 		return
 	}
-	var sel, lit []f32.Point
-	for _, ci := range g.edges {
-		cv := g.convs[ci]
-		if !g.visible(cv.A) || !g.visible(cv.B) {
+	for i, n := range c.nodes {
+		for _, id := range n.members {
+			g.nodeStr[i] = max(g.nodeStr[i], g.s.strength(selEndpoints, uint32(id)))
+		}
+	}
+	for ci, fe := range g.convEdge {
+		if fe < 0 {
 			continue
 		}
-		switch g.s.strength(selConversations, uint32(ci)) {
+		if e := c.edgeOf[fe]; e >= 0 {
+			g.edgeStr[e] = max(g.edgeStr[e], g.s.strength(selConversations, uint32(ci)))
+		}
+	}
+}
+
+// highlightEdges draws the edges of selected conversations in the warm accent, wider, and those
+// carrying selected packets lightly (D89(3)); a summed edge as its strongest conversation.
+func (g *Graph) highlightEdges(gtx layout.Context, th *Theme) {
+	var sel, lit []f32.Point
+	for i, e := range g.cut.edges {
+		if !g.visible(e.a) || !g.visible(e.b) {
+			continue
+		}
+		switch g.edgeStr[i] {
 		case selected:
-			sel = append(sel, g.scr[cv.A], g.scr[cv.B])
+			sel = append(sel, g.scr[e.a], g.scr[e.b])
 		case carriesSelected:
-			lit = append(lit, g.scr[cv.A], g.scr[cv.B])
+			lit = append(lit, g.scr[e.a], g.scr[e.b])
 		}
 	}
 	dp := gtx.Metric.PxPerDp
@@ -864,78 +1175,96 @@ func (g *Graph) highlightEdges(gtx layout.Context, th *Theme) {
 }
 
 // highlightNodes rings selected endpoints in the warm accent with a thicker ring, and those
-// carrying selected packets lightly (D89(3)), over the rings in g.ctrs and g.rads.
+// carrying selected packets lightly (D89(3)), over the rings in g.ctrs and g.rads; a folded node
+// as its strongest endpoint.
 func (g *Graph) highlightNodes(gtx layout.Context, th *Theme) {
-	if g.s == nil || g.s.sel.count() == 0 {
-		return
-	}
 	dp := gtx.Metric.PxPerDp
 	var selC, litC []f32.Point
 	var selR, litR []float32
-	for _, id := range g.drawn {
-		if !g.visible(engine.EndpointID(id)) {
+	for i := range int32(len(g.cut.nodes)) {
+		if !g.visible(i) {
 			continue
 		}
-		switch g.s.strength(selEndpoints, uint32(id)) {
+		switch g.nodeStr[i] {
 		case selected:
-			selC, selR = append(selC, g.scr[id]), append(selR, g.radius[id]+1.5*dp)
+			selC, selR = append(selC, g.scr[i]), append(selR, g.radius[i]+1.5*dp)
 		case carriesSelected:
-			litC, litR = append(litC, g.scr[id]), append(litR, g.radius[id])
+			litC, litR = append(litC, g.scr[i]), append(litR, g.radius[i])
 		}
 	}
 	dots(gtx.Ops, litC, litR, withAlpha(th.Playhead, 0xb0))
 	dots(gtx.Ops, selC, selR, th.Playhead)
 }
 
-// hovered highlights the endpoint or conversation under the pointer and returns its tooltip.
+// hovered highlights the node or edge under the pointer and returns its tooltip: a folded node's
+// traffic with the rest of the capture and within it (D140), a summed edge's conversations.
 func (g *Graph) hovered(gtx layout.Context, th *Theme) []string {
 	if !g.hovering || g.dragging {
 		return nil
 	}
 	dp := gtx.Metric.PxPerDp
+	c := g.cut
 	if best := g.nodeAt(g.hover); best >= 0 {
-		c, r := g.scr[best], g.radius[best]+2*dp
-		dots(gtx.Ops, []f32.Point{c}, []float32{r}, th.Playhead)
-		dots(gtx.Ops, []f32.Point{c}, []float32{r - 2*dp}, th.Node)
-		return []string{g.eps[best].Addr.String(), totals(g.epPackets[best], g.epBytes[best])}
+		ctr, r := g.scr[best], g.radius[best]+2*dp
+		dots(gtx.Ops, []f32.Point{ctr}, []float32{r}, th.Playhead)
+		dots(gtx.Ops, []f32.Point{ctr}, []float32{r - 2*dp}, th.Node)
+		n := c.nodes[best]
+		var pk, by int64
+		for _, id := range n.members {
+			pk, by = pk+g.epPackets[id], by+g.epBytes[id]
+		}
+		if len(n.members) == 1 {
+			return []string{c.name[best], totals(pk, by)}
+		}
+		in := c.inside[best] // counted once, though each of its conversations has both ends inside
+		return []string{c.name[best] + " endpoints", totals(pk-2*in[0], by-2*in[1]) + " with the rest",
+			totals(in[0], in[1]) + " within"}
 	}
 	edge := g.edgeAt(g.hover)
 	if edge < 0 {
 		return nil
 	}
-	ci := g.edges[edge]
-	cv := g.convs[ci]
-	lines(gtx.Ops, []f32.Point{g.scr[cv.A], g.scr[cv.B]}, 2.5*dp, th.Playhead)
-	return []string{g.eps[cv.A].Addr.String() + " ↔ " + g.eps[cv.B].Addr.String(), totals(g.convPacks[ci], g.convBytes[ci])}
+	e := c.edges[edge]
+	lines(gtx.Ops, []f32.Point{g.scr[e.a], g.scr[e.b]}, 2.5*dp, th.Playhead)
+	rows := []string{c.name[e.a] + " ↔ " + c.name[e.b], totals(e.packets, e.bytes)}
+	if e.convs > 1 {
+		rows = append(rows, fmt.Sprintf("%d conversations", e.convs))
+	}
+	return rows
 }
 
-// nodeAt is the endpoint drawn at p (within 3 dp of its disc), the nearest if several; −1 if none.
+// nodeAt is the node drawn at p (within 3 dp of its disc), the nearest if several; −1 if none.
 // Positions are the last frame's.
 func (g *Graph) nodeAt(p f32.Point) int32 {
 	best, bestD := int32(-1), float32(math.MaxFloat32)
-	for _, id := range g.drawn {
-		if !g.visible(engine.EndpointID(id)) {
+	if g.cut == nil {
+		return -1
+	}
+	for i := range int32(len(g.cut.nodes)) {
+		if !g.visible(i) {
 			continue
 		}
-		d := g.scr[id].Sub(p)
+		d := g.scr[i].Sub(p)
 		dd := d.X*d.X + d.Y*d.Y
-		r := g.radius[id] + 3*g.dp
+		r := g.radius[i] + 3*g.dp
 		if dd <= r*r && dd < bestD {
-			best, bestD = id, dd
+			best, bestD = i, dd
 		}
 	}
 	return best
 }
 
-// edgeAt is the index in edges of the edge drawn within 4 dp of p, the nearest; −1 if none.
+// edgeAt is the index in cut.edges of the edge drawn within 4 dp of p, the nearest; −1 if none.
 func (g *Graph) edgeAt(p f32.Point) int {
 	edge, edgeD := -1, 4*g.dp
-	for i, ci := range g.edges {
-		cv := g.convs[ci]
-		if !g.visible(cv.A) || !g.visible(cv.B) {
+	if g.cut == nil {
+		return -1
+	}
+	for i, e := range g.cut.edges {
+		if !g.visible(e.a) || !g.visible(e.b) {
 			continue
 		}
-		if d := segDist(p, g.scr[cv.A], g.scr[cv.B]); d < edgeD {
+		if d := segDist(p, g.scr[e.a], g.scr[e.b]); d < edgeD {
 			edge, edgeD = i, d
 		}
 	}
@@ -949,9 +1278,10 @@ type subnetLabel struct {
 }
 
 // click selects what is under p (P5, D89(1)): a subnet's name selects its endpoints, a node its
-// endpoint, an edge its conversation; Ctrl adds or removes; a click on empty space clears.
+// endpoint or a folded node its endpoints, an edge its conversation or a summed edge its
+// conversations (D140); Ctrl adds or removes; a click on empty space clears.
 func (g *Graph) click(p f32.Point, mods key.Modifiers) {
-	if g.s == nil || g.graphData == nil || g.snap == nil {
+	if g.s == nil || g.graphData == nil || g.snap == nil || g.cut == nil {
 		return
 	}
 	add := mods.Contain(key.ModShortcut)
@@ -962,46 +1292,57 @@ func (g *Graph) click(p f32.Point, mods key.Modifiers) {
 			return
 		}
 	}
-	pick := func(k selKind, id uint32) {
-		if add {
-			g.s.toggleSelected(k, id)
-		} else {
-			g.s.selectOnly(k, id)
+	c := g.cut
+	if n := g.nodeAt(p); n >= 0 {
+		var ids []uint32
+		for _, id := range c.nodes[n].members {
+			ids = append(ids, uint32(id))
 		}
-	}
-	if id := g.nodeAt(p); id >= 0 {
-		pick(selEndpoints, uint32(id))
+		g.selectAll(selEndpoints, ids, add)
 	} else if e := g.edgeAt(p); e >= 0 {
-		pick(selConversations, uint32(g.edges[e]))
+		var ids []uint32
+		for ci, fe := range g.convEdge {
+			if fe >= 0 && c.edgeOf[fe] == int32(e) {
+				ids = append(ids, uint32(ci))
+			}
+		}
+		g.selectAll(selConversations, ids, add)
 	} else if !add {
 		g.s.clearSelection()
 	}
 }
 
-// selectSubnet selects every endpoint of the capture in subnet grp, drawn or not (D89(1)); with
-// add, they join the selection, or leave it if all were already selected.
+// selectSubnet selects every endpoint of the capture in subnet grp, drawn or not (D89(1)).
 func (g *Graph) selectSubnet(grp int32, add bool) {
-	pfx, err := netip.ParsePrefix(g.prefix[grp])
+	pfx, err := netip.ParsePrefix(g.cut.prefix[grp])
 	if err != nil {
 		return
 	}
 	var ids []uint32
-	all := true
 	for _, ep := range g.eps {
 		if pfx.Contains(ep.Addr) {
 			ids = append(ids, uint32(ep.ID))
-			all = all && g.s.sel.has(selEndpoints, uint32(ep.ID))
 		}
+	}
+	g.selectAll(selEndpoints, ids, add)
+}
+
+// selectAll selects ids; with add, they join the selection, or leave it if all were already
+// selected.
+func (g *Graph) selectAll(k selKind, ids []uint32, add bool) {
+	all := true
+	for _, id := range ids {
+		all = all && g.s.sel.has(k, id)
 	}
 	switch {
 	case !add:
-		g.s.selectOnly(selEndpoints, ids...)
+		g.s.selectOnly(k, ids...)
 	case all:
 		for _, id := range ids {
-			g.s.toggleSelected(selEndpoints, id)
+			g.s.toggleSelected(k, id)
 		}
 	default:
-		g.s.addToSelection(selEndpoints, ids...)
+		g.s.addToSelection(k, ids...)
 	}
 }
 
@@ -1042,7 +1383,7 @@ func sizeText(n int64) string {
 	return ""
 }
 
-// drawLabels writes the addresses of the busiest shown endpoints, beside their node, only where
+// drawLabels names the busiest nodes, beside them, only where
 // a label collides with nothing else drawn: no node, no other label, not the legend or the note
 // (D78). g.labels holds what is already placed; zooming in makes room for more.
 func (g *Graph) drawLabels(gtx layout.Context, th *Theme) {
@@ -1056,9 +1397,9 @@ func (g *Graph) drawLabels(gtx layout.Context, th *Theme) {
 		}
 		g.inked.mark(g.segActive)
 	}
-	for _, id := range g.drawn[:g.shownN] {
-		if g.visible(engine.EndpointID(id)) {
-			c, r := g.scr[id], g.radius[id]
+	for i := range int32(len(g.cut.nodes)) {
+		if g.visible(i) {
+			c, r := g.scr[i], g.radius[i]
 			g.nodeRects = append(g.nodeRects, image.Rect(int(c.X-r), int(c.Y-r), int(c.X+r)+1, int(c.Y+r)+1))
 		}
 	}
@@ -1071,14 +1412,14 @@ func (g *Graph) drawLabels(gtx layout.Context, th *Theme) {
 	lg := gtx
 	lg.Constraints = layout.Constraints{Max: g.size}
 	placed := 0
-	for _, id := range g.drawn[:g.shownN] {
+	for id := range int32(len(g.cut.nodes)) { // busiest first
 		if placed == labelMost {
 			break
 		}
-		if !g.visible(engine.EndpointID(id)) {
+		if !g.visible(id) {
 			continue
 		}
-		l := material.Label(th.M, unit.Sp(11), g.eps[id].Addr.String())
+		l := material.Label(th.M, unit.Sp(11), g.cut.name[id])
 		l.Color = th.TextMuted
 		m := op.Record(gtx.Ops)
 		sz := l.Layout(lg).Size
@@ -1103,16 +1444,17 @@ func (g *Graph) drawLabels(gtx layout.Context, th *Theme) {
 	}
 }
 
-// shadeSubnets draws a faint area behind each subnet's shown endpoints, one group at a time so
-// where two meet reads darker, and keeps where to name it (D84).
+// shadeSubnets draws a faint area behind each open subnet's shown endpoints, one group at a time
+// so where two meet reads darker, and keeps where to name it (D84); a folded subnet is a node.
 func (g *Graph) shadeSubnets(gtx layout.Context, th *Theme) {
 	dp := gtx.Metric.PxPerDp
-	ng := len(g.prefix)
+	c := g.cut
+	ng := len(c.prefix)
 	g.subN, g.subMin, g.subMax = grow(g.subN[:0], ng)[:ng], grow(g.subMin[:0], ng)[:ng], grow(g.subMax[:0], ng)[:ng]
 	clear(g.subN)
-	for _, id := range g.drawn[:g.shownN] {
-		if g.visible(engine.EndpointID(id)) {
-			g.subN[g.groupOf[g.slot[id]]]++
+	for i, grp := range c.group {
+		if grp >= 0 && g.visible(int32(i)) {
+			g.subN[grp]++
 		}
 	}
 	g.subOrder = g.subOrder[:0]
@@ -1123,11 +1465,11 @@ func (g *Graph) shadeSubnets(gtx layout.Context, th *Theme) {
 		g.subOrder = append(g.subOrder, int32(grp))
 		g.ctrs, g.rads = g.ctrs[:0], g.rads[:0]
 		lo, hi := f32.Pt(math.MaxFloat32, math.MaxFloat32), f32.Pt(-math.MaxFloat32, -math.MaxFloat32)
-		for _, id := range g.drawn[:g.shownN] {
-			if !g.visible(engine.EndpointID(id)) || g.groupOf[g.slot[id]] != int32(grp) {
+		for i, gi := range c.group {
+			if gi != int32(grp) || !g.visible(int32(i)) {
 				continue
 			}
-			g.ctrs, g.rads = append(g.ctrs, g.scr[id]), append(g.rads, g.radius[id])
+			g.ctrs, g.rads = append(g.ctrs, g.scr[i]), append(g.rads, g.radius[i])
 		}
 		// Each node's disc reaches most of the way to its nearest neighbour in the subnet, so the
 		// discs merge into one area.
@@ -1199,7 +1541,7 @@ func (g *Graph) drawSubnetLabels(gtx layout.Context, th *Theme, free func(image.
 	lg.Constraints = layout.Constraints{Max: g.size}
 	g.subLabels = g.subLabels[:0]
 	for _, grp := range g.subOrder {
-		l := material.Label(th.M, unit.Sp(11), g.prefix[grp])
+		l := material.Label(th.M, unit.Sp(11), g.cut.prefix[grp])
 		l.Color = th.TextMuted
 		l.Font.Weight = font.Bold
 		m := op.Record(gtx.Ops)

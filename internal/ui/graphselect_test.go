@@ -22,14 +22,17 @@ func toWindow(t *testing.T, h *harness, p f32.Point) f32.Point {
 // edgePoint is the middle of a drawn edge with no node under it, in pane coordinates.
 func edgePoint(t *testing.T, g *Graph) (f32.Point, engine.ConversationID) {
 	t.Helper()
-	for i, ci := range g.edges {
-		cv := g.convs[ci]
-		if !g.visible(cv.A) || !g.visible(cv.B) {
+	for i, e := range g.cut.edges {
+		if !g.visible(e.a) || !g.visible(e.b) || e.convs != 1 {
 			continue
 		}
-		mid := g.scr[cv.A].Add(g.scr[cv.B]).Mul(0.5)
+		mid := g.scr[e.a].Add(g.scr[e.b]).Mul(0.5)
 		if g.nodeAt(mid) < 0 && g.edgeAt(mid) == i {
-			return mid, engine.ConversationID(ci)
+			for ci, fe := range g.convEdge {
+				if fe >= 0 && g.cut.edgeOf[fe] == int32(i) {
+					return mid, engine.ConversationID(ci)
+				}
+			}
 		}
 	}
 	t.Fatal("no edge to click")
@@ -42,7 +45,7 @@ func edgePoint(t *testing.T, g *Graph) (f32.Point, engine.ConversationID) {
 func TestGraphClickSelects(t *testing.T) {
 	h := newHarness(t, DarkPalette, "../../testdata/small.pcap", image.Pt(1000, 640), 0.5)
 	g := &h.v.graph
-	id := uint32(g.drawn[0])
+	id := uint32(g.cut.nodes[0].members[0])
 	h.click(busiest(t, h), 0)
 	if h.v.sel.kind != selEndpoints || h.v.sel.count() != 1 || !h.v.sel.has(selEndpoints, id) {
 		t.Fatalf("click on the busiest node: %+v", h.v.sel)
@@ -78,7 +81,7 @@ func TestGraphClickSelects(t *testing.T) {
 	l := g.subLabels[0]
 	c := l.r.Min.Add(l.r.Max).Div(2)
 	h.click(toWindow(t, h, f32.Pt(float32(c.X), float32(c.Y))), 0)
-	pfx := netip.MustParsePrefix(g.prefix[l.grp])
+	pfx := netip.MustParsePrefix(g.cut.prefix[l.grp])
 	want := 0
 	for _, ep := range g.eps {
 		if pfx.Contains(ep.Addr) {
@@ -122,6 +125,88 @@ func TestRenderGraphSelected(t *testing.T) {
 			h.r.Queue(pointer.Event{Kind: pointer.Leave, Source: pointer.Mouse}) // no hover in the picture
 			h.frame()
 			checkRender(t, "graph_selected", p, h.screenshot())
+		})
+	}
+}
+
+// A folded node selects its endpoints and its tooltip tells its traffic with the rest and within;
+// a summed edge selects its conversations (D140).
+func TestGraphFoldedSelects(t *testing.T) {
+	h := newHarness(t, DarkPalette, "../../testdata/net-small.pcapng", image.Pt(1000, 640), 0.5)
+	g := &h.v.graph
+	c := g.cut
+	node := int32(-1)
+	for i, n := range c.nodes {
+		if len(n.members) > 1 && g.visible(int32(i)) && g.nodeAt(g.scr[i]) == int32(i) && c.inside[i][0] > 0 {
+			node = int32(i)
+			break
+		}
+	}
+	if node < 0 {
+		t.Fatal("no folded node with traffic inside it to click")
+	}
+	n := c.nodes[node]
+	h.pointer(pointer.Move, toWindow(t, h, g.scr[node]).X, toWindow(t, h, g.scr[node]).Y)
+	tip := g.hovered(h.gtx(), h.v.th)
+	if len(tip) != 3 || tip[0] != c.name[node]+" endpoints" || tip[2] != totals(c.inside[node][0], c.inside[node][1])+" within" {
+		t.Fatalf("tooltip %q", tip)
+	}
+	h.click(toWindow(t, h, g.scr[node]), 0)
+	if h.v.sel.kind != selEndpoints || h.v.sel.count() != len(n.members) {
+		t.Fatalf("click on %s: %d selected", c.name[node], h.v.sel.count())
+	}
+	for _, id := range n.members {
+		if !h.v.sel.has(selEndpoints, uint32(id)) {
+			t.Fatalf("endpoint %d of %s not selected", id, c.name[node])
+		}
+	}
+	if g.nodeStr[node] != selected {
+		t.Fatal("the folded node isn't drawn selected")
+	}
+	h.click(toWindow(t, h, g.scr[node]), key.ModShortcut)
+	if h.v.sel.count() != 0 {
+		t.Fatal("Ctrl+click didn't take the folded node's endpoints out")
+	}
+
+	// A summed edge: two or more conversations.
+	for i, e := range c.edges {
+		if e.convs < 2 || !g.visible(e.a) || !g.visible(e.b) {
+			continue
+		}
+		mid := g.scr[e.a].Add(g.scr[e.b]).Mul(0.5)
+		if g.nodeAt(mid) >= 0 || g.edgeAt(mid) != i {
+			continue
+		}
+		h.click(toWindow(t, h, mid), 0)
+		if h.v.sel.kind != selConversations || h.v.sel.count() != int(e.convs) {
+			t.Fatalf("click on a summed edge of %d conversations: %d selected", e.convs, h.v.sel.count())
+		}
+		for ci, cv := range g.convs {
+			a, b := c.nodeOf(cv.A), c.nodeOf(cv.B)
+			in := g.convPacks[ci] > 0 && (a == e.a && b == e.b || a == e.b && b == e.a)
+			if in != h.v.sel.has(selConversations, uint32(ci)) {
+				t.Fatalf("conversation %d: in the edge %v, selected %v", ci, in, !in)
+			}
+		}
+		return
+	}
+	t.Fatal("no summed edge to click")
+}
+
+// Headless render check, dark and light: net-small (622 endpoints) folded at the fitted view and
+// zoomed in two notches, where the busiest subnets have unfolded in place (D140).
+func TestRenderGraphFolded(t *testing.T) {
+	for _, p := range palettes {
+		t.Run(p.Name, func(t *testing.T) {
+			h := newHarness(t, p, "../../testdata/net-small.pcapng", image.Pt(1000, 640), 0.5)
+			checkFolding(t, &h.v.graph)
+			checkRender(t, "graph_folded", p, h.screenshot())
+			r := graphRect(t, h)
+			h.scroll(f32.Pt(float32(r.Min.X+r.Max.X)/2, float32(r.Min.Y+r.Max.Y)/2), 2)
+			h.v.graph.hovering = false // no tooltip from the wheel's pointer in the picture
+			h.frame()
+			checkFolding(t, &h.v.graph)
+			checkRender(t, "graph_folded_zoomed", p, h.screenshot())
 		})
 	}
 }

@@ -347,30 +347,37 @@ dir       = "src" | "dst"
   the default and is kept; "Reset layout" restores the default. Named layouts are later.
 - **Keyboard** (D69): F6 moves focus between panes, Ctrl+Tab between tabs; Space, +, −, Home and
   End work everywhere; arrows go to the focused pane.
-- **Graph pane in M1** (D70, D71, D72, D77–D85): pan, zoom, fit, hover details; Barnes–Hut
-  layout off the UI goroutine; the busiest endpoints that fit the pane readably drawn (about
-  150–300 at default size) with a "+k more" note; nodes never overlap, sized by traffic with room
+- **Graph pane in M1** (D70, D71, D72, D77–D85, D140): pan, zoom, fit, hover details; Barnes–Hut
+  layout off the UI goroutine; every endpoint drawn, folded into subnets so the nodes fit the
+  pane readably (about 150–300 at default size); nodes never overlap, sized by traffic with room
   for hubs; a subnet's endpoints pulled together and shaded behind, named by prefix; labels only
   where they collide with nothing; edges dim, the busiest few bright; unconnected groups packed in
   rows; a pulse shape per protocol (D74: TCP circle, UDP square, ICMP diamond, other triangle,
   3.5 dp) with a halo that quietens as the view gets denser (D84); a legend. In detail:
-  - The tables are counted off the frame, at most twice a second while indexing. The 500 busiest
-    endpoints, by packets sent and received in the window, are laid out (D85; ranked off the frame
-    once the window settles) (N, D44, spike S13: the GPU's ceiling). Of those, the pane
-    shows as many, busiest first, as it has room for: one per 64 × 64 dp at the fitted view,
-    growing with the square of the zoom (D77, D81). A note in the top left counts the rest with
-    packets in the view, "+k more endpoints, not drawn", or says "No packets match …" when the
-    filter matches none. An edge is drawn when both its endpoints are.
-  - A node's share is the square root of its packets in the window over the busiest's, so area
-    follows packets (D85).
-    Its room in the layout is 1 + 2 × share edge lengths (3 for the busiest), and two nodes keep
-    the mean of their rooms apart. On screen a node's radius runs from 3 to 22 dp by share, but
-    never past 0.7 of its room, so nodes never overlap (D78, D84).
+  - The tables are counted off the frame, at most twice a second while indexing. Every endpoint
+    with packets in the view is inside exactly one drawn node (D140): its own, or a folded
+    subnet's. Subnets fold on byte boundaries (/8, /16, /24; IPv6 /32, /48, /64), each named by
+    the narrowest boundary its endpoints share, so every unfold splits a node; the busiest node,
+    by packets sent and received in the window, unfolds first (D85; ranked off the frame once the
+    window settles). At most 500 nodes are drawn (N, D44, spike S13: the GPU's ceiling), and the
+    pane shows as many as it has room for: one per 64 × 64 dp at the fitted view, growing with
+    the square of the zoom once the user has zoomed (D77, D81). A note in the top left says "No
+    packets match …" when the filter matches none.
+  - The folding for 500 nodes is the one laid out. A coarser folding draws each node at the
+    centre of the laid-out nodes it holds, so zooming in unfolds a node in place, its parts
+    spreading from where it was, and moves no node it doesn't unfold (D84(4)); zooming out folds
+    them back to their centre. A folded node is labelled "10.1.7.0/24 · 44" (prefix and endpoint
+    count). An edge between two nodes sums the conversations between their endpoints;
+    conversations within a node are not drawn.
+  - A node's share is the square root of its packets in the window over the busiest node's, so
+    area follows packets (D85). Its room in the layout is 1 + 2 × share edge lengths (3 for the
+    busiest), and two nodes keep the mean of their rooms apart. On screen a node's radius runs
+    from 3 to 22 dp by share, but never past 0.35 of the distance to the nearest drawn node, so
+    nodes never overlap (D78, D84, D140).
   - The layout pulls each subnet's endpoints (/24 for IPv4, /64 for IPv6) towards their centre
     and pushes subnets' centres apart; an edge pulls by (deg a × deg b)^−½, so the many edges of a
-    shared server don't drag every client to the middle (D84). The layout places all the endpoints
-    it may draw (D44), not only those shown, so nodes stay put as the zoom shows more.
-  - A subnet with at least 3 endpoints shown gets a faint shaded area behind them: each node's
+    shared server don't drag every client to the middle (D84). A folded node is a group of its own.
+  - A subnet with at least 3 endpoints shown unfolded gets a faint shaded area behind them: each node's
     disc reaches 0.6 of the way to its nearest same-subnet neighbour (4 to 40 dp past the node),
     joined by bands along a spanning tree, filled once. Its prefix (such as 10.1.7.0/24) is
     written above the area, else below, where it collides with nothing; the largest subnets
@@ -388,23 +395,26 @@ dir       = "src" | "dst"
   - The layout runs on its own goroutine and publishes positions about every 15 ms; drawn
     positions ease towards them, so merging or repacked groups move. The packing follows the
     pane's shape when it changes by more than 10 %.
-  - The view fits the endpoints shown at the fitted view, easing, until the user drags to pan or turns the wheel to
+  - The view fits the nodes drawn at the fitted view, easing, until the user drags to pan or turns the wheel to
     zoom about the pointer; "Fit to view" fits again.
   - Hovering an endpoint rings it and shows its address with packets and bytes over the capture;
-    hovering an edge shows "A ↔ B" with the conversation's totals.
-  - Address labels go right of the busiest shown endpoints, else left, only where a label and
+    hovering a folded node shows its packets and bytes with the rest of the capture and within
+    it; hovering an edge shows "A ↔ B" with its totals and, when it sums more than one, the
+    number of conversations.
+  - Labels (addresses, or a folded node's name) go right of the busiest nodes, else left, only where a label and
     2 dp around it touch no node, edge, other label, the legend or the note (D78); at most 200,
     so zooming in shows more of them.
   - The legend, bottom left, lists TCP, UDP, ICMP and Other with their shape, colour and the
     packets in the pulse window (the last pulse-travel time up to the playhead, from
-    `ProtocolActivity`, exact), hidden endpoints included; a last row, "Subnet", shows the shaded
+    `ProtocolActivity`, exact), traffic within folded nodes included; a last row, "Subnet", shows the shaded
     area's swatch.
-- **Selection in the Graph** (P5, D89): a click on a node selects its endpoint, on an edge its
-  conversation, on a subnet's name every endpoint of the capture in that subnet, drawn or not;
-  Ctrl+click adds or removes (a subnet: all of it); a click on empty space clears; a press moved
+- **Selection in the Graph** (P5, D89, D140): a click on a node selects its endpoint, or a folded
+  node's endpoints; on an edge its conversation, or every conversation it sums (provisional
+  D111); on a subnet's name every endpoint of the capture in that subnet;
+  Ctrl+click adds or removes (several: all of them); a click on empty space clears; a press moved
   6 dp is a drag and pans. Selected endpoints get a thicker ring and selected conversations a
   wider edge, in the warm accent; endpoints and edges carrying selected packets in the window
-  get a lighter warm ring or edge (D89(3)).
+  get a lighter warm ring or edge (D89(3)); a folded node or a summed edge shows its strongest.
 - **The Graph and the filter** (D120): the Graph counts, ranks, sizes and pulses through the
   filtered view. Endpoints and conversations with no matching packets are not drawn; a new filter
   is counted at once and the layout moves on from where it was; the legend counts only matching
