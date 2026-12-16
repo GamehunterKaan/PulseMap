@@ -754,3 +754,19 @@ the window is the whole capture it grows with indexing.
 *The price:* the zoom keys follow focus, so with the Timeline focused they no longer zoom the
 Graph; the Graph's drawn set changes once per page while playing zoomed in.
 
+**D110. The Flows table draws its cells from cached glyphs (track C, provisional (advisor), 2026-12-16).**
+Spike S21 showed that a table paging to new text every frame misses the frame bar at any number
+of rows, so D89(6)'s busiest-10,000 fallback would save nothing; this decides how the table copes.
+*Decision:* (a) cell text is drawn from glyphs shaped once per character and kept (per shaper and
+text size in pixels, so per px/dp), one path per cell; headers and the footer stay Labels; pages
+are not coalesced while the scroll bar's thumb is dragged. Cached glyphs match the whole string's
+shaping within half a pixel on the table's text, at 1 and 1.5 px/dp. Measured in the whole window
+(S21b: 1920×1200 px at 1.5 px/dp, bar and Timeline drawn, Flows in the main stack: 23 rows, 5
+columns), a new screen of rows every frame: 6.3–6.5 ms, worst 10.2 ms, on net-large (IPv4); 9.5
+ms, worst 16.3 ms, on an all-IPv6 capture in the quietest pass. While indexing, the rows change
+only when a new count has been sorted, at most twice a second.
+*The price:* a bigger Flows pane drops frames while paging fast: S21's table of 40 rows × 8
+columns of IPv6 took 16–17.5 ms a frame, worst 21 ms, so PageUp/PageDown held or a fast thumb
+drag over IPv6 rows runs below 60 fps once the pane is that large or E2's three columns join.
+Cells lose kerning (none found on the table's text). Exceeding SPEC's 16.7 ms is the product
+owner's to accept: for the next review round.

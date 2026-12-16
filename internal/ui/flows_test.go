@@ -1,0 +1,271 @@
+package ui
+
+import (
+	"cmp"
+	"image"
+	"strings"
+	"testing"
+	"time"
+
+	"gioui.org/f32"
+	"gioui.org/io/key"
+	"gioui.org/io/pointer"
+
+	"github.com/GamehunterKaan/PulseMap/internal/engine"
+)
+
+// openFlows opens small.pcap with the Flows pane in front.
+func openFlows(t *testing.T, pal Palette, size image.Point) (*harness, *Flows) {
+	t.Helper()
+	h := newHarness(t, pal, "../../testdata/small.pcap", size, 0.5)
+	h.v.dock.Show(PaneFlows)
+	h.frame()
+	h.frame()
+	p := h.v.panes[PaneFlows].(*Flows)
+	if p.t.shown < 8 {
+		t.Fatalf("only %d rows fit", p.t.shown)
+	}
+	return h, p
+}
+
+// flowsRect is the Flows pane's content in window coordinates.
+func flowsRect(t *testing.T, h *harness) image.Rectangle {
+	t.Helper()
+	for _, p := range h.v.dockUI.panes {
+		if p.kind == PaneFlows {
+			return p.r.Add(image.Pt(0, dockTop))
+		}
+	}
+	t.Fatal("no Flows pane drawn")
+	return image.Rectangle{}
+}
+
+// rowAt is a point in row r (counted from the top shown) of the Flows table, in column col.
+func rowAt(t *testing.T, h *harness, p *Flows, r, col int) f32.Point {
+	t.Helper()
+	fr := flowsRect(t, h)
+	x := 0
+	for _, c := range flowColumns[:col] {
+		x += int(c.width)
+	}
+	return f32.Pt(float32(fr.Min.X+x+10), float32(fr.Min.Y+int(tableHeadH)+r*int(tableRowH)+int(tableRowH)/2))
+}
+
+// click presses and releases the primary button at pt with mods held.
+func (h *harness) click(pt f32.Point, mods key.Modifiers) {
+	for _, k := range []pointer.Kind{pointer.Press, pointer.Release} {
+		h.r.Queue(pointer.Event{Kind: k, Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Position: pt, Modifiers: mods})
+		h.frame()
+	}
+	h.frame()
+}
+
+// flowCompare orders two rows of the shown order by column col, as the pane's sort should.
+func flowCompare(p *Flows, col int, a, b engine.FlowActivity) int {
+	fa, fb := p.flows[a.Flow], p.flows[b.Flow]
+	switch col {
+	case flowProto:
+		return cmp.Compare(protoName[fa.Proto], protoName[fb.Proto])
+	case flowA:
+		return cmp.Or(p.eps[fa.A].Addr.Compare(p.eps[fb.A].Addr), cmp.Compare(fa.APort, fb.APort))
+	case flowB:
+		return cmp.Or(p.eps[fa.B].Addr.Compare(p.eps[fb.B].Addr), cmp.Compare(fa.BPort, fb.BPort))
+	case flowPackets:
+		return cmp.Compare(a.Packets, b.Packets)
+	}
+	return cmp.Compare(a.Bytes, b.Bytes)
+}
+
+func checkOrder(t *testing.T, p *Flows, col int, desc bool) {
+	t.Helper()
+	o := p.shown
+	if o.col != col || o.desc != desc {
+		t.Fatalf("shown sorted by %d desc=%v, want %d desc=%v", o.col, o.desc, col, desc)
+	}
+	for r := 1; r < len(o.order); r++ {
+		a, b := p.row(r-1), p.row(r)
+		c := flowCompare(p, col, a, b)
+		if desc {
+			c = -c
+		}
+		if c > 0 || c == 0 && a.Flow >= b.Flow {
+			t.Fatalf("column %d desc=%v: row %d (%+v) before row %d (%+v)", col, desc, r-1, a, r, b)
+		}
+	}
+}
+
+// Every flow with packets in the window, once, most packets first (D89(6)).
+func TestFlowsListsEveryFlow(t *testing.T) {
+	h, p := openFlows(t, DarkPalette, image.Pt(1000, 900))
+	want := h.v.capture.FlowActivity(h.v.capture.Span())
+	if len(want) == 0 || len(p.shown.order) != len(want) {
+		t.Fatalf("%d rows, %d flows in the window", len(p.shown.order), len(want))
+	}
+	seen := map[engine.FlowID]bool{}
+	for r := range p.shown.order {
+		seen[p.row(r).Flow] = true
+	}
+	for _, fa := range want {
+		if !seen[fa.Flow] {
+			t.Fatalf("flow %d missing", fa.Flow)
+		}
+	}
+	checkOrder(t, p, flowPackets, true)
+	if c := p.cell(0, flowA); c == "" || p.cell(0, flowProto) == "" {
+		t.Fatalf("row 0: %q", c)
+	}
+}
+
+// A header click sorts by that column; a second click turns it round. Every column sorts.
+func TestFlowsSort(t *testing.T) {
+	h, p := openFlows(t, DarkPalette, image.Pt(1000, 900))
+	head := rowAt(t, h, p, 0, flowBytes)
+	head.Y -= float32(tableRowH)
+	h.click(head, 0)
+	checkOrder(t, p, flowBytes, true)
+	h.click(head, 0)
+	checkOrder(t, p, flowBytes, false)
+	for c := range flowColumns {
+		for _, desc := range []bool{false, true} {
+			p.sortCol, p.desc = c, desc
+			h.frame()
+			checkOrder(t, p, c, desc)
+		}
+	}
+	if addrPort("2001:db8::1", 443) != "[2001:db8::1]:443" || addrPort("10.0.0.1", 0) != "10.0.0.1" {
+		t.Fatal("addrPort")
+	}
+}
+
+// A click selects a flow, Ctrl+click adds or removes, Shift+click takes a range, a click on
+// empty space clears (D89(1)); the selected rows and their conversations are highlighted (D89(3)).
+func TestFlowsClickSelects(t *testing.T) {
+	h, p := openFlows(t, DarkPalette, image.Pt(1000, 900))
+	h.click(rowAt(t, h, p, 1, flowA), 0)
+	f1 := uint32(p.row(1).Flow)
+	if h.v.sel.kind != selFlows || h.v.sel.count() != 1 || !h.v.sel.has(selFlows, f1) {
+		t.Fatalf("click: %+v", h.v.sel)
+	}
+	if h.v.strength(selFlows, f1) != selected || h.v.strength(selConversations, uint32(p.flows[f1].Conv)) != carriesSelected {
+		t.Fatal("highlight")
+	}
+	h.click(rowAt(t, h, p, 3, flowA), key.ModShortcut)
+	h.click(rowAt(t, h, p, 4, flowA), key.ModShortcut)
+	h.click(rowAt(t, h, p, 3, flowA), key.ModShortcut)
+	if h.v.sel.count() != 2 || h.v.sel.has(selFlows, uint32(p.row(3).Flow)) || !h.v.sel.has(selFlows, uint32(p.row(4).Flow)) {
+		t.Fatalf("Ctrl+click: %d selected", h.v.sel.count())
+	}
+	h.click(rowAt(t, h, p, 1, flowA), 0)
+	h.click(rowAt(t, h, p, 4, flowA), key.ModShift)
+	if h.v.sel.count() != 4 {
+		t.Fatalf("Shift+click rows 1–4: %d selected", h.v.sel.count())
+	}
+	fr := flowsRect(t, h)
+	h.click(f32.Pt(float32(fr.Max.X-int(tableBarW)-5), float32(fr.Min.Y+40)), 0) // past the last column
+	if h.v.sel.count() != 0 {
+		t.Fatal("a click on empty space kept the selection")
+	}
+}
+
+// The keyboard: the arrows, Page keys and Ctrl+Home/End move the cursor, Shift extends, Enter
+// selects, Ctrl+C copies the selected rows; Home still rewinds window-wide.
+func TestFlowsKeyboard(t *testing.T) {
+	h, p := openFlows(t, DarkPalette, image.Pt(1000, 900))
+	h.v.focus = PaneFlows
+	for range 3 {
+		h.press(key.NameDownArrow, 0)
+	}
+	h.press(key.NameReturn, 0)
+	if p.t.cursor != 3 || h.v.sel.count() != 1 || !h.v.sel.has(selFlows, uint32(p.row(3).Flow)) {
+		t.Fatalf("cursor %d, %d selected", p.t.cursor, h.v.sel.count())
+	}
+	h.press(key.NameDownArrow, key.ModShift)
+	h.press(key.NameDownArrow, key.ModShift)
+	if h.v.sel.count() != 3 {
+		t.Fatalf("Shift+↓ twice from row 3: %d selected", h.v.sel.count())
+	}
+	h.press("C", key.ModShortcut)
+	var text string
+	for deadline := time.Now().Add(5 * time.Second); text == ""; {
+		if time.Now().After(deadline) {
+			t.Fatal("Ctrl+C never reached the clipboard")
+		}
+		time.Sleep(time.Millisecond)
+		h.frame()
+		if _, b, ok := h.r.WriteClipboard(); ok {
+			text = string(b)
+		}
+	}
+	lines := strings.Split(strings.TrimSuffix(text, "\n"), "\n")
+	if len(lines) != 4 || lines[0] != "Protocol\tA\tB\tPackets\tBytes" || !strings.HasPrefix(lines[1], p.cell(3, flowProto)+"\t"+p.cell(3, flowA)+"\t") {
+		t.Fatalf("copied %q", text)
+	}
+	h.press(key.NamePageDown, 0)
+	if p.t.cursor != 5+p.t.page() {
+		t.Fatalf("PageDown: cursor %d", p.t.cursor)
+	}
+	h.press(key.NameEnd, key.ModShortcut)
+	if n := len(p.shown.order); p.t.cursor != n-1 || p.t.top != n-p.t.shown {
+		t.Fatalf("Ctrl+End: cursor %d top %d of %d", p.t.cursor, p.t.top, n)
+	}
+	h.press(key.NameHome, key.ModShortcut)
+	if p.t.cursor != 0 || p.t.top != 0 {
+		t.Fatal("Ctrl+Home")
+	}
+	h.press(key.NameHome, 0)
+	if h.v.playhead != h.v.capture.Span().Start {
+		t.Fatal("Home didn't rewind with Flows focused")
+	}
+}
+
+// The wheel scrolls, the thumb dragged to the bottom shows the last row exactly, and a new sort
+// keeps the cursor on its flow.
+func TestFlowsScroll(t *testing.T) {
+	h, p := openFlows(t, DarkPalette, image.Pt(1000, 900))
+	mid := rowAt(t, h, p, 2, flowA)
+	h.r.Queue(pointer.Event{Kind: pointer.Scroll, Source: pointer.Mouse, Position: mid, Scroll: f32.Pt(0, 120)})
+	h.frame()
+	if p.t.top != tableWheel {
+		t.Fatalf("a wheel notch: top %d", p.t.top)
+	}
+	fr := flowsRect(t, h)
+	th := p.t.thumb.Add(fr.Min)
+	from := f32.Pt(float32(th.Min.X+th.Dx()/2), float32(th.Min.Y+2))
+	h.drag(from, f32.Pt(from.X, float32(fr.Max.Y+50)), true)
+	if n := len(p.shown.order); p.t.top != n-p.t.shown {
+		t.Fatalf("thumb at the bottom: top %d, want %d", p.t.top, n-p.t.shown)
+	}
+	h.v.focus = PaneFlows
+	h.press(key.NameHome, key.ModShortcut)
+	for range 5 {
+		h.press(key.NameDownArrow, 0)
+	}
+	keep := p.row(p.t.cursor).Flow
+	p.sortBy(flowA)
+	h.frame()
+	if p.shown.col != flowA || p.row(p.t.cursor).Flow != keep {
+		t.Fatal("the cursor left its flow when the order changed")
+	}
+	if p.t.cursor < p.t.top || p.t.cursor >= p.t.top+p.t.shown {
+		t.Fatal("the cursor's row is out of view")
+	}
+}
+
+func TestRenderFlows(t *testing.T) {
+	for _, pal := range []Palette{DarkPalette, LightPalette} {
+		t.Run(pal.Name, func(t *testing.T) {
+			// The Flows pane in the main stack, where it has room.
+			h := newHarness(t, pal, "../../testdata/small.pcap", image.Pt(1000, 640), 0.5)
+			h.v.dock.Move(PaneFlows, h.v.dock.Root.stackOf(PaneGraph), ZoneCentre)
+			h.frame()
+			h.frame()
+			p := h.v.panes[PaneFlows].(*Flows)
+			h.click(rowAt(t, h, p, 1, flowA), 0)
+			h.click(rowAt(t, h, p, 2, flowA), key.ModShortcut)
+			h.v.focus = PaneFlows
+			h.press(key.NameDownArrow, 0)
+			h.press(key.NameDownArrow, 0)
+			checkRender(t, "flows", pal, h.screenshot())
+		})
+	}
+}

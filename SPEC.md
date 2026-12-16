@@ -337,6 +337,29 @@ dir       = "src" | "dst"
     packets in the pulse window (the last pulse-travel time up to the playhead, from
     `ProtocolActivity`, exact), hidden endpoints included; a last row, "Subnet", shows the shaded
     area's swatch.
+- **Flows pane in M2** (D89(6), S21, D110): every flow with packets in the window and filter, from
+  the shared count, in a table that draws only the rows in view. Columns: protocol, A, B
+  (address:port, IPv6 in brackets, the address alone without ports), packets and bytes in the
+  window; packets each way, first seen and duration join when the engine's activity query gives
+  them (E2, D124). In detail:
+  - Sorted by packets, most first; a header click sorts by that column (numbers most first,
+    text A to Z), a second click turns it round; ties go by flow ID; addresses sort by address,
+    then port. Each sort runs off the frame (about 0.7 s at the 3.1M-flow cap, S21) while the
+    previous order stays drawn and the footer says "sorting…"; a new order keeps the cursor on
+    its flow, at the same place in the pane. "Sort by <column> (Flows)" are commands.
+  - A click selects a row's flow, Ctrl+click adds or removes it, Shift+click selects the rows from
+    the last clicked to this one, a click past the columns clears (D89(1)). Selected rows are
+    tinted with the warm accent and marked on the left (D89(3)).
+  - With the pane focused: ↑ ↓ PageUp PageDown move the row cursor and Ctrl+Home, Ctrl+End go to
+    the first and last row (Home, End and Space stay window-wide, D69); with Shift they select
+    from the anchor to the cursor. Enter selects the cursor's row, Ctrl+Enter adds or removes it.
+    Ctrl+C copies the selected flows' rows in the order shown, or the cursor's row with no flow
+    selected, as tab-separated text with a header and exact numbers.
+  - The wheel scrolls 3 rows a notch; the scroll bar's thumb drags, a click on its track pages.
+    The first row shown is kept as an index, so the last row lands exactly at any length. The
+    footer counts the flows in the window.
+  - Cell text is drawn from glyphs shaped once per character and kept (no kerning), one path per
+    cell: shaping each new string made paging cost 6–16 ms of CPU (S21).
 - **Rendering:** draw each style as one batched path per frame. Spike S2: per-shape drawing ran at
   36 fps, batched at 95 fps, for 1,000 nodes, 1,500 edges and 1,500 pulses.
 

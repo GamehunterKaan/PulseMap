@@ -1,0 +1,327 @@
+package ui
+
+import (
+	"image"
+	"math"
+
+	"gioui.org/f32"
+	"gioui.org/io/event"
+	"gioui.org/io/key"
+	"gioui.org/io/pointer"
+	"gioui.org/layout"
+	"gioui.org/op"
+	"gioui.org/op/clip"
+	"gioui.org/op/paint"
+	"gioui.org/text"
+	"gioui.org/unit"
+	"gioui.org/widget/material"
+	"golang.org/x/image/math/fixed"
+)
+
+// table is a scrolling text table that draws only the rows in view (D89(6)): a header to sort
+// by, a row cursor for the keyboard, a scroll bar, and two highlight strengths (D89(3)). It
+// keeps the first row shown as an index, not a pixel offset, so millions of rows scroll exactly.
+type table struct {
+	cols   []column
+	top    int // the first row shown
+	cursor int // the keyboard's row
+	anchor int // where a Shift range starts
+	n      int // rows, as last drawn
+	shown  int // rows that fit, as last drawn
+
+	thumb   image.Rectangle // the scroll bar's thumb, as last drawn
+	track   image.Rectangle
+	drag    bool
+	dragOff float32
+
+	text cellText
+
+	// What a click asks for; the pane acts on it.
+	onRow    func(row int, mods key.Modifiers)
+	onEmpty  func()
+	onHeader func(col int)
+}
+
+type column struct {
+	title string
+	width unit.Dp
+	right bool // numbers line up on the right
+}
+
+const (
+	tableRowH  = unit.Dp(20)
+	tableHeadH = unit.Dp(24)
+	tableBarW  = unit.Dp(10)
+	tablePad   = unit.Dp(6)
+	tableWheel = 3 // rows per wheel notch
+)
+
+// tableView is what the pane gives the table for one frame.
+type tableView struct {
+	n        int
+	cell     func(row, col int) string
+	strength func(row int) strength
+	sortCol  int
+	desc     bool
+	focused  bool
+}
+
+// scrollTo moves the view as little as it takes to show row.
+func (t *table) scrollTo(row int) {
+	if row < t.top {
+		t.top = row
+	} else if t.shown > 0 && row >= t.top+t.shown {
+		t.top = row - t.shown + 1
+	}
+	t.clamp()
+}
+
+func (t *table) clamp() {
+	t.top = max(min(t.top, t.n-t.shown), 0)
+	t.cursor = max(min(t.cursor, t.n-1), 0)
+	t.anchor = max(min(t.anchor, t.n-1), 0)
+}
+
+// move puts the cursor delta rows away (clamped) and shows it; extend keeps the anchor for a
+// Shift range.
+func (t *table) move(delta int, extend bool) {
+	t.cursor = max(min(t.cursor+delta, t.n-1), 0)
+	if !extend {
+		t.anchor = t.cursor
+	}
+	t.scrollTo(t.cursor)
+}
+
+// page is a screenful of rows, less one so a row stays in view.
+func (t *table) page() int { return max(t.shown-1, 1) }
+
+func (t *table) layout(gtx layout.Context, th *Theme, tv tableView) {
+	t.n = tv.n
+	size := gtx.Constraints.Max
+	rh, hh, bw := gtx.Dp(tableRowH), gtx.Dp(tableHeadH), gtx.Dp(tableBarW)
+	t.shown = max((size.Y-hh)/rh, 0)
+	t.clamp()
+
+	fillRect(gtx.Ops, image.Rectangle{Max: size}, th.Background)
+	area := clip.Rect(image.Rectangle{Max: size}).Push(gtx.Ops)
+	event.Op(gtx.Ops, t)
+	area.Pop()
+	t.events(gtx, size, hh, rh)
+
+	// Header.
+	fillRect(gtx.Ops, image.Rect(0, 0, size.X, hh), th.Surface)
+	fillRect(gtx.Ops, image.Rect(0, hh-gtx.Dp(1), size.X, hh), th.Divider)
+	x := 0
+	for i, c := range t.cols {
+		w := gtx.Dp(c.width)
+		title := c.title
+		if i == tv.sortCol {
+			if tv.desc {
+				title += " ↓"
+			} else {
+				title += " ↑"
+			}
+		}
+		l := material.Label(th.M, unit.Sp(12), title)
+		l.Color, l.MaxLines = th.TextMuted, 1
+		if c.right {
+			l.Alignment = text.End
+		}
+		pad := gtx.Dp(tablePad)
+		st := op.Offset(image.Pt(x+pad, (hh-rh)/2+gtx.Dp(2))).Push(gtx.Ops)
+		g := gtx
+		g.Constraints = layout.Exact(image.Pt(max(w-2*pad, 0), rh))
+		l.Layout(g)
+		st.Pop()
+		x += w
+	}
+
+	// Rows: highlights first, then the text.
+	body := clip.Rect(image.Rect(0, hh, size.X-bw, size.Y)).Push(gtx.Ops)
+	last := min(t.top+t.shown+1, t.n) // one more, cut by the pane's edge
+	warm := th.Playhead
+	for r := t.top; r < last; r++ {
+		y := hh + (r-t.top)*rh
+		row := image.Rect(0, y, size.X-bw, y+rh)
+		switch tv.strength(r) {
+		case selected:
+			fillRect(gtx.Ops, row, withAlpha(warm, 0x48))
+			fillRect(gtx.Ops, image.Rect(0, y, gtx.Dp(3), y+rh), warm)
+		case carriesSelected:
+			fillRect(gtx.Ops, row, withAlpha(warm, 0x1c))
+		}
+		if tv.focused && r == t.cursor {
+			frame(gtx.Ops, row, max(gtx.Dp(1), 1), th.TextMuted)
+		}
+	}
+	pad := gtx.Dp(tablePad)
+	t.text.prepare(th, gtx.Sp(12))
+	for r := t.top; r < last; r++ {
+		y := hh + (r-t.top)*rh
+		x := 0
+		for c, col := range t.cols {
+			w := gtx.Dp(col.width)
+			cl := clip.Rect(image.Rect(x, y, min(x+w, size.X-bw), y+rh)).Push(gtx.Ops)
+			t.text.draw(gtx, th, tv.cell(r, c), x+pad, y, w-2*pad, rh, col.right)
+			cl.Pop()
+			x += w
+		}
+	}
+	body.Pop()
+
+	// Scroll bar, when the rows don't all fit.
+	t.track, t.thumb = image.Rectangle{}, image.Rectangle{}
+	if t.n > t.shown && t.shown > 0 {
+		t.track = image.Rect(size.X-bw, hh, size.X, size.Y)
+		h := t.track.Dy()
+		thumbH := max(h*t.shown/t.n, gtx.Dp(24))
+		y := hh + int(float64(h-thumbH)*float64(t.top)/float64(t.n-t.shown))
+		t.thumb = image.Rect(size.X-bw+gtx.Dp(2), y, size.X-gtx.Dp(2), y+thumbH)
+		fillRect(gtx.Ops, t.track, th.Surface)
+		fillRect(gtx.Ops, t.thumb, th.Bars)
+	}
+}
+
+func (t *table) events(gtx layout.Context, size image.Point, hh, rh int) {
+	for {
+		ev, ok := gtx.Event(pointer.Filter{
+			Target:  t,
+			Kinds:   pointer.Press | pointer.Drag | pointer.Release | pointer.Cancel | pointer.Scroll,
+			ScrollY: pointer.ScrollRange{Min: math.MinInt32, Max: math.MaxInt32},
+		})
+		if !ok {
+			return
+		}
+		e, ok := ev.(pointer.Event)
+		if !ok {
+			continue
+		}
+		p := image.Pt(int(e.Position.X), int(e.Position.Y))
+		switch e.Kind {
+		case pointer.Scroll:
+			notches := e.Scroll.Y / 120
+			if notches == 0 {
+				notches = float32(math.Copysign(1, float64(e.Scroll.Y)))
+			}
+			t.top += int(notches * tableWheel)
+			t.clamp()
+		case pointer.Press:
+			if !e.Buttons.Contain(pointer.ButtonPrimary) {
+				continue
+			}
+			switch {
+			case p.In(t.thumb):
+				t.drag, t.dragOff = true, e.Position.Y-float32(t.thumb.Min.Y)
+			case p.In(t.track):
+				if p.Y < t.thumb.Min.Y {
+					t.top -= t.page()
+				} else {
+					t.top += t.page()
+				}
+				t.clamp()
+			case p.Y < hh:
+				if c := t.colAt(gtx, p.X); c >= 0 && t.onHeader != nil {
+					t.onHeader(c)
+				}
+			default:
+				r := t.top + (p.Y-hh)/rh
+				if r < t.n && t.colAt(gtx, p.X) >= 0 {
+					if t.onRow != nil {
+						t.onRow(r, e.Modifiers)
+					}
+				} else if t.onEmpty != nil {
+					t.onEmpty()
+				}
+			}
+		case pointer.Drag:
+			if t.drag {
+				t.dragThumb(e.Position)
+			}
+		case pointer.Release, pointer.Cancel:
+			t.drag = false
+		}
+	}
+}
+
+func (t *table) dragThumb(p f32.Point) {
+	free := t.track.Dy() - t.thumb.Dy()
+	if free <= 0 {
+		return
+	}
+	f := (p.Y - t.dragOff - float32(t.track.Min.Y)) / float32(free)
+	t.top = int(math.Round(float64(f) * float64(t.n-t.shown)))
+	t.clamp()
+}
+
+// colAt is the column under x, or −1 past the last.
+func (t *table) colAt(gtx layout.Context, x int) int {
+	for i, c := range t.cols {
+		x -= gtx.Dp(c.width)
+		if x < 0 {
+			return i
+		}
+	}
+	return -1
+}
+
+// cellText draws cell strings from glyphs shaped once per character and kept, then turned into
+// one path per cell. A table's text is digits, addresses and a few words, and paging shows new
+// strings every frame, which full shaping makes slow (spike S21, D110). No kerning, which
+// digits and addresses don't need.
+type cellText struct {
+	sh     *text.Shaper
+	ppem   fixed.Int26_6
+	glyphs map[rune]text.Glyph
+	asc    int
+	buf    []text.Glyph
+}
+
+// prepare starts a frame at text size px; a new size or shaper drops the kept glyphs.
+func (c *cellText) prepare(th *Theme, px int) {
+	if ppem := fixed.I(px); c.sh != th.M.Shaper || c.ppem != ppem {
+		c.sh, c.ppem, c.glyphs = th.M.Shaper, ppem, map[rune]text.Glyph{}
+		c.asc = c.glyph('0').Ascent.Ceil()
+	}
+}
+
+// glyph shapes r alone the first time it is asked for.
+func (c *cellText) glyph(r rune) text.Glyph {
+	if g, ok := c.glyphs[r]; ok {
+		return g
+	}
+	c.sh.LayoutString(text.Parameters{PxPerEm: c.ppem, MaxWidth: math.MaxInt32}, string(r))
+	g, _ := c.sh.NextGlyph()
+	for {
+		if _, ok := c.sh.NextGlyph(); !ok {
+			break
+		}
+	}
+	g.X, g.Y = 0, 0
+	c.glyphs[r] = g
+	return g
+}
+
+// draw writes s in the box at (x, y), w wide and h high, against its right edge if right.
+func (c *cellText) draw(gtx layout.Context, th *Theme, s string, x, y, w, h int, right bool) {
+	if s == "" {
+		return
+	}
+	c.buf = c.buf[:0]
+	var adv fixed.Int26_6
+	for _, r := range s {
+		g := c.glyph(r)
+		g.X = adv
+		adv += g.Advance
+		c.buf = append(c.buf, g)
+	}
+	if right {
+		x += w - adv.Ceil()
+	}
+	base := y + (h-c.asc)/2 + c.asc - gtx.Dp(1)
+	st := op.Offset(image.Pt(x, base)).Push(gtx.Ops)
+	cl := clip.Outline{Path: c.sh.Shape(c.buf)}.Op().Push(gtx.Ops)
+	paint.ColorOp{Color: th.Text}.Add(gtx.Ops)
+	paint.PaintOp{}.Add(gtx.Ops)
+	cl.Pop()
+	st.Pop()
+}

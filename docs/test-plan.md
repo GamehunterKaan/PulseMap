@@ -124,3 +124,12 @@ Venue in bold is where the test *must* pass; others are optional confirmations.
 | By hand: `pulsemap.exe net-large.pcapng --at 0:30 --filter "udp"` after "Clear index cache": the playhead lands at 0:30 once indexing reaches it, UDP only; `--filter "udp and hots 1.2.3.4"` opens with the error shown | D120, D123 | **HW** |
 | Default layout and reopening: D121's default; a reopened pane joins an open default stack-mate, or takes its default side and share (the Timeline the bottom, Details the right); a saved layout lacking panes gets them the same way (`TestDockDefault`, `TestDockCloseAndReopen`, `TestLayoutSanitized`) | D121 | **LOCAL**; CI |
 | Headless render check, dark and light: the default layout with a capture at 1280×800 (`TestRenderDefaultLayout`); the other window checks keep M1's two stacks | D121 | **LOCAL**, **CI** |
+
+### M2 track C: panes
+
+| Test | Proves | Venue |
+|---|---|---|
+| Flows pane: every flow with packets in the window once, most packets first; a header click sorts and turns round; every column sorts both ways with ties by ID; a click, Ctrl+click, Shift+click and a click past the columns select, toggle, take a range and clear, and the selected flow's conversation is lit; ↑ ↓ PageDown Ctrl+Home Ctrl+End move the cursor, Shift extends, Enter selects, Ctrl+C copies the rows, Home still rewinds; the wheel scrolls, the thumb dragged down shows the last row exactly, a new order keeps the cursor on its flow (`TestFlowsListsEveryFlow`, `TestFlowsSort`, `TestFlowsClickSelects`, `TestFlowsKeyboard`, `TestFlowsScroll`) | D89(1)(3)(6), D110 | **LOCAL**; CI |
+| Table cells from cached glyphs land where shaping the whole string puts them, at 1 and 1.5 px/dp (`TestCellTextMatchesShaping`) | D110 | **LOCAL**; CI |
+| Headless render check, dark and light: the Flows pane with two rows selected and the cursor on another (`TestRenderFlows`) | D89(3)(6), D16 | **LOCAL**, **CI** |
+| By hand: the Flows pane on net-large while it indexes and after: scroll with the wheel, the thumb and PageDown held; sort by each column; select by click, Ctrl, Shift and keys; Ctrl+C into a spreadsheet; apply a filter and narrow the window | D89(6), D110 | **HW** |

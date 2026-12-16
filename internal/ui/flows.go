@@ -1,0 +1,369 @@
+package ui
+
+import (
+	"cmp"
+	"fmt"
+	"image"
+	"io"
+	"slices"
+	"strconv"
+	"strings"
+
+	"gioui.org/io/clipboard"
+	"gioui.org/io/key"
+	"gioui.org/layout"
+	"gioui.org/op"
+	"gioui.org/unit"
+	"gioui.org/widget/material"
+
+	"github.com/GamehunterKaan/PulseMap/internal/engine"
+)
+
+// The Flows pane (D89(6)): every flow with packets in the window and filter, in a table that
+// draws only the rows in view, sorted off the frame. A click selects flows (D89(1)); the
+// keyboard moves a row cursor; Ctrl+C copies rows as text.
+
+func init() {
+	registerPane(PaneFlows, func(v *View) pane {
+		p := &Flows{s: &v.shared, wake: v.redraw, focused: func() bool { return v.hasFocus(PaneFlows) }}
+		p.reset()
+		return p
+	})
+}
+
+// The columns. Packets each way, first seen and duration join when the engine gives them (E2, E3).
+const (
+	flowProto = iota
+	flowA
+	flowB
+	flowPackets
+	flowBytes
+)
+
+var flowColumns = []column{
+	flowProto:   {title: "Protocol", width: 72},
+	flowA:       {title: "A", width: 250},
+	flowB:       {title: "B", width: 250},
+	flowPackets: {title: "Packets", width: 96, right: true},
+	flowBytes:   {title: "Bytes", width: 96, right: true},
+}
+
+// Flows is the Flows pane.
+type Flows struct {
+	s       *shared
+	wake    func()
+	focused func() bool
+	t       table
+
+	sortCol int
+	desc    bool
+
+	shown   flowOrder      // what is drawn: one count, in one order
+	sorting bool           // an order is being made
+	sorted  chan flowOrder // the order made off the frame
+
+	copied chan string // rows copied off the frame, for the clipboard
+
+	flows []engine.Flow     // the capture's tables, as of this frame
+	eps   []engine.Endpoint //
+}
+
+// flowOrder is a count's flows in one order: indices into totals.flows.
+type flowOrder struct {
+	totals *windowTotals
+	col    int
+	desc   bool
+	order  []uint32
+	keep   int // the row the cursor's flow moved to; −1 if it left
+}
+
+// reset forgets the previous capture; an order or copy still being made lands in the old
+// channels and is dropped.
+func (p *Flows) reset() {
+	*p = Flows{s: p.s, wake: p.wake, focused: p.focused, t: table{cols: flowColumns},
+		sortCol: flowPackets, desc: true, sorted: make(chan flowOrder, 1), copied: make(chan string, 1)}
+}
+
+func (p *Flows) stop() {}
+
+func (p *Flows) layout(gtx layout.Context, th *Theme) {
+	if p.s.capture == nil {
+		hint(gtx, th, "No capture open. Open one with Ctrl+O.")
+		return
+	}
+	p.flows, p.eps = p.s.capture.Flows(), p.s.capture.Endpoints()
+	select {
+	case s := <-p.copied:
+		gtx.Execute(clipboard.WriteCmd{Type: "application/text", Data: io.NopCloser(strings.NewReader(s))})
+	default:
+	}
+	p.receive()
+	tot := p.s.totals()
+	if tot == nil {
+		hint(gtx, th, "Counting the window…")
+		return
+	}
+	if !p.sorting && (p.shown.totals != tot || p.shown.col != p.sortCol || p.shown.desc != p.desc) {
+		p.sort(tot)
+		p.receive()
+	}
+	if p.shown.totals == nil {
+		hint(gtx, th, "Sorting the flows…")
+		return
+	}
+
+	size := gtx.Constraints.Max
+	footH := gtx.Dp(tableRowH)
+	tg := gtx
+	tg.Constraints = layout.Exact(image.Pt(size.X, max(size.Y-footH, 0)))
+	p.t.onRow, p.t.onEmpty, p.t.onHeader = p.click, p.s.clearSelection, p.sortBy
+	p.t.layout(tg, th, tableView{
+		n:        len(p.shown.order),
+		cell:     p.cell,
+		strength: func(r int) strength { return p.s.strength(selFlows, uint32(p.row(r).Flow)) },
+		sortCol:  p.shown.col,
+		desc:     p.shown.desc,
+		focused:  p.focused(),
+	})
+
+	// Footer: how many, and whether a new order is coming.
+	fillRect(gtx.Ops, image.Rect(0, size.Y-footH, size.X, size.Y), th.Surface)
+	note := fmt.Sprintf("%d flows in the window", len(p.shown.order))
+	if p.sorting {
+		note += " · sorting…"
+	}
+	l := material.Label(th.M, unit.Sp(12), note)
+	l.Color, l.MaxLines = th.TextMuted, 1
+	st := op.Offset(image.Pt(gtx.Dp(tablePad), size.Y-footH+gtx.Dp(2))).Push(gtx.Ops)
+	l.Layout(gtx)
+	st.Pop()
+}
+
+// row is the count of the flow drawn at row r.
+func (p *Flows) row(r int) engine.FlowActivity { return p.shown.totals.flows[p.shown.order[r]] }
+
+func (p *Flows) cell(r, col int) string {
+	fa := p.row(r)
+	f := p.flows[fa.Flow]
+	switch col {
+	case flowProto:
+		return protoName[f.Proto]
+	case flowA:
+		return addrPort(p.eps[f.A].Addr.String(), f.APort)
+	case flowB:
+		return addrPort(p.eps[f.B].Addr.String(), f.BPort)
+	case flowPackets:
+		return strconv.FormatInt(fa.Packets, 10)
+	case flowBytes:
+		return sizeText(fa.Bytes)
+	}
+	return ""
+}
+
+// addrPort writes address:port, with IPv6 in brackets; a protocol without ports shows the
+// address alone.
+func addrPort(addr string, port uint16) string {
+	if port == 0 {
+		return addr
+	}
+	if strings.Contains(addr, ":") {
+		addr = "[" + addr + "]"
+	}
+	return addr + ":" + strconv.Itoa(int(port))
+}
+
+// sort orders tot's flows by the asked column off the frame (S21: about 0.7 s at the flow cap),
+// keeping the cursor on its flow.
+func (p *Flows) sort(tot *windowTotals) {
+	keep := engine.FlowID(0)
+	hasKeep := p.shown.totals != nil && p.t.cursor < len(p.shown.order)
+	if hasKeep {
+		keep = p.row(p.t.cursor).Flow
+	}
+	col, desc, flows, eps := p.sortCol, p.desc, p.flows, p.eps
+	job := func() flowOrder {
+		o := flowOrder{totals: tot, col: col, desc: desc, order: sortFlows(tot.flows, flows, eps, col, desc), keep: -1}
+		if hasKeep {
+			for r, i := range o.order {
+				if tot.flows[i].Flow == keep {
+					o.keep = r
+					break
+				}
+			}
+		}
+		return o
+	}
+	p.sorting = true
+	if p.s.scan.still { // tests: on the frame goroutine, at once
+		p.sorted <- job()
+		return
+	}
+	out, wake := p.sorted, p.wake
+	go func() {
+		out <- job()
+		if wake != nil {
+			wake()
+		}
+	}()
+}
+
+// receive shows an order that has arrived, with the cursor's flow kept where it was on screen.
+func (p *Flows) receive() {
+	select {
+	case o := <-p.sorted:
+		p.sorting = false
+		if o.keep >= 0 {
+			p.t.top += o.keep - p.t.cursor
+			p.t.cursor, p.t.anchor = o.keep, o.keep
+		}
+		p.shown = o
+	default:
+	}
+}
+
+// protoRank sorts protocols by name: ICMP, Other, TCP, UDP.
+var protoRank = [4]uint64{engine.ProtoICMP: 0, engine.ProtoOther: 1, engine.ProtoTCP: 2, engine.ProtoUDP: 3}
+
+// sortFlows returns the indices of fa in column col's order, ties in flow ID order.
+func sortFlows(fa []engine.FlowActivity, flows []engine.Flow, eps []engine.Endpoint, col int, desc bool) []uint32 {
+	key := make([]uint64, len(fa))
+	var rank []uint32
+	if col == flowA || col == flowB {
+		// Rank the endpoints by address once, so each comparison is two integers.
+		ids := make([]uint32, len(eps))
+		for i := range ids {
+			ids[i] = uint32(i)
+		}
+		slices.SortFunc(ids, func(a, b uint32) int { return eps[a].Addr.Compare(eps[b].Addr) })
+		rank = make([]uint32, len(eps))
+		for r, id := range ids {
+			rank[id] = uint32(r)
+		}
+	}
+	for i, a := range fa {
+		f := &flows[a.Flow]
+		switch col {
+		case flowProto:
+			key[i] = protoRank[f.Proto]
+		case flowA:
+			key[i] = uint64(rank[f.A])<<16 | uint64(f.APort)
+		case flowB:
+			key[i] = uint64(rank[f.B])<<16 | uint64(f.BPort)
+		case flowPackets:
+			key[i] = uint64(a.Packets)
+		case flowBytes:
+			key[i] = uint64(a.Bytes)
+		}
+		if desc {
+			key[i] = ^key[i]
+		}
+	}
+	order := make([]uint32, len(fa))
+	for i := range order {
+		order[i] = uint32(i)
+	}
+	// fa is in flow ID order, so the index breaks ties by ID.
+	slices.SortFunc(order, func(a, b uint32) int { return cmp.Or(cmp.Compare(key[a], key[b]), cmp.Compare(a, b)) })
+	return order
+}
+
+// sortBy sorts by col; the column already sorted by turns round. Numbers start with the most.
+func (p *Flows) sortBy(col int) {
+	if col == p.sortCol {
+		p.desc = !p.desc
+		return
+	}
+	p.sortCol, p.desc = col, flowColumns[col].right
+}
+
+// click selects the flow at row r: alone, Ctrl adds or removes it, Shift takes the range from
+// the anchor (D89(1)).
+func (p *Flows) click(r int, mods key.Modifiers) {
+	switch {
+	case mods.Contain(key.ModShortcut):
+		p.s.toggleSelected(selFlows, uint32(p.row(r).Flow))
+		p.t.cursor, p.t.anchor = r, r
+	case mods.Contain(key.ModShift):
+		p.t.cursor = r
+		p.selectRange()
+	default:
+		p.s.selectOnly(selFlows, uint32(p.row(r).Flow))
+		p.t.cursor, p.t.anchor = r, r
+	}
+}
+
+// selectRange selects the rows from the anchor to the cursor.
+func (p *Flows) selectRange() {
+	a, b := min(p.t.anchor, p.t.cursor), max(p.t.anchor, p.t.cursor)
+	ids := make([]uint32, 0, b-a+1)
+	for r := a; r <= b; r++ {
+		ids = append(ids, uint32(p.row(r).Flow))
+	}
+	p.s.selectOnly(selFlows, ids...)
+}
+
+// copyRows puts the selected flows' rows, in the order shown, on the clipboard as tab-separated
+// text with a header; with no flow selected, the cursor's row. Exact numbers, for a spreadsheet.
+// Many rows take a while, so the text is made off the frame.
+func (p *Flows) copyRows() {
+	o, flows, eps := p.shown, p.flows, p.eps
+	rows := []int{p.t.cursor}
+	if p.s.sel.kind == selFlows {
+		rows = rows[:0]
+		for r, i := range o.order {
+			if p.s.sel.has(selFlows, uint32(o.totals.flows[i].Flow)) {
+				rows = append(rows, r)
+			}
+		}
+	}
+	out, wake := p.copied, p.wake
+	go func() {
+		var b strings.Builder
+		b.WriteString("Protocol\tA\tB\tPackets\tBytes\n")
+		for _, r := range rows {
+			fa := o.totals.flows[o.order[r]]
+			f := flows[fa.Flow]
+			fmt.Fprintf(&b, "%s\t%s\t%s\t%d\t%d\n", protoName[f.Proto], addrPort(eps[f.A].Addr.String(), f.APort),
+				addrPort(eps[f.B].Addr.String(), f.BPort), fa.Packets, fa.Bytes)
+		}
+		select {
+		case out <- b.String():
+		default: // a copy not yet taken: this one is dropped
+		}
+		if wake != nil {
+			wake()
+		}
+	}()
+}
+
+func (p *Flows) commands() []command {
+	ctrl := key.ModShortcut
+	hasRows := func() bool { return len(p.shown.order) > 0 }
+	move := func(title string, k key.Name, mods key.Modifiers, delta func() int) []command {
+		return []command{
+			{title: title + " (Flows)", keys: []key.Filter{{Name: k, Required: mods}}, ok: hasRows, focused: true,
+				run: func() { p.t.move(delta(), false) }},
+			{title: "Select to " + strings.ToLower(title) + " (Flows)", keys: []key.Filter{{Name: k, Required: mods | key.ModShift}}, ok: hasRows, focused: true,
+				run: func() { p.t.move(delta(), true); p.selectRange() }},
+		}
+	}
+	var cmds []command
+	cmds = append(cmds, move("Previous row", key.NameUpArrow, 0, func() int { return -1 })...)
+	cmds = append(cmds, move("Next row", key.NameDownArrow, 0, func() int { return 1 })...)
+	cmds = append(cmds, move("Page up", key.NamePageUp, 0, func() int { return -p.t.page() })...)
+	cmds = append(cmds, move("Page down", key.NamePageDown, 0, func() int { return p.t.page() })...)
+	// Home and End move the playhead window-wide; with Ctrl they go to the table's ends.
+	cmds = append(cmds, move("First row", key.NameHome, ctrl, func() int { return -p.t.n })...)
+	cmds = append(cmds, move("Last row", key.NameEnd, ctrl, func() int { return p.t.n })...)
+	cmds = append(cmds,
+		command{title: "Select row (Flows)", keys: []key.Filter{{Name: key.NameReturn}, {Name: key.NameEnter}}, ok: hasRows, focused: true,
+			run: func() { p.s.selectOnly(selFlows, uint32(p.row(p.t.cursor).Flow)); p.t.anchor = p.t.cursor }},
+		command{title: "Add or remove row (Flows)", keys: []key.Filter{{Name: key.NameReturn, Required: ctrl}, {Name: key.NameEnter, Required: ctrl}}, ok: hasRows, focused: true,
+			run: func() { p.s.toggleSelected(selFlows, uint32(p.row(p.t.cursor).Flow)); p.t.anchor = p.t.cursor }},
+		command{title: "Copy rows (Flows)", keys: []key.Filter{{Name: "C", Required: ctrl}}, ok: hasRows, focused: true, run: p.copyRows},
+	)
+	for c, col := range flowColumns {
+		cmds = append(cmds, command{title: "Sort by " + col.title + " (Flows)", run: func() { p.sortBy(c) }})
+	}
+	return cmds
+}
