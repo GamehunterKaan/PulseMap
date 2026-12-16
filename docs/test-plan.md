@@ -102,6 +102,7 @@ Venue in bold is where the test *must* pass; others are optional confirmations.
 | Test | Proves | Venue |
 |---|---|---|
 | A filtered view's flow set off the caller: while the filter's evaluation is held, every query answers at once and indexing finishes; the view then answers as an unheld one. Three states: part of the set evaluated (undercounts, never over, not `Done`), the set complete with no chunk passed (exact by scanning), the pass done (exact by block totals). A filtered view queried while indexing (race in CI) (`TestFilterNeverBlocksQueriesOrIndexing`, `TestFilterPassStates`, `TestQueriesWhileIndexing`) | #10, D67 | **LOCAL**; **CI** (`-race`) |
+| A cache lock file that can't be opened is reported: `OpenCache` fails, and `Open` and `Clear` fail on a Cache whose lock file went bad later, while the capture still opens uncached (`TestCacheLockFailureIsReported`) | #12, D66 | **LOCAL**; CI |
 
 ### M2 track B: the window and time
 

@@ -263,6 +263,43 @@ func TestCacheClear(t *testing.T) {
 	}
 }
 
+// A lock file that can't be opened is reported, never ignored (#12): OpenCache fails, and so do
+// Open and Clear on a Cache whose lock file went bad later; the capture still opens uncached.
+func TestCacheLockFailureIsReported(t *testing.T) {
+	dir := t.TempDir()
+	bad := filepath.Join(dir, "bad")
+	if err := os.MkdirAll(filepath.Join(bad, lockFn), 0o700); err != nil { // a folder can't be locked
+		t.Fatal(err)
+	}
+	if k, err := OpenCache(bad, 1<<30); err == nil || k != nil {
+		t.Fatalf("OpenCache with a bad lock file: %v, %v", k, err)
+	}
+
+	good := filepath.Join(dir, "index")
+	k, err := OpenCache(good, 1<<30)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(good, lockFn)); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(good, lockFn), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	path := copyCapture(t, dir, "small.pcap", "a.pcap")
+	if c, err := k.Open(path); err == nil || c != nil {
+		t.Fatalf("Open with a bad lock file: %v, %v", c, err)
+	}
+	if err := k.Clear(); err == nil {
+		t.Fatal("Clear with a bad lock file: no error")
+	}
+	c, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.Close()
+}
+
 // FuzzReadMeta feeds damaged meta files, checksum fixed up so the checks behind it are reached,
 // to the index reader; an accepted one must answer queries without panicking (D66).
 func FuzzReadMeta(f *testing.F) {

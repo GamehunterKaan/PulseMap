@@ -179,7 +179,9 @@ caught, logged and shown in a dialog with the log path (D18).
   - An entry is deleted by renaming it to a `del-` folder first; Windows refuses that while a file
     in it is open, so Clear and eviction skip an entry in use whole. Committing an entry, Clear
     and eviction hold the folder's `lock` file (`LockFileEx`, `flock` elsewhere), so two PulseMaps
-    on one cache never race.
+    on one cache never race. A lock file that can't be opened or locked is an error, never
+    ignored: `OpenCache`, `Open` and `Clear` return it (the app then opens the capture uncached
+    and says why), and an index whose commit can't lock isn't kept (#12).
   - Clear and eviction leave `tmp-` folders being built alone and don't count them against the
     cap; a `tmp-` folder untouched for a day, or any `del-` folder, was left by a crash and is
     deleted.

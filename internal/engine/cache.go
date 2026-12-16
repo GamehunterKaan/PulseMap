@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -40,7 +41,8 @@ const (
 	headHashed = 64 << 10
 )
 
-// OpenCache uses dir, creating it if needed, as a cache of at most capBytes.
+// OpenCache uses dir, creating it if needed, as a cache of at most capBytes. It fails if the
+// folder's lock file can't be locked (#12).
 func OpenCache(dir string, capBytes int64) (*Cache, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, err
@@ -50,11 +52,18 @@ func OpenCache(dir string, capBytes int64) (*Cache, error) {
 		return nil, err
 	}
 	mu, _ := cacheLocks.LoadOrStore(strings.ToLower(filepath.Clean(abs)), &sync.Mutex{})
-	return &Cache{dir: dir, capBytes: capBytes, mu: mu.(*sync.Mutex)}, nil
+	k := &Cache{dir: dir, capBytes: capBytes, mu: mu.(*sync.Mutex)}
+	unlock, err := k.lock()
+	if err != nil {
+		return nil, err
+	}
+	unlock()
+	return k, nil
 }
 
 // Open is Open(path), reusing a valid cached index of the capture, which then opens at once
-// (D24), or building one. A damaged entry is deleted and the capture indexed again (D66).
+// (D24), or building one. A damaged entry is deleted and the capture indexed again (D66). It
+// fails if the folder's lock file can't be locked (#12): the capture can still open uncached.
 func (k *Cache) Open(path string) (*Capture, error) {
 	f, err := os.Open(path)
 	if err != nil {
@@ -80,7 +89,10 @@ func (k *Cache) open(f *os.File, path string) (*Capture, error) {
 	if c := k.reopen(final, key, f); c != nil {
 		return c, nil
 	}
-	unlock := k.lock()
+	unlock, err := k.lock()
+	if err != nil {
+		return nil, err
+	}
 	k.remove(final) // missing or damaged; in use by another window: kept, and the commit below fails
 	unlock()
 	if _, err := f.Seek(0, io.SeekStart); err != nil {
@@ -186,8 +198,11 @@ func (e *entry) commit(x *index) {
 	touch(e.tmp)
 	// The records file is open, and Windows won't rename a folder holding an open file: close it
 	// under the write lock, so no query is reading, rename, and open it again. The folder's lock
-	// keeps Clear and eviction, in any process, away meanwhile.
-	unlock := e.k.lock()
+	// keeps Clear and eviction, in any process, away meanwhile; without it the entry isn't kept.
+	unlock, err := e.k.lock()
+	if err != nil {
+		return
+	}
 	x.mu.Lock()
 	x.file.Close()
 	dir := e.tmp
@@ -216,21 +231,24 @@ func (e *entry) discard() {
 }
 
 // lock takes the folder's lock, in this process and across processes (two PulseMaps), and
-// returns its release. Without a lock file (a file system that refuses it) it locks this process
-// only.
-func (k *Cache) lock() func() {
+// returns its release. A lock file that can't be opened or locked is an error, never ignored:
+// without it two PulseMaps could race (#9, #12).
+func (k *Cache) lock() (func(), error) {
 	k.mu.Lock()
 	f, err := os.OpenFile(filepath.Join(k.dir, lockFn), os.O_RDWR|os.O_CREATE, 0o600)
-	if err == nil && lockFile(f) != nil {
-		f.Close()
-		f = nil
-	}
-	return func() {
-		if f != nil {
+	if err == nil {
+		if err = lockFile(f); err != nil {
 			f.Close()
 		}
-		k.mu.Unlock()
 	}
+	if err != nil {
+		k.mu.Unlock()
+		return nil, fmt.Errorf("index cache lock: %w", err)
+	}
+	return func() {
+		f.Close()
+		k.mu.Unlock()
+	}, nil
 }
 
 // deleteMeta is an index's answer to a damaged block (D66): without its meta file the entry is
@@ -299,7 +317,11 @@ func touch(dir string) {
 // skipping entries in use (D66). Builds in progress don't count: they are counted once kept.
 // Leftovers are deleted.
 func (k *Cache) evict(keep string) {
-	defer k.lock()()
+	unlock, err := k.lock()
+	if err != nil {
+		return
+	}
+	defer unlock()
 	type ent struct {
 		path   string
 		size   int64
@@ -352,7 +374,11 @@ func dirSize(dir string) (n int64) {
 // Clear deletes every cached index not in use ("Clear index cache"), and leftovers. Indexes
 // being built are left to finish.
 func (k *Cache) Clear() error {
-	defer k.lock()()
+	unlock, err := k.lock()
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	entries, err := os.ReadDir(k.dir)
 	if err != nil {
 		return err
