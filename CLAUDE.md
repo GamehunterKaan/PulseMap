@@ -52,7 +52,8 @@ flow, pulse, timeline, playhead, window, pane, layout, selection, filter, index.
 - **Product owner:** the user. Design decisions are theirs; settled points and coordination are
   the main session's.
 - **Decision log:** `docs/decisions.md`, entries `**D<n>. Title (who, date).**`. Numbers: D1–D27
-  interview; D30–D39 M1 track A; D40–D49 M1 track B; D50+ main session.
+  interview; D30–D39 M1 track A; D40–D49 M1 track B; D50–D89 main session; M2: D90–D99 track A,
+  D100–D109 track B, D110–D119 track C (D88); the main session continues from D120.
 - **Spec:** `SPEC.md`.
 - **Lessons:** `docs/lessons.md`.
 - **Test plan and results:** `docs/test-plan.md`, `docs/test-results.md`.

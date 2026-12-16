@@ -650,3 +650,38 @@ report → gopacket/gopacket#187, corrected (D60).
 still opens captures with `engine.Open`, in memory, and never through the cache (found by the
 Advisor). M1 is reopened until #11 lands and reopening is checked by hand.
 
+Round M2-2: M2's tracks and the decisions that block them (the Advisor's list,
+`PulseMap-notes/M2-decisions-ahead.md`).
+
+**D88. M2 runs as three tracks (the product owner, 2026-12-16).**
+*Decision:* track A, engine: `internal/engine`, `cmd/pmgen`, `testdata` (#10 first, then the
+contract additions, per-flow first and last seen, the lanes query, export). Track B, the window
+and time: the UI's shared files (`view.go`, `commands.go`, `bar.go`, `dock*.go`, `focus.go`,
+`prefs.go`, `theme*.go`, `draw.go`, `app*.go`, `timeline.go`, `filedialog*`), `cmd/pulsemap`, and
+new shared state, filter bar and `details.go`. Track C, panes: new `flows.go`, `matrix.go`,
+`lanes.go` and a table widget, plus `graph*.go`, `forces.go`, `pulsering.go`. B first lands a pane
+seam (each pane registers its drawing and commands; Graph and Timeline moved onto it) and the
+shared state's signatures, so C never edits B's files. Decision numbers: A D90–D99, B D100–D109,
+C D110–D119; the main session continues from D88 and skips those blocks.
+*The price:* B and C share one Go package, so a compile break by either stops the other's gate;
+C's panes wait for B's seam and shared state.
+
+**D89. The selection model and the Flows pane (the product owner, 2026-12-16).**
+*Decision:* (1) a selection holds one kind at a time: endpoints, conversations or flows; Ctrl+click
+adds or removes, Shift+click takes a range in a table, picking another kind replaces it; selecting
+a subnet selects its endpoints. Escape or a click on empty space clears; it isn't saved between
+runs; the engine takes selections as ID sets. (2) A selection has no time range of its own: the
+window bounds it (the glossary's "or time range" goes). (3) Other panes show a selection in two
+strengths: selected items with the warm accent and a thicker outline, items carrying selected
+packets more lightly; the rest unchanged. (4) Counts, export and "open in Wireshark" act on packets
+that are selected, match the filter and lie in the window; a selected item the filter hides stays
+selected, and Details says how many are hidden. (5) "Filter to selection" writes an expression into
+the filter bar when it fits D38's 32 terms (a subnet is one `net` term), and otherwise says why it
+can't. (6) The Flows pane lists every flow with packets in the window and filter, in a table that
+draws only visible rows; columns protocol, A address:port, B address:port, packets A→B, packets
+B→A, bytes, first seen, duration; sorted by packets, a header click sorts, sorting off the frame;
+full keyboard use; Ctrl+C copies rows. If a spike shows a table of every flow can't keep up at the
+flow cap, track C falls back to the busiest 10,000 and records it provisional.
+*The price:* two highlight states in every pane and both themes; exporting a stretch of time means
+zooming the Timeline to it first.
+

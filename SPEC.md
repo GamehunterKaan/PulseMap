@@ -26,7 +26,8 @@ Use these words, and only these, in code, UI, docs and logs.
 - **Window**: the time range the panes currently show.
 - **Pane**: one dockable view (Graph, Matrix, Lanes, Timeline, Flows, Details).
 - **Layout**: the arrangement of panes in the main window.
-- **Selection**: the endpoints, conversations, flows or time range picked; shared by every pane.
+- **Selection**: the endpoints, conversations or flows picked, one kind at a time; shared by every
+  pane and bounded in time by the window (D89).
 - **Filter**: the expression that limits what every pane shows (§5).
 - **Index**: the on-disk, per-capture structure the engine builds so panes can query any window
   of any capture quickly (§4).
@@ -444,6 +445,13 @@ mentions (closed or open) opens at its default place.
 Matrix, Lanes, Flows, Details; shared selection; filter bar, with a filtered view's first query
 off the caller (#10); export selection as pcap; open in Wireshark; `--at` and `--filter`; Timeline
 zoom and scroll, so the window can be narrower than the capture; subnet folding in the Graph (#7).
+- Tracks (D88): A engine (`internal/engine`, `cmd/pmgen`, `testdata`); B the window and time (the
+  UI's shared files, `timeline.go`, `cmd/pulsemap`, shared state, filter bar, Details); C panes
+  (Flows, Matrix, Lanes, a table widget, the Graph's files). B lands a pane seam and the shared
+  state's signatures first; C's panes read them.
+- Selection (D89): one kind at a time; highlighted in two strengths in every pane; counts, export
+  and Wireshark act on packets selected, matching the filter and in the window; "Filter to
+  selection" within D38's 32 terms. The Flows pane: every flow in the window, a virtual table.
 
 ### M3: v1.0 release
 Logs and crash dialog, opt-in update check, MSI and winget, release workflow on a version tag,
