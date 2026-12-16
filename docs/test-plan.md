@@ -108,6 +108,7 @@ Venue in bold is where the test *must* pass; others are optional confirmations.
 | Fuzz smoke: export's copy of any capture's odd frames reads back cleanly as exactly those frames (`FuzzCopyFrames`; short, in the gate) | D122, D25 | **LOCAL**; CI |
 | Lanes: per conversation, direction and bucket, equal to a walk of every packet over windows of several sizes, unfiltered and filtered, chunks overlapping in time; repeated and unknown conversations get empty lanes; a cancelled query answers nil (`TestLanesAreExact`) | P4 | **LOCAL**; CI |
 | Lanes cost on 2M- and 100M-record indexes, whole span and 1 % (S22) | P4 | **LOCAL** (one-off, recorded) |
+| Flow and conversation activity each way equal a walk of every packet, whole span (totals) and a window (scan), filtered too; each flow's first and last packet are its own whatever the window (`TestActivityDirectionsAndFlowTimes`) | E2, D124 | **LOCAL**; CI |
 
 ### M2 track B: the window and time
 

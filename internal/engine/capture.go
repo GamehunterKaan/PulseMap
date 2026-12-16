@@ -66,13 +66,18 @@ type Bucket struct{ Packets, Bytes int64 }
 // ConversationActivity is one conversation's traffic in a window.
 type ConversationActivity struct {
 	Conv           ConversationID
-	Packets, Bytes int64
+	Packets, Bytes int64  // both directions: FromA + FromB
+	FromA, FromB   Bucket // sent by the conversation's A (the lower endpoint ID), by its B
 }
 
 // FlowActivity is one flow's traffic in a window.
 type FlowActivity struct {
 	Flow           FlowID
-	Packets, Bytes int64
+	Packets, Bytes int64  // both directions: FromA + FromB
+	FromA, FromB   Bucket // sent by the flow's A (which sent its first packet), by its B
+	// First and Last are the flow's first and last packet indexed so far, in the whole capture
+	// and both directions: not limited by the window or the filter (D124).
+	First, Last time.Duration
 }
 
 // Pulse counts the packets of one conversation, direction and protocol in one slice of a window.
@@ -334,16 +339,24 @@ func (v *View) ConversationActivity(w Window) []ConversationActivity {
 	x := v.x
 	x.mu.RLock()
 	defer x.mu.RUnlock()
-	acc := make([]Bucket, len(x.convs))
-	x.perFlow(w, v.pass.flows(), func(f uint32, b Bucket) {
-		a := &acc[x.flows[f].Conv]
+	acc := make([][2]Bucket, len(x.convs)) // 0: sent by the conversation's A
+	x.perFlow(w, v.pass.flows(), func(fd uint32, b Bucket) {
+		fl := &x.flows[fd&flowMask]
+		sender := fl.A
+		if fd&fromB != 0 {
+			sender = fl.B
+		}
+		a := &acc[fl.Conv][1]
+		if sender == x.convs[fl.Conv].A {
+			a = &acc[fl.Conv][0]
+		}
 		a.Packets += b.Packets
 		a.Bytes += b.Bytes
 	})
 	var out []ConversationActivity
 	for id, a := range acc {
-		if a.Packets > 0 {
-			out = append(out, ConversationActivity{Conv: ConversationID(id), Packets: a.Packets, Bytes: a.Bytes})
+		if n := a[0].Packets + a[1].Packets; n > 0 {
+			out = append(out, ConversationActivity{Conv: ConversationID(id), Packets: n, Bytes: a[0].Bytes + a[1].Bytes, FromA: a[0], FromB: a[1]})
 		}
 	}
 	return out
@@ -355,15 +368,18 @@ func (v *View) FlowActivity(w Window) []FlowActivity {
 	x := v.x
 	x.mu.RLock()
 	defer x.mu.RUnlock()
-	acc := make([]Bucket, len(x.flows))
-	x.perFlow(w, v.pass.flows(), func(f uint32, b Bucket) {
-		acc[f].Packets += b.Packets
-		acc[f].Bytes += b.Bytes
+	acc := make([][2]Bucket, len(x.flows)) // 0: sent by the flow's A
+	x.perFlow(w, v.pass.flows(), func(fd uint32, b Bucket) {
+		a := &acc[fd&flowMask][fd>>31]
+		a.Packets += b.Packets
+		a.Bytes += b.Bytes
 	})
 	var out []FlowActivity
 	for id, a := range acc {
-		if a.Packets > 0 {
-			out = append(out, FlowActivity{Flow: FlowID(id), Packets: a.Packets, Bytes: a.Bytes})
+		if n := a[0].Packets + a[1].Packets; n > 0 {
+			ft := x.flowTimes[id]
+			out = append(out, FlowActivity{Flow: FlowID(id), Packets: n, Bytes: a[0].Bytes + a[1].Bytes, FromA: a[0], FromB: a[1],
+				First: time.Duration(ft.first), Last: time.Duration(ft.last)})
 		}
 	}
 	return out

@@ -293,3 +293,83 @@ func TestTableCaps(t *testing.T) {
 		})
 	}
 }
+
+// Flow and conversation activity split each way equal a walk of every packet, over the whole
+// span (totals) and a smaller window (a scan), filtered too; each flow's first and last packet
+// are its own in the whole capture, whatever the window (E2, D124).
+func TestActivityDirectionsAndFlowTimes(t *testing.T) {
+	c := openBytes(t, mustRead(t, "../../testdata/flows.pcapng")) // replies: packets from B
+	f, err := ParseFilter("udp or icmp")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fv := c.Filter(f)
+	waitDone(t, fv)
+	flows, convs := c.Flows(), c.Conversations()
+	times := map[FlowID][2]time.Duration{}
+	c.Packets(c.Span(), func(p Packet) bool {
+		ft, ok := times[p.Flow]
+		if !ok {
+			ft = [2]time.Duration{p.Offset, p.Offset}
+		}
+		times[p.Flow] = [2]time.Duration{min(ft[0], p.Offset), max(ft[1], p.Offset)}
+		return true
+	})
+	span := c.Span()
+	var fromB, convB int64
+	for _, v := range []*View{c.View, fv} {
+		for _, w := range []Window{span, {span.Start + (span.End-span.Start)/7, span.End / 2}} {
+			wantF := map[FlowID][2]Bucket{}
+			wantC := map[ConversationID][2]Bucket{}
+			v.Packets(w, func(p Packet) bool {
+				fl := flows[p.Flow]
+				sender := convs[p.Conv].B
+				if p.AtoB {
+					sender = convs[p.Conv].A
+				}
+				fd, cd := 1, 1
+				if sender == fl.A {
+					fd = 0
+				}
+				if p.AtoB {
+					cd = 0
+				}
+				bf, bc := wantF[p.Flow], wantC[p.Conv]
+				bf[fd].Packets++
+				bf[fd].Bytes += int64(p.Size)
+				bc[cd].Packets++
+				bc[cd].Bytes += int64(p.Size)
+				wantF[p.Flow], wantC[p.Conv] = bf, bc
+				return true
+			})
+			fa := v.FlowActivity(w)
+			if len(fa) != len(wantF) || len(fa) == 0 {
+				t.Fatalf("window %+v: %d flows, want %d", w, len(fa), len(wantF))
+			}
+			for _, a := range fa {
+				want := wantF[a.Flow]
+				if a.FromA != want[0] || a.FromB != want[1] || a.Packets != want[0].Packets+want[1].Packets || a.Bytes != want[0].Bytes+want[1].Bytes {
+					t.Fatalf("window %+v flow %d: %+v, want %+v", w, a.Flow, a, want)
+				}
+				fromB += a.FromB.Packets
+				if tm := times[a.Flow]; a.First != tm[0] || a.Last != tm[1] {
+					t.Fatalf("flow %d seen %v–%v, want %v–%v", a.Flow, a.First, a.Last, tm[0], tm[1])
+				}
+			}
+			ca := v.ConversationActivity(w)
+			if len(ca) != len(wantC) {
+				t.Fatalf("window %+v: %d conversations, want %d", w, len(ca), len(wantC))
+			}
+			for _, a := range ca {
+				want := wantC[a.Conv]
+				if a.FromA != want[0] || a.FromB != want[1] || a.Packets != want[0].Packets+want[1].Packets || a.Bytes != want[0].Bytes+want[1].Bytes {
+					t.Fatalf("window %+v conversation %d: %+v, want %+v", w, a.Conv, a, want)
+				}
+				convB += a.FromB.Packets
+			}
+		}
+	}
+	if fromB == 0 || convB == 0 {
+		t.Fatalf("no packets sent by a flow's B (%d) or a conversation's B (%d): directions untested", fromB, convB)
+	}
+}

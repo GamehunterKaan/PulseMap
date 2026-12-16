@@ -561,21 +561,22 @@ func (x *index) protocols(w Window, fs flowSet, filtered func(ci int) []protoTot
 	}
 }
 
-// perFlow calls fn with each flow's traffic in w that f matches, from the totals when w covers
+// perFlow calls fn with each flow's traffic in w that fs matches, by flow and direction (the
+// flow ID, the top bit set for packets sent by the flow's B), from the totals when w covers
 // everything. Under mu.
-func (x *index) perFlow(w Window, fs flowSet, fn func(flow uint32, b Bucket)) {
+func (x *index) perFlow(w Window, fs flowSet, fn func(flowDir uint32, b Bucket)) {
 	if x.whole(w) {
 		for id, t := range x.flowTotals {
 			for dir := range t {
 				if t[dir].Packets > 0 && fs.has(uint32(id)|uint32(dir)<<31) {
-					fn(uint32(id), t[dir])
+					fn(uint32(id)|uint32(dir)<<31, t[dir])
 				}
 			}
 		}
 		return
 	}
 	x.scan(w, fs, func(r record) bool {
-		fn(r.flow&flowMask, Bucket{1, int64(r.size)})
+		fn(r.flow, Bucket{1, int64(r.size)})
 		return true
 	})
 }
