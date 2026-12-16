@@ -739,3 +739,18 @@ parse and document.
 (about 50 MB at the 3.1M-flow cap, on top of D75's 0.9 GiB); the index format version rises, so
 every cached index is rebuilt once. *The price:* that memory and one rebuild.
 
+**D125. Timeline zoom and scroll (the product owner, 2026-12-16).**
+Round M2-4, after trying prototype S27 (branch `m2-s27-timeline-zoom`, 9d812c9). Amends D45's keys.
+*Decision:* (1) the Timeline's activity shows the window; a thin strip above it (16 dp) shows the
+whole capture with the window as a framed bar. (2) A click or drag on the activity seeks, as in
+M1; the wheel zooms about the pointer, Shift+wheel scrolls a tenth of the window per notch; on the
+strip, dragging the bar moves the window, dragging its edges resizes it, a press outside centres
+it there, a double-click shows the whole capture; "Show whole capture" is a command. (3) Ctrl+=,
+Ctrl+− and Ctrl+0 act on the focused pane, Timeline or Graph; with the Timeline focused ← and →
+step a twentieth of the window, Home and End go to the capture's start and end. (4) Playing past
+the window's end pages the window forward by its own width; the Graph ranks again once per page,
+off the frame (D85). A seek outside the window moves the window to contain the playhead. While
+the window is the whole capture it grows with indexing.
+*The price:* the zoom keys follow focus, so with the Timeline focused they no longer zoom the
+Graph; the Graph's drawn set changes once per page while playing zoomed in.
+

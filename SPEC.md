@@ -468,6 +468,8 @@ zoom and scroll, so the window can be narrower than the capture; subnet folding 
   the six-pane default layout, Details without packets (D121); export and the Wireshark hand-off
   in the source's own format, secrets kept, one pass, `%LOCALAPPDATA%\PulseMap\handoff` (D122);
   `--at` (D123); first and last seen per flow (D124).
+- Timeline zoom (D125): the activity shows the window, a strip above shows the whole capture; the
+  wheel zooms, Shift+wheel scrolls, drag seeks; zoom keys follow focus; playing pages the window.
 
 ### M3: v1.0 release
 Logs and crash dialog, opt-in update check, MSI and winget, release workflow on a version tag,
