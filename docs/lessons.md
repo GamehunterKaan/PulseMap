@@ -32,6 +32,11 @@ session the same afternoon.
   labels are cheap (spike S13). Budget pulses as well as endpoints.
 - **Copying and sorting the engine's tables is not frame-cheap**: 150 ms at 120k endpoints and
   488k conversations (spike S13). Count on another goroutine and hand the frame the result.
+- **In a text table, new text is what costs the frame.** Gio shapes each string it hasn't cached
+  (an LRU of 1,000) and builds a new path for it: a 40 × 8 table paging to new text took 6–16 ms
+  of CPU a page, about half of it shaping, and the new paths added GPU time. Glyphs from a
+  per-character cache passed to `Shaper.Shape` halve the CPU; one cached path per character,
+  placed per glyph, removes the CPU but costs 40–100 ms of GPU in thousands of fills (spike S21).
 
 ### Packet libraries
 - **`gopacket/pcap` loads `wpcap.dll` in `init()` and ignores the failure** (read in
