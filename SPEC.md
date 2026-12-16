@@ -647,6 +647,8 @@ zoom and scroll, so the window can be narrower than the capture; subnet folding 
   busiest unfolding first as you zoom; a folded subnet is one node named "prefix · n", its prefix
   the narrowest byte boundary its endpoints share, so every unfold splits a node.
   Double-click or "Unfold" opens a chosen folded node; "Fold" closes it (D142).
+  Zooming in unfolds the busiest nodes on screen, and nodes leaving the view fold back (D143);
+  IPv6 folds on /32, /48, /64, /80, /96 and /112 (D144).
 - Right-click menus (D141): on everything selectable, listing the commands that apply to the item
   plus Copy; right-clicking an unselected item selects it first; Shift+F10 or the Menu key opens it
   from the keyboard; "Exclude from filter" appends `and not …` for the selection.

@@ -927,3 +927,19 @@ Round M2-7, from the folding hand check: zooming unfolds only the busier subnets
 stay within 500; "Fold" closes it again. Amends D140's "only the user's zoom changes folds".
 *The price:* folds now depend on the user's choices as well as the zoom.
 
+**D143. Zooming in unfolds what is on screen (the product owner, 2026-12-16).**
+Round M2-8, after the folding hand check (quiet subnets never opened: on net-large 147 of the
+483 laid-out nodes stayed folded at any zoom). Amends D140(2)'s "busiest first" to the busiest on
+screen. *Decision:* the room goes to the busiest nodes in view, so zooming into a quiet subnet
+opens it; nodes that leave the view fold back so at most D44's 500 are drawn. An opened node's
+members are placed around where it was without moving the rest (D84(4)), not laid out afresh; a
+node opened by hand (D142) stays open while it is in view. Folds stay nested: zooming in never
+folds a node in view. *The price:* panning folds and unfolds nodes at the view's edges; opened
+members sit in a ring, not where the force layout would put them.
+
+**D144. IPv6 folds in more steps (the product owner, 2026-12-16).**
+Round M2-8: IPv6 folded from /64 straight to addresses, so a /64 with more than 500 active
+addresses could never open, by zoom or by D142's Unfold. *Decision:* IPv6 folds on /32, /48, /64,
+/80, /96 and /112, then addresses, as IPv4 folds byte by byte, so any node can be opened a step at
+a time. *The price:* deeper IPv6 trees; more steps to reach an address.
+
