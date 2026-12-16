@@ -430,8 +430,7 @@ dir       = "src" | "dst"
   below; a bucket with packets is at least 1 px; the playhead is a line across the lanes. The
   scale is the user's, on the caption line or by command: one linear scale for all lanes (the
   default), a scale per lane, or one log scale for all lanes; the shared scales' peak is over all
-  500 lanes, so it holds while scrolling. The scale is meant to be kept in `settings.json`; it is
-  kept only while the app runs until track B adds the key (#15). The engine scans the window
+  500 lanes, so it holds while scrolling. The scale is kept in `settings.json` (`lanesScale`). The engine scans the window
   off the frame (`View.Lanes`); a new window or filter cancels a scan, a grown capture lets it
   finish first, and a new width waits 250 ms still, the old lanes stretched meanwhile. The bars
   are drawn into an image when they change (S28). Hovering a bucket gives its time (offset and

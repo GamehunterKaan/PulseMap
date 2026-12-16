@@ -30,7 +30,8 @@ import (
 
 func init() {
 	registerPane(PaneLanes, func(v *View) pane {
-		p := &Lanes{s: &v.shared, wake: v.redraw, focused: func() bool { return v.hasFocus(PaneLanes) }, scale: lanesLinear}
+		p := &Lanes{s: &v.shared, wake: v.redraw, focused: func() bool { return v.hasFocus(PaneLanes) },
+			scale: &v.prefs.settings.LanesScale, save: v.setLanesScale}
 		p.reset()
 		return p
 	})
@@ -62,7 +63,8 @@ type Lanes struct {
 	s       *shared
 	wake    func()
 	focused func() bool
-	scale   string // kept across captures: a setting, not the capture's
+	scale   *string      // settings.json's lanesScale: read when drawn, as settings load after the panes
+	save    func(string) // sets and saves it
 
 	data    *lanesData      // what is drawn
 	job     *lanesJob       // the count running, if any
@@ -107,7 +109,7 @@ type lanesJob struct {
 
 func (p *Lanes) reset() {
 	p.stop()
-	*p = Lanes{s: p.s, wake: p.wake, focused: p.focused, scale: p.scale, results: make(chan *lanesData, 1)}
+	*p = Lanes{s: p.s, wake: p.wake, focused: p.focused, scale: p.scale, save: p.save, results: make(chan *lanesData, 1)}
 }
 
 func (p *Lanes) stop() {
@@ -266,7 +268,7 @@ func (p *Lanes) caption(gtx layout.Context, th *Theme, d *lanesData, k int) {
 		sz := measure(gtx, th, sc.chip)
 		r := image.Rect(x, gtx.Dp(3), x+sz.X+gtx.Dp(16), topH-gtx.Dp(3))
 		tc := th.TextMuted
-		if p.scale == sc.name {
+		if *p.scale == sc.name {
 			fillRect(gtx.Ops, r, th.Divider)
 			tc = th.Text
 		}
@@ -292,7 +294,7 @@ func (p *Lanes) height(d *lanesData, lane int, v int64, half int) int {
 		return 0
 	}
 	var f float64
-	switch p.scale {
+	switch *p.scale {
 	case lanesLane:
 		f = float64(v) / float64(d.peaks[lane])
 	case lanesLog:
@@ -340,7 +342,7 @@ func (p *Lanes) draw(gtx layout.Context, th *Theme, d *lanesData, k, pad int) {
 	rects(gtx.Ops, sel, warm)
 	// The bars: thousands of small rectangles, too many for a path every frame (S2), so drawn
 	// into an image when they change and shown as one; a playing frame only moves the playhead.
-	key := fmt.Sprint(d.n, p.top, k, pl.Size(), half, p.scale, strengths, th.EdgeActive, warm)
+	key := fmt.Sprint(d.n, p.top, k, pl.Size(), half, *p.scale, strengths, th.EdgeActive, warm)
 	if p.barsOf != d || p.barsKey != key {
 		p.barsOf, p.barsKey = d, key
 		img := image.NewRGBA(image.Rectangle{Max: pl.Size()})
@@ -444,7 +446,8 @@ func (p *Lanes) click(d *lanesData, pt image.Point, mods key.Modifiers) {
 	}
 }
 
-func (p *Lanes) setScale(s string) { p.scale = s }
+// setScale sets the scale and keeps it in settings.json (D126(4)).
+func (p *Lanes) setScale(s string) { p.save(s) }
 
 // drawHover shows the lane's numbers: over a bucket, its time and packets each way.
 func (p *Lanes) drawHover(gtx layout.Context, th *Theme, d *lanesData) {
@@ -509,7 +512,7 @@ func (p *Lanes) commands() []command {
 	}
 	for _, sc := range lanesScales {
 		cmds = append(cmds, command{title: "Lanes scale: " + sc.title, run: func() { p.setScale(sc.name) },
-			ok: func() bool { return p.scale != sc.name }})
+			ok: func() bool { return *p.scale != sc.name }})
 	}
 	return cmds
 }

@@ -114,22 +114,27 @@ func TestLanesFollowsFilter(t *testing.T) {
 // The busiest bucket of the scale's reach is half a lane high; one packet is at least 1 px.
 func TestLanesScale(t *testing.T) {
 	h, p := openLanes(t, DarkPalette, image.Pt(1000, 900))
-	if p.scale != lanesLinear {
-		t.Fatalf("default scale %q", p.scale)
+	if *p.scale != lanesLinear {
+		t.Fatalf("default scale %q", *p.scale)
 	}
 	r := paneArea(t, h, PaneLanes)
 	chip := p.chips[1].Add(r.Min)
 	h.click(f32.Pt(float32(chip.Min.X+chip.Dx()/2), float32(chip.Min.Y+chip.Dy()/2)), 0)
-	if p.scale != lanesLane {
-		t.Fatalf("after a click on the second chip: %q", p.scale)
+	if *p.scale != lanesLane {
+		t.Fatalf("after a click on the second chip: %q", *p.scale)
 	}
 	h.run("Lanes scale: one log scale for all lanes")
-	if p.scale != lanesLog {
-		t.Fatalf("after the command: %q", p.scale)
+	if *p.scale != lanesLog || h.v.prefs.settings.LanesScale != lanesLog {
+		t.Fatalf("after the command: %q, setting %q", *p.scale, h.v.prefs.settings.LanesScale)
 	}
 	p.reset()
-	if p.scale != lanesLog {
+	if *p.scale != lanesLog {
 		t.Fatal("another capture forgot the scale")
+	}
+	// Settings load after the panes are made: the pane reads the setting as it is.
+	h.v.prefs.settings.LanesScale = lanesLane
+	if *p.scale != lanesLane {
+		t.Fatalf("a loaded setting: %q", *p.scale)
 	}
 	h.frame()
 	d, half := p.data, 14
@@ -147,7 +152,7 @@ func TestLanesScale(t *testing.T) {
 		{lanesLane, last, 1, 0, 1},
 		{lanesLog, last, 1, 0, 1},
 	} {
-		p.scale = c.scale
+		*p.scale = c.scale
 		got := p.height(d, c.lane, c.v, half)
 		if c.want > 0 && got != c.want || got < c.min {
 			t.Fatalf("%s, lane %d, %d packets: %d px", c.scale, c.lane, c.v, got)
