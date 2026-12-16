@@ -356,7 +356,10 @@ dir       = "src" | "dst"
 ## 8. Command line (D9)
 
 - `pulsemap [capture]`: open the app, optionally with a capture.
-- `--at <time>`: place the playhead. `--filter <expr>`: apply a filter.
+- `--at <time>`: place the playhead: an offset since the first packet (`90`, `1:30`, `1:02:03.5`) or
+  an RFC 3339 time, no zone meaning local; clamped to the capture with a note (D123).
+  `--filter <expr>`: apply a filter; a bad one opens with its error shown in the filter bar (D120).
+  Flags go before or after the capture.
 - Later: `pulsemap stats <capture> --json` (headless statistics) and `-` for a pcap stream on stdin.
 
 ## 9. Settings and files
@@ -461,6 +464,10 @@ zoom and scroll, so the window can be narrower than the capture; subnet folding 
 - Selection (D89): one kind at a time; highlighted in two strengths in every pane; counts, export
   and Wireshark act on packets selected, matching the filter and in the window; "Filter to
   selection" within D38's 32 terms. The Flows pane: every flow in the window, a virtual table.
+- Round M2-3: the filter bar (D120); offsets in the bar and axis, both times in Details and hover,
+  the six-pane default layout, Details without packets (D121); export and the Wireshark hand-off
+  in the source's own format, secrets kept, one pass, `%LOCALAPPDATA%\PulseMap\handoff` (D122);
+  `--at` (D123); first and last seen per flow (D124).
 
 ### M3: v1.0 release
 Logs and crash dialog, opt-in update check, MSI and winget, release workflow on a version tag,

@@ -686,3 +686,56 @@ flow cap, track C falls back to the busiest 10,000 and records it provisional.
 *The price:* two highlight states in every pane and both themes; exporting a stretch of time means
 zooming the Timeline to it first.
 
+Round M2-3: the filter bar, times, layout, Details, export, Wireshark and `--at` (the Advisor's
+F1–F4, S5, P0, P2, X1–X3, W1, W2, C1, E3 in `PulseMap-notes/M2-decisions-ahead.md`).
+
+**D120. The filter bar (the product owner, 2026-12-16).**
+*Decision:* a field in the window-wide bar; Ctrl+F puts the caret in it. Each keystroke only
+parses and shows an error (the token underlined, a mark and the message under the field, not
+colour alone); Enter applies; Enter on an empty field, or the "Clear filter" command, clears.
+Earlier filters are recalled with ↑ for this session only; nothing is written to disk. A bad
+`--filter` opens the window with the text in the field and its error shown, nothing filtered, and
+the error on stderr. *The price:* a filter isn't remembered between runs; nothing applies until
+Enter.
+
+**D121. Times, the default layout and Details (the product owner, 2026-12-16).**
+*Decision:* (1) the bar and the Timeline's axis show offsets since the first packet; Details and
+hover text show both the offset and the clock time in local time with its UTC offset; no setting.
+(2) The default layout: Graph, Matrix, Lanes and Flows as tabs in the main stack, Details in a
+column on the right (a quarter of the width), the Timeline alone along the bottom; saved layouts
+are kept and "Reset layout" gives the new default. (3) Details shows summaries (the capture with
+nothing selected; one endpoint, conversation or flow; several items' totals) whose items can be
+selected, and lists no packets (D6); it ends with "Open in Wireshark". *The price:* the axis can't
+be read against a log's clock times; packets are seen only in Wireshark.
+
+**D122. Export and the hand-off to Wireshark (the product owner, 2026-12-16).**
+*Decision:* (1) "Export" writes the packets PulseMap shows: selected, matching the filter, in the
+window; with nothing selected it reads "Export shown packets…". The file is chosen in Windows'
+Save dialog, never the open capture's own path. (2) The source's own format, records and blocks
+copied byte for byte; a pcapng's section header (its length rewritten to unknown) and interface
+blocks are copied, and so are name-resolution and decryption-secrets blocks, with "includes
+decryption secrets" in the bar when there are any; statistics and custom blocks are dropped.
+(3) One sequential pass with the indexer's own reader, stopping after the last wanted frame, with
+progress and cancel; the capture's key is checked first and a changed file refused; written
+under a temporary name and renamed. (4) "Open in Wireshark" exports to
+`%LOCALAPPDATA%\PulseMap\handoff\` and opens that file; hand-off files are deleted at exit and
+at the next start, skipping one Wireshark still holds. (5) Wireshark is looked for in App Paths
+(HKLM, then HKCU), then `%ProgramFiles%\Wireshark`, then PATH; if it isn't found the command says
+so and where it looked; nothing is downloaded and no link opened; it starts with `os/exec` and an
+argument list, unelevated, only when the user runs the command.
+*The price:* non-IP frames such as ARP are never exported (the bar says so); an export that
+carries decryption secrets is as sensitive as the keys; exporting one flow of a 50 GB capture can
+read up to 50 GB.
+
+**D123. `--at`'s syntax (the product owner, 2026-12-16).**
+*Decision:* an offset since the first packet as the clock shows it (`90`, `1:30`, `1:02:03.5`), or
+an RFC 3339 time (`2026-01-01T12:00:05Z`; no zone means local). A time outside the capture is
+clamped with a note in the bar; the playhead is placed once indexing reaches it, and the window
+moves to contain it. Flags are accepted before or after the capture. *The price:* two syntaxes to
+parse and document.
+
+**D124. Flows keep their first and last seen (the product owner, 2026-12-16, unopposed).**
+*Decision:* the flow table keeps each flow's first and last packet offset, 16 bytes per flow
+(about 50 MB at the 3.1M-flow cap, on top of D75's 0.9 GiB); the index format version rises, so
+every cached index is rebuilt once. *The price:* that memory and one rebuild.
+
