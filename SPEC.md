@@ -374,9 +374,12 @@ dir       = "src" | "dst"
 
 - `pulsemap [capture]`: open the app, optionally with a capture.
 - `--at <time>`: place the playhead: an offset since the first packet (`90`, `1:30`, `1:02:03.5`) or
-  an RFC 3339 time, no zone meaning local; clamped to the capture with a note (D123).
-  `--filter <expr>`: apply a filter; a bad one opens with its error shown in the filter bar (D120).
-  Flags go before or after the capture.
+  an RFC 3339 time, no zone meaning local; placed once indexing reaches it, clamped to the capture
+  with a note (D123). A malformed time goes to stderr and the bar.
+  `--filter <expr>`: apply a filter; a bad one opens with its error shown in the filter bar and on
+  stderr, nothing filtered (D120).
+  Flags go before or after the capture; two captures, an unknown flag, or `--at`/`--filter`
+  without a capture exit with code 2.
 - Later: `pulsemap stats <capture> --json` (headless statistics) and `-` for a pcap stream on stdin.
 
 ## 9. Settings and files

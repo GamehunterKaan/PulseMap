@@ -104,9 +104,14 @@ type View struct {
 	focus     PaneKind // the pane with keyboard focus (D69); see focused
 	bar       bar
 	filterBar filterBar
-	commands  []command
-	palette   palette
-	prefs     prefs
+
+	// The command line's --at and --filter, for the first capture (startflags.go).
+	pendingAt     *atTime
+	pendingFilter *string
+	startNote     string // a bad --at, shown once the capture opens
+	commands      []command
+	palette       palette
+	prefs         prefs
 
 	// Opening runs off the frame (D62); the result arrives here and wake redraws the window.
 	opened   chan openResult
@@ -301,6 +306,7 @@ func (v *View) Frame(gtx layout.Context) layout.Dimensions {
 		v.shortcuts(gtx, v.filterBar.typing(gtx))
 	}
 	v.advance(gtx.Now)
+	v.applyStart()
 	v.followPlayhead()
 	if at := v.refreshShared(gtx.Now); !at.IsZero() {
 		gtx.Execute(op.InvalidateCmd{At: at})
