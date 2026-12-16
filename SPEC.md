@@ -176,8 +176,9 @@ caught, logged and shown in a dialog with the log path (D18).
     damaged block is reported through `Progress().Err` and its entry's `meta` deleted, so the
     next open of the capture indexes it again.
   - An entry is deleted by renaming it to a `del-` folder first; Windows refuses that while a file
-    in it is open, so Clear and eviction skip an entry in use whole. Caches on one folder in one
-    process share a lock, so Clear never races a commit.
+    in it is open, so Clear and eviction skip an entry in use whole. Committing an entry, Clear
+    and eviction hold the folder's `lock` file (`LockFileEx`, `flock` elsewhere), so two PulseMaps
+    on one cache never race.
   - Clear and eviction leave `tmp-` folders being built alone and don't count them against the
     cap; a `tmp-` folder untouched for a day, or any `del-` folder, was left by a crash and is
     deleted.

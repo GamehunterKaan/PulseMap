@@ -61,6 +61,9 @@ func entries(t *testing.T, dir string) (done, tmp []string) {
 		t.Fatal(err)
 	}
 	for _, e := range es {
+		if !e.IsDir() { // the lock
+			continue
+		}
 		if strings.HasPrefix(e.Name(), tmpPrefix) {
 			tmp = append(tmp, e.Name())
 		} else {

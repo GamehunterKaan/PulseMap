@@ -22,11 +22,10 @@ import (
 type Cache struct {
 	dir      string
 	capBytes int64
-	mu       *sync.Mutex // the folder's lock: shared by every Cache on it in this process
+	mu       *sync.Mutex // the folder's lock in this process: shared by every Cache on it
 }
 
-// cacheLocks holds one lock per cache folder, so two Caches on one folder (two windows) don't
-// race: committing an entry, Clear and eviction take it.
+// cacheLocks holds one lock per cache folder, so two Caches on one folder in one process share it.
 var cacheLocks sync.Map
 
 const (
@@ -37,6 +36,7 @@ const (
 	recordsFn  = "records"
 	metaFn     = "meta"
 	openedFn   = "opened" // the time the entry was last opened, for eviction (D66)
+	lockFn     = "lock"   // locked while an entry is committed or deleted, across processes
 	headHashed = 64 << 10
 )
 
@@ -80,9 +80,9 @@ func (k *Cache) open(f *os.File, path string) (*Capture, error) {
 	if c := k.reopen(final, key, f); c != nil {
 		return c, nil
 	}
-	k.mu.Lock()
+	unlock := k.lock()
 	k.remove(final) // missing or damaged; in use by another window: kept, and the commit below fails
-	k.mu.Unlock()
+	unlock()
 	if _, err := f.Seek(0, io.SeekStart); err != nil {
 		return nil, err
 	}
@@ -186,8 +186,8 @@ func (e *entry) commit(x *index) {
 	touch(e.tmp)
 	// The records file is open, and Windows won't rename a folder holding an open file: close it
 	// under the write lock, so no query is reading, rename, and open it again. The folder's lock
-	// keeps Clear and eviction in this process away meanwhile.
-	e.k.mu.Lock()
+	// keeps Clear and eviction, in any process, away meanwhile.
+	unlock := e.k.lock()
 	x.mu.Lock()
 	x.file.Close()
 	dir := e.tmp
@@ -202,7 +202,7 @@ func (e *entry) commit(x *index) {
 		x.file = rf
 	}
 	x.mu.Unlock()
-	e.k.mu.Unlock()
+	unlock()
 	if e.kept {
 		e.k.evict(e.final)
 	}
@@ -212,6 +212,24 @@ func (e *entry) commit(x *index) {
 func (e *entry) discard() {
 	if !e.kept {
 		os.RemoveAll(e.tmp)
+	}
+}
+
+// lock takes the folder's lock, in this process and across processes (two PulseMaps), and
+// returns its release. Without a lock file (a file system that refuses it) it locks this process
+// only.
+func (k *Cache) lock() func() {
+	k.mu.Lock()
+	f, err := os.OpenFile(filepath.Join(k.dir, lockFn), os.O_RDWR|os.O_CREATE, 0o600)
+	if err == nil && lockFile(f) != nil {
+		f.Close()
+		f = nil
+	}
+	return func() {
+		if f != nil {
+			f.Close()
+		}
+		k.mu.Unlock()
 	}
 }
 
@@ -232,7 +250,7 @@ func metaBound(recordsSize int64) int64 {
 
 // remove deletes the entry folder dir unless it is in use. It renames the folder first, which
 // Windows refuses while a file in it is open, so an entry in use is skipped whole rather than
-// losing some of its files. Under k.mu.
+// losing some of its files. Under k.lock.
 func (k *Cache) remove(dir string) bool {
 	var nonce [8]byte
 	rand.Read(nonce[:])
@@ -281,8 +299,7 @@ func touch(dir string) {
 // skipping entries in use (D66). Builds in progress don't count: they are counted once kept.
 // Leftovers are deleted.
 func (k *Cache) evict(keep string) {
-	k.mu.Lock()
-	defer k.mu.Unlock()
+	defer k.lock()()
 	type ent struct {
 		path   string
 		size   int64
@@ -294,6 +311,8 @@ func (k *Cache) evict(keep string) {
 	for _, n := range names {
 		p := filepath.Join(k.dir, n.Name())
 		switch {
+		case !n.IsDir(): // the lock
+			continue
 		case leftover(p, n.Name()):
 			k.remove(p)
 			continue
@@ -333,15 +352,14 @@ func dirSize(dir string) (n int64) {
 // Clear deletes every cached index not in use ("Clear index cache"), and leftovers. Indexes
 // being built are left to finish.
 func (k *Cache) Clear() error {
-	k.mu.Lock()
-	defer k.mu.Unlock()
+	defer k.lock()()
 	entries, err := os.ReadDir(k.dir)
 	if err != nil {
 		return err
 	}
 	for _, e := range entries {
 		p := filepath.Join(k.dir, e.Name())
-		if leftover(p, e.Name()) || !strings.HasPrefix(e.Name(), tmpPrefix) {
+		if e.IsDir() && (leftover(p, e.Name()) || !strings.HasPrefix(e.Name(), tmpPrefix)) {
 			k.remove(p)
 		}
 	}
