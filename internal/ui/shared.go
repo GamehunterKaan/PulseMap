@@ -464,7 +464,7 @@ func countWindow(in deriveIn) *windowTotals {
 	}
 	for id, b := range conv {
 		if n := b[0].Packets + b[1].Packets; n > 0 {
-			t.convs = append(t.convs, engine.ConversationActivity{Conv: engine.ConversationID(id), Packets: n, Bytes: b[0].Bytes + b[1].Bytes})
+			t.convs = append(t.convs, engine.ConversationActivity{Conv: engine.ConversationID(id), Packets: n, Bytes: b[0].Bytes + b[1].Bytes, FromA: b[0], FromB: b[1]})
 		}
 	}
 	for id, b := range ep {

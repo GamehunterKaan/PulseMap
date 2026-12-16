@@ -67,7 +67,8 @@ type Bucket struct{ Packets, Bytes int64 }
 // ConversationActivity is one conversation's traffic in a window.
 type ConversationActivity struct {
 	Conv           ConversationID
-	Packets, Bytes int64
+	Packets, Bytes int64  // both directions: FromA + FromB
+	FromA, FromB   Bucket // sent by the conversation's A (the lower endpoint ID), by its B
 }
 
 // FlowActivity is one flow's traffic in a window.
@@ -398,10 +399,15 @@ func (v *View) ConversationActivityCtx(ctx context.Context, w Window) []Conversa
 	x := v.x
 	x.mu.RLock()
 	fs, _ := v.mask()
-	nf, acc := len(x.flows), make([]Bucket, len(x.convs))
+	nf, acc := len(x.flows), make([][2]Bucket, len(x.convs)) // 0: sent by the conversation's A
 	x.mu.RUnlock()
 	if !x.perFlow(ctx, w, fs, nf, func(fd uint32, b Bucket) { // under x.mu: the flows existed at the start
-		a := &acc[x.flows[fd&flowMask].Conv]
+		fl := x.flows[fd&flowMask]
+		side := fd >> 31 // 0: sent by the flow's A
+		if fl.A != x.convs[fl.Conv].A {
+			side ^= 1
+		}
+		a := &acc[fl.Conv][side]
 		a.Packets += b.Packets
 		a.Bytes += b.Bytes
 	}) {
@@ -409,8 +415,8 @@ func (v *View) ConversationActivityCtx(ctx context.Context, w Window) []Conversa
 	}
 	var out []ConversationActivity
 	for id, a := range acc {
-		if a.Packets > 0 {
-			out = append(out, ConversationActivity{Conv: ConversationID(id), Packets: a.Packets, Bytes: a.Bytes})
+		if n := a[0].Packets + a[1].Packets; n > 0 {
+			out = append(out, ConversationActivity{Conv: ConversationID(id), Packets: n, Bytes: a[0].Bytes + a[1].Bytes, FromA: a[0], FromB: a[1]})
 		}
 	}
 	return out
