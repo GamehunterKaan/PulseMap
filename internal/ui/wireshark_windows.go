@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"unsafe"
 )
@@ -13,21 +14,40 @@ import (
 // places it looked, for the bar.
 func findWireshark() (string, []string) {
 	const key = `SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\Wireshark.exe`
+	return pickWireshark([]string{regDefault(syscall.HKEY_LOCAL_MACHINE, key), regDefault(syscall.HKEY_CURRENT_USER, key)},
+		os.Getenv("ProgramFiles"), exec.LookPath)
+}
+
+// pickWireshark takes the first usable candidate: the App Paths values, then programFiles'
+// Wireshark folder (skipped when programFiles is empty), then lookPath.
+func pickWireshark(appPaths []string, programFiles string, lookPath func(string) (string, error)) (string, []string) {
 	tried := []string{"App Paths"}
-	for _, root := range []syscall.Handle{syscall.HKEY_LOCAL_MACHINE, syscall.HKEY_CURRENT_USER} {
-		if p := regDefault(root, key); p != "" && isFile(p) {
+	for _, p := range appPaths {
+		if usableExe(p) {
 			return p, tried
 		}
 	}
-	p := filepath.Join(os.Getenv("ProgramFiles"), "Wireshark", "Wireshark.exe")
 	tried = append(tried, `%ProgramFiles%\Wireshark`, "PATH")
-	if isFile(p) {
-		return p, tried
+	if programFiles != "" {
+		if p := filepath.Join(programFiles, "Wireshark", "Wireshark.exe"); usableExe(p) {
+			return p, tried
+		}
 	}
-	if p, err := exec.LookPath("Wireshark.exe"); err == nil {
+	if p, err := lookPath("Wireshark.exe"); err == nil && usableExe(p) {
 		return p, tried
 	}
 	return "", tried
+}
+
+// usableExe accepts only an absolute path to an existing .exe (#18, 7): a relative path would be
+// resolved against the working folder, and a .cmd or .bat would run through cmd.exe, whose
+// quoting Go's argument list doesn't hold for.
+func usableExe(p string) bool {
+	if !filepath.IsAbs(p) || !strings.EqualFold(filepath.Ext(p), ".exe") {
+		return false
+	}
+	st, err := os.Stat(p)
+	return err == nil && st.Mode().IsRegular()
 }
 
 // regDefault reads a key's default string value; "" if there is none.
@@ -49,9 +69,4 @@ func regDefault(root syscall.Handle, key string) string {
 		return ""
 	}
 	return syscall.UTF16ToString(buf)
-}
-
-func isFile(p string) bool {
-	st, err := os.Stat(p)
-	return err == nil && !st.IsDir()
 }

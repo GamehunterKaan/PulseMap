@@ -39,15 +39,20 @@ func parseAt(s string) (atTime, error) {
 	if len(parts) > 3 || s == "" {
 		return atTime{}, bad
 	}
-	sec, err := strconv.ParseFloat(parts[len(parts)-1], 64)
-	if err != nil || sec < 0 || sec > 1e9 || strings.ContainsAny(parts[len(parts)-1], "eE+-") {
+	// Seconds are digits with at most one point: ParseFloat alone takes NaN, Inf and hex floats.
+	last := parts[len(parts)-1]
+	if strings.Trim(last, "0123456789.") != "" || strings.Count(last, ".") > 1 || strings.Trim(last, ".") == "" {
+		return atTime{}, bad
+	}
+	sec, err := strconv.ParseFloat(last, 64)
+	if err != nil || sec > 1e9 {
 		return atTime{}, bad
 	}
 	d := time.Duration(sec * float64(time.Second))
 	unit := time.Minute
 	for i := len(parts) - 2; i >= 0; i-- {
 		n, err := strconv.ParseUint(parts[i], 10, 32)
-		if err != nil {
+		if err != nil || n > maxAtField { // the sum stays far from overflowing
 			return atTime{}, bad
 		}
 		d += time.Duration(n) * unit
@@ -55,6 +60,9 @@ func parseAt(s string) (atTime, error) {
 	}
 	return atTime{text: s, offset: d}, nil
 }
+
+// maxAtField bounds --at's hours and minutes: a million hours is over a century.
+const maxAtField = 1_000_000
 
 // StartAt places the playhead at s once the first capture has indexed that far (--at). A bad s is
 // returned, and shown in the bar.

@@ -27,7 +27,9 @@ func TestParseAt(t *testing.T) {
 	if err != nil || !a.clock.Equal(time.Date(2026, 1, 1, 12, 0, 5, 5e8, time.Local)) {
 		t.Errorf("RFC 3339 without a zone is local: %+v, %v", a, err)
 	}
-	for _, s := range []string{"", "x", "1:2:3:4", "-5", "1e3", "1:-2", "2026-01-01T25:00:00Z", "1::2"} {
+	for _, s := range []string{"", "x", "1:2:3:4", "-5", "1e3", "1:-2", "2026-01-01T25:00:00Z", "1::2",
+		// The untrusted-input review (#18, 11): NaN, Inf, hex floats and overflowing hours.
+		"NaN", "1:NaN", "Inf", "0x1p4", "1:0x10", ".", "1..2", "4294967295:00:00", "2562048:00:00", "1000001:00:00"} {
 		if _, err := parseAt(s); err == nil {
 			t.Errorf("%q accepted", s)
 		}

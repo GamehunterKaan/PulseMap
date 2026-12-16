@@ -71,10 +71,10 @@ func defaultExportHooks() exportHooks {
 	}
 }
 
-// handoffDir is %LOCALAPPDATA%\PulseMap\handoff (D122(4)); "" if LOCALAPPDATA isn't set, so a
+// handoffDir is %LOCALAPPDATA%\PulseMap\handoff (D122(4)); "" if LOCALAPPDATA isn't an absolute path, so a
 // relative folder is never cleaned.
 func handoffDir() string {
-	if d := os.Getenv("LOCALAPPDATA"); d != "" {
+	if d := os.Getenv("LOCALAPPDATA"); filepath.IsAbs(d) {
 		return filepath.Join(d, "PulseMap", "handoff")
 	}
 	return ""
