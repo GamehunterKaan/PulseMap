@@ -151,13 +151,13 @@ func TestGraphDrawsTheBusiest(t *testing.T) {
 		t.Fatalf("drawn %d hidden %d of %d", len(g.drawn), g.hidden, len(g.eps))
 	}
 	for i := 1; i < len(g.drawn); i++ {
-		if g.epBytes[g.drawn[i]] > g.epBytes[g.drawn[i-1]] {
+		if g.winPk[g.drawn[i]] > g.winPk[g.drawn[i-1]] {
 			t.Fatal("drawn endpoints not busiest first")
 		}
 	}
 	for _, id := range g.drawn[len(g.drawn)-1:] {
 		for other := range g.eps {
-			if g.slot[other] < 0 && g.epBytes[other] > g.epBytes[id] {
+			if g.slot[other] < 0 && g.winPk[other] > g.winPk[id] {
 				t.Fatalf("endpoint %d is hidden but busier than drawn %d", other, id)
 			}
 		}
@@ -303,5 +303,63 @@ func TestRenderGraphDense(t *testing.T) {
 			}
 			checkRender(t, "graph_dense", p, h.screenshot())
 		})
+	}
+}
+
+// "Busiest" is the most packets sent and received in the window (D85): a narrower window is
+// ranked once it has been still for windowSettle, by packets counted there.
+func TestGraphRanksByWindow(t *testing.T) {
+	h := newHarness(t, DarkPalette, "../../testdata/small.pcap", image.Pt(1000, 640), 0.5)
+	g, c := &h.v.graph, h.v.capture
+	span := c.Span()
+	w := engine.Window{Start: span.Start, End: span.Start + (span.End-span.Start)/3}
+	t0 := time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC)
+	before := g.graphData
+	if !g.refresh(c, w, t0) || g.graphData != before {
+		t.Fatal("a window just moved was ranked at once, want it to settle first")
+	}
+	if g.refresh(c, w, t0.Add(windowSettle)); g.graphData == before || g.win != w {
+		t.Fatal("a settled window wasn't ranked")
+	}
+	want := make([]int64, len(g.eps))
+	for _, a := range c.ConversationActivity(w) {
+		cv := g.convs[a.Conv]
+		want[cv.A] += a.Packets
+		if cv.B != cv.A {
+			want[cv.B] += a.Packets
+		}
+	}
+	narrower := false
+	for id := range g.eps {
+		if g.winPk[id] != want[id] {
+			t.Fatalf("endpoint %d: %d packets in the window, want %d", id, g.winPk[id], want[id])
+		}
+		narrower = narrower || want[id] != g.epPackets[id]
+	}
+	if !narrower {
+		t.Fatal("the window counts the same as the whole capture: the test doesn't test")
+	}
+	for i := 1; i < len(g.drawn); i++ {
+		if want[g.drawn[i]] > want[g.drawn[i-1]] {
+			t.Fatal("drawn endpoints not busiest in the window first")
+		}
+	}
+}
+
+// The drawn set changes only with the window: playing and a Graph zoom keep it (D85).
+func TestGraphDrawnSetStable(t *testing.T) {
+	h := newHarness(t, DarkPalette, "../../testdata/small.pcap", image.Pt(1000, 640), 0.2)
+	g := &h.v.graph
+	before := g.graphData
+	span := h.v.capture.Span()
+	for i := range 5 {
+		h.v.playhead = span.Start + time.Duration(float64(span.End-span.Start)*(0.2+0.15*float64(i)))
+		h.frame()
+	}
+	r := graphRect(t, h)
+	h.scroll(f32.Pt(float32(r.Min.X+r.Max.X)/2, float32(r.Min.Y+r.Max.Y)/2), 3)
+	h.scroll(f32.Pt(float32(r.Min.X+r.Max.X)/2, float32(r.Min.Y+r.Max.Y)/2), -5)
+	if g.graphData != before {
+		t.Fatal("the drawn set was counted again while playing or zooming")
 	}
 }

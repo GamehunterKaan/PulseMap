@@ -34,6 +34,8 @@ type Graph struct {
 	// indexing, as copying and sorting the tables of a large capture takes longer than a frame.
 	*graphData
 	counting   bool
+	winSeen    engine.Window // the window last asked for, and since when
+	winAt      time.Time
 	ring       pulseRing
 	counted    chan *graphData
 	countAt    time.Time
@@ -96,8 +98,10 @@ type Graph struct {
 
 // graphData is one count of what the Graph draws. It is never changed once counted.
 type graphData struct {
-	changes   uint64 // the index's change count when counted
-	done      bool   // indexing had ended
+	changes   uint64        // the index's change count when counted
+	win       engine.Window // the window ranked
+	winPk     []int64       // by endpoint ID: packets sent and received in win
+	done      bool          // indexing had ended
 	eps       []engine.Endpoint
 	convs     []engine.Conversation
 	epBytes   []int64 // over the whole capture, by endpoint ID
@@ -124,8 +128,9 @@ const (
 	pulseRadius  = 3.5  // dp (D74)
 	labelMost    = 200  // address labels per frame, busiest first, where they fit
 	refreshEvery = 500 * time.Millisecond
-	easeTime     = 0.12 // seconds: how fast shown positions and the fitted view follow
-	minScale     = 0.2  // dp per world unit
+	windowSettle = 250 * time.Millisecond // a new window is ranked once it has been still this long (D85)
+	easeTime     = 0.12                   // seconds: how fast shown positions and the fitted view follow
+	minScale     = 0.2                    // dp per world unit
 	maxScale     = 400
 	maxFitScale  = 60 // a small graph isn't blown up to fill the pane
 	zoomStep     = 1.25
@@ -173,7 +178,7 @@ func (g *Graph) settle(c *engine.Capture) {
 	g.stop()
 	g.still = &forceLayout{aspect: 1.6}
 	g.graphData, g.counting = nil, false
-	g.refresh(c, time.Time{})
+	g.refresh(c, c.Span(), time.Time{})
 }
 
 // stop ends the layout goroutine; the capture is being replaced or the window closed. A count
@@ -186,26 +191,38 @@ func (g *Graph) stop() {
 }
 
 // refresh takes a finished count, and starts a new one when the index has grown.
-func (g *Graph) refresh(c *engine.Capture, now time.Time) {
+// refresh counts the tables again, off the frame, when the index has changed (at most every
+// refreshEvery while indexing) or when the window has changed and then held still for
+// windowSettle (D85). It reports whether a window change is still settling.
+func (g *Graph) refresh(c *engine.Capture, win engine.Window, now time.Time) (settling bool) {
 	if g.counting {
 		select {
 		case d := <-g.counted:
 			g.counting = false
 			g.apply(d)
 		default:
-			return
+			return false
 		}
+	}
+	if win != g.winSeen {
+		g.winSeen, g.winAt = win, now
 	}
 	if g.graphData != nil {
 		changes, done := c.Changes(), c.Progress().Done
-		if changes == g.changes && done == g.done || !done && now.Sub(g.countAt) < refreshEvery {
-			return
+		moved := win != g.win
+		switch {
+		case changes == g.changes && done == g.done && !moved:
+			return false
+		case !done && now.Sub(g.countAt) < refreshEvery: // while indexing the window grows with the capture
+			return false
+		case done && moved && now.Sub(g.winAt) < windowSettle:
+			return true
 		}
 	}
 	g.countAt = now
 	if g.still != nil {
-		g.apply(countGraph(c, drawnMost))
-		return
+		g.apply(countGraph(c, drawnMost, win))
+		return false
 	}
 	if g.counted == nil {
 		g.counted = make(chan *graphData, 1)
@@ -213,11 +230,12 @@ func (g *Graph) refresh(c *engine.Capture, now time.Time) {
 	g.counting = true
 	most, out, wake := drawnMost, g.counted, g.wake
 	go func() {
-		out <- countGraph(c, most)
+		out <- countGraph(c, most, win)
 		if wake != nil {
 			wake()
 		}
 	}()
+	return false
 }
 
 func (g *Graph) apply(d *graphData) {
@@ -233,8 +251,11 @@ func (g *Graph) apply(d *graphData) {
 
 // countGraph copies the tables, totals traffic and chooses the `most` busiest endpoints to draw.
 // It runs on its own goroutine.
-func countGraph(c *engine.Capture, most int) *graphData {
-	d := &graphData{changes: c.Changes(), done: c.Progress().Done}
+// countGraph copies the tables, totals each endpoint and conversation over the capture (for
+// hover and edge tiers) and lays out the most busy endpoints in win: the most packets sent and
+// received there (D85).
+func countGraph(c *engine.Capture, most int, win engine.Window) *graphData {
+	d := &graphData{changes: c.Changes(), done: c.Progress().Done, win: win}
 	d.eps, d.convs = c.Endpoints(), c.Conversations()
 	ne, nc := len(d.eps), len(d.convs)
 	d.epBytes, d.epPackets = make([]int64, ne), make([]int64, ne)
@@ -255,21 +276,30 @@ func countGraph(c *engine.Capture, most int) *graphData {
 			d.epPackets[cv.B] += a.Packets
 		}
 	}
+	d.winPk = d.epPackets
+	if win != c.Span() { // a narrower window: another scan
+		d.winPk = make([]int64, ne)
+		for _, a := range c.ConversationActivity(win) {
+			if int(a.Conv) >= nc {
+				continue
+			}
+			cv := d.convs[a.Conv]
+			if int(cv.A) >= ne || int(cv.B) >= ne {
+				continue
+			}
+			d.winPk[cv.A] += a.Packets
+			if cv.B != cv.A {
+				d.winPk[cv.B] += a.Packets
+			}
+		}
+	}
 
-	// The busiest endpoints, by bytes, then by ID so the choice is stable.
+	// The busiest endpoints: the most packets in the window, then by ID so the choice is stable.
 	d.drawn = make([]int32, ne)
 	for id := range ne {
 		d.drawn[id] = int32(id)
 	}
-	slices.SortStableFunc(d.drawn, func(a, b int32) int {
-		switch {
-		case d.epBytes[a] > d.epBytes[b]:
-			return -1
-		case d.epBytes[a] < d.epBytes[b]:
-			return 1
-		}
-		return 0
-	})
+	slices.SortStableFunc(d.drawn, func(a, b int32) int { return cmp.Compare(d.winPk[b], d.winPk[a]) })
 	d.drawn = d.drawn[:min(ne, most)]
 	d.hidden = ne - len(d.drawn)
 	d.slot = make([]int32, ne)
@@ -290,15 +320,15 @@ func countGraph(c *engine.Capture, most int) *graphData {
 			peak = max(peak, d.convBytes[i])
 		}
 	}
-	// A node's share of the traffic sets its size and, with hubs, its room in the layout: the
-	// square root, so area follows bytes (D83); without hubs, D81's log scale.
+	// A node's share of the packets in the window sets its size and, with hubs, its room in the
+	// layout: the square root, so area follows packets (D83, D85); without hubs, D81's log scale.
 	d.share = make([]float32, len(d.drawn))
 	peakB := 1.0
 	if len(d.drawn) > 0 {
-		peakB = float64(max(d.epBytes[d.drawn[0]], 1))
+		peakB = float64(max(d.winPk[d.drawn[0]], 1))
 	}
 	for i, id := range d.drawn {
-		b := float64(d.epBytes[id])
+		b := float64(d.winPk[id])
 		if look.hub > 1 {
 			d.share[i] = float32(math.Sqrt(b / peakB))
 		} else {
@@ -592,8 +622,9 @@ func (g *Graph) events(gtx layout.Context) {
 	}
 }
 
-// Layout draws the pane. travel is how much capture time a pulse takes to cross an edge.
-func (g *Graph) Layout(gtx layout.Context, th *Theme, c *engine.Capture, playhead, travel time.Duration) layout.Dimensions {
+// Layout draws the pane. win is the window the panes show, which ranks the endpoints (D85);
+// travel is how much capture time a pulse takes to cross an edge.
+func (g *Graph) Layout(gtx layout.Context, th *Theme, c *engine.Capture, win engine.Window, playhead, travel time.Duration) layout.Dimensions {
 	size := gtx.Constraints.Max
 	g.size, g.dp = size, gtx.Metric.PxPerDp
 	fillRect(gtx.Ops, image.Rectangle{Max: size}, th.Background)
@@ -605,7 +636,9 @@ func (g *Graph) Layout(gtx layout.Context, th *Theme, c *engine.Capture, playhea
 	if g.worker == nil && g.still == nil {
 		g.worker = startLayoutWorker(g.wake)
 	}
-	g.refresh(c, gtx.Now)
+	if g.refresh(c, win, gtx.Now) {
+		gtx.Execute(op.InvalidateCmd{At: g.winAt.Add(windowSettle)})
+	}
 	if g.graphData == nil {
 		return layout.Dimensions{Size: size}
 	}
@@ -653,15 +686,15 @@ func (g *Graph) Layout(gtx layout.Context, th *Theme, c *engine.Capture, playhea
 	g.legend = [4]int64{}
 	stride := max(g.stride, 1)
 	seen := 0
-	win := engine.Window{Start: playhead - travel, End: playhead + 1}
+	pw := engine.Window{Start: playhead - travel, End: playhead + 1} // the pulse window
 	if travel > 0 {
-		for p, b := range c.ProtocolActivity(win) {
+		for p, b := range c.ProtocolActivity(pw) {
 			g.legend[p] = b.Packets
 		}
 		width := travel / pulseSlicesPerTravel
-		g.ring.cover(c.View, width, win.Start, win.End, c.Progress().Done, func(k int, sl ringSlice) {
+		g.ring.cover(c.View, width, pw.Start, pw.End, c.Progress().Done, func(k int, sl ringSlice) {
 			mid := time.Duration(k)*width + width/2 // where the slice's pulses start their crossing
-			if mid < win.Start || mid > playhead {
+			if mid < pw.Start || mid > playhead {
 				return
 			}
 			f0 := float32(playhead-mid) / float32(travel)

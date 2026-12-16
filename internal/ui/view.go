@@ -206,6 +206,10 @@ func (v *View) cancelIndexing() {
 	}
 }
 
+// window is the time range the panes show: in M1 the Timeline always shows the whole capture,
+// so it is the capture's span, growing while it indexes.
+func (v *View) window() engine.Window { return v.capture.Span() }
+
 // Title is the window title.
 func (v *View) Title() string {
 	if v.name == "" {
@@ -292,7 +296,7 @@ func (v *View) Frame(gtx layout.Context) layout.Dimensions {
 				hint(gtx, v.th, "No capture open. Open one with Ctrl+O.")
 				return
 			}
-			v.graph.Layout(gtx, v.th, v.capture, v.playhead, travel)
+			v.graph.Layout(gtx, v.th, v.capture, v.window(), v.playhead, travel)
 		case PaneTimeline:
 			v.timeline.Layout(gtx, v.th, &v.player)
 		default:
