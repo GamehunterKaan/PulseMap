@@ -608,3 +608,15 @@ Measured (spikes/filter-terms): 1 term 5 ns, 2 terms 14 ns, 32 `host` terms 416 
 (up to about 2.5 s at the flow cap with a 32-term filter, under 0.1 s for typical filters), and
 indexing can't publish meanwhile. Longer lists (many hosts) need several filters or M2's
 selections.
+
+**D86. M2's scope (the product owner, 2026-12-16).**
+Round M2-1.
+*Decision:* M2 keeps the roadmap's list: the Matrix, Lanes, Flows and Details panes, a selection
+shared by every pane, the filter bar, export of the selection as pcap, open in Wireshark, and
+`--at` and `--filter`. It adds Timeline zoom and scroll, so the window (and D85's ranking) can be
+narrower than the capture, and subnet folding in the Graph (#7). A filtered view's first query
+moves off the caller (#10) before or with the filter bar. Cheaper Graph drawing past 500 endpoints
+(#6) waits for M3 or later; live capture stays later (Q-5).
+*The price:* M2 is large: five pieces of UI, the selection model across panes, and engine work for
+the filter bar and export. Large captures show more than 500 endpoints only through folding.
+

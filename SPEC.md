@@ -436,13 +436,15 @@ mentions (closed or open) opens at its default place.
   track pushes to master from its own worktree after the gate. Tracks start once the Advisor's
   blocking questions are answered.
 
-### M2: the v1 panes
-Matrix, Lanes, Flows, Details; shared selection; filter bar; export selection as pcap; open in
-Wireshark; `--at` and `--filter`.
+### M2: the v1 panes (D86)
+Matrix, Lanes, Flows, Details; shared selection; filter bar, with a filtered view's first query
+off the caller (#10); export selection as pcap; open in Wireshark; `--at` and `--filter`; Timeline
+zoom and scroll, so the window can be narrower than the capture; subnet folding in the Graph (#7).
 
 ### M3: v1.0 release
 Logs and crash dialog, opt-in update check, MSI and winget, release workflow on a version tag,
-arm64, README, a long fuzz run, a manual visual pass.
+arm64, README, a long fuzz run, a manual visual pass. If time allows, cheaper Graph drawing past 500
+endpoints (#6, D86).
 
 ### Later
 Live capture via Npcap if installed (D22); `stats --json`; stdin input; protocol breakdown;
