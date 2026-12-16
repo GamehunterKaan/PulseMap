@@ -43,6 +43,7 @@ type foldOrder struct {
 type foldTreeNode struct {
 	foldNode
 	kids []int32 // the nodes it unfolds into; none for an endpoint
+	up   int32   // the node it unfolds from; -1 for a root
 }
 
 var (
@@ -85,7 +86,11 @@ func foldTree(eps []engine.Endpoint, packets []int64) *foldOrder {
 	o := &foldOrder{n: len(eps)}
 	addr := func(id int32) netip.Addr { return eps[id].Addr.Unmap() }
 	// group adds the nodes members fall into at boundary bits under parent, in prefix order.
-	group := func(members []int32, bits func(netip.Addr) int, parent netip.Prefix) []int32 {
+	group := func(members []int32, bits func(netip.Addr) int, up int32) []int32 {
+		var parent netip.Prefix
+		if up >= 0 {
+			parent = o.tree[up].prefix
+		}
 		byP := map[netip.Prefix][]int32{}
 		for _, id := range members {
 			a := addr(id)
@@ -108,7 +113,7 @@ func foldTree(eps []engine.Endpoint, packets []int64) *foldOrder {
 				pk += packets[id]
 			}
 			out = append(out, int32(len(o.tree)))
-			o.tree = append(o.tree, foldTreeNode{foldNode: foldNode{prefix: p, members: m, packets: pk, parent: parent}})
+			o.tree = append(o.tree, foldTreeNode{foldNode: foldNode{prefix: p, members: m, packets: pk, parent: parent}, up: up})
 		}
 		return out
 	}
@@ -118,7 +123,7 @@ func foldTree(eps []engine.Endpoint, packets []int64) *foldOrder {
 			in = append(in, int32(id))
 		}
 	}
-	o.roots = group(in, func(a netip.Addr) int { return foldBounds(a)[0] }, netip.Prefix{})
+	o.roots = group(in, func(a netip.Addr) int { return foldBounds(a)[0] }, -1)
 	q := &foldQueue{o: o}
 	push := func(i int32) {
 		if t := &o.tree[i]; t.prefix.Bits() < t.prefix.Addr().BitLen() {
@@ -138,7 +143,7 @@ func foldTree(eps []engine.Endpoint, packets []int64) *foldOrder {
 				break
 			}
 		}
-		kids := group(o.tree[i].members, func(netip.Addr) int { return next }, p)
+		kids := group(o.tree[i].members, func(netip.Addr) int { return next }, i)
 		o.tree[i].kids = kids
 		o.steps = append(o.steps, i)
 		for _, k := range kids {
@@ -161,7 +166,13 @@ func (o *foldOrder) cut(room int) *folding {
 		open[s] = true
 		count += k - 1
 	}
-	f := &folding{nodes: make([]foldNode, 0, count), of: make([]int32, o.n), index: make(map[netip.Prefix]int32, count)}
+	return o.folding(open)
+}
+
+// folding is the folding an open set gives, open indexed by tree node: a node is drawn when it
+// isn't open and every node above it is. The Graph keeps its own open set for the view (D143).
+func (o *foldOrder) folding(open []bool) *folding {
+	f := &folding{of: make([]int32, o.n), index: map[netip.Prefix]int32{}}
 	var walk func(i int32)
 	walk = func(i int32) {
 		if open[i] {

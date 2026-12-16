@@ -329,6 +329,154 @@ func TestFoldIPv6ByteByByte(t *testing.T) {
 	}
 }
 
+// foldDrawn is what folding(open) must draw: the nodes not open whose every node above is open.
+func foldDrawn(o *foldOrder, open []bool) []netip.Prefix {
+	var out []netip.Prefix
+	for i, t := range o.tree {
+		if open[i] {
+			continue
+		}
+		ok := true
+		for u := t.up; u >= 0; u = o.tree[u].up {
+			ok = ok && open[u]
+		}
+		if ok {
+			out = append(out, t.prefix)
+		}
+	}
+	slices.SortFunc(out, comparePrefix)
+	return out
+}
+
+func foldPrefixes(f *folding) []netip.Prefix {
+	out := make([]netip.Prefix, len(f.nodes))
+	for i, n := range f.nodes {
+		out[i] = n.prefix
+	}
+	slices.SortFunc(out, comparePrefix)
+	return out
+}
+
+// Each tree node's up is the node it unfolds from; folding(open) draws exactly the nodes not open
+// under open ones, busiest first, with of and at as cut's; any open set, including one with an
+// open node under a closed one.
+func TestFoldOpenSet(t *testing.T) {
+	eps, pk := foldEps(600, 11)
+	o := foldTree(eps, pk)
+	for i, n := range o.tree {
+		if n.up < 0 {
+			if !slices.Contains(o.roots, int32(i)) || n.parent.IsValid() {
+				t.Fatalf("node %v has no up but isn't a root", n.prefix)
+			}
+			continue
+		}
+		if u := o.tree[n.up]; !slices.Contains(u.kids, int32(i)) || u.prefix != n.parent {
+			t.Fatalf("node %v: up %v doesn't unfold into it", n.prefix, u.prefix)
+		}
+	}
+	r := rand.New(rand.NewPCG(11, 1))
+	for trial := range 50 {
+		open := make([]bool, len(o.tree))
+		for i := range open {
+			open[i] = len(o.tree[i].kids) > 0 && r.IntN(4) > 0
+		}
+		f := o.folding(open)
+		if got, want := foldPrefixes(f), foldDrawn(o, open); !slices.Equal(got, want) {
+			t.Fatalf("trial %d: %d nodes drawn, want %d", trial, len(got), len(want))
+		}
+		for i, n := range f.nodes {
+			if i > 0 && f.nodes[i-1].packets < n.packets {
+				t.Fatalf("trial %d: not busiest first", trial)
+			}
+			if f.at(n.prefix.Addr()) != i {
+				t.Fatalf("trial %d: at doesn't find %v", trial, n.prefix)
+			}
+			for _, id := range n.members {
+				if f.of[id] != int32(i) {
+					t.Fatalf("trial %d: endpoint %d of node %v is in %d", trial, id, n.prefix, f.of[id])
+				}
+			}
+		}
+		for id, i := range f.of {
+			if (pk[id] >= 0) != (i >= 0) {
+				t.Fatalf("trial %d: endpoint %d (packets %d) in node %d", trial, id, pk[id], i)
+			}
+		}
+	}
+}
+
+// Opening nodes in any order the Graph might choose (D143: the busiest on screen), each under an
+// open node, only splits nodes; closing one only merges. A /64 of 600 random interface IDs opens a
+// step at a time, each step adding at most 255 nodes, down to its addresses (D144).
+func TestFoldOpenSetIsNested(t *testing.T) {
+	r := rand.New(rand.NewPCG(143, 1))
+	var eps []engine.Endpoint
+	var pk []int64
+	for i := range 600 {
+		b := [16]byte{0x20, 0x01, 0x0d, 0xb8, 7: 1}
+		for j := 8; j < 16; j++ {
+			b[j] = byte(r.IntN(256))
+		}
+		eps = append(eps, engine.Endpoint{ID: engine.EndpointID(i), Addr: netip.AddrFrom16(b)})
+		pk = append(pk, int64(1+r.IntN(1000)))
+	}
+	o := foldTree(eps, pk)
+	open := make([]bool, len(o.tree))
+	prev := o.folding(open)
+	if len(prev.nodes) != 1 || prev.nodes[0].prefix.String() != "2001:db8:0:1::/64" {
+		t.Fatalf("nothing open: %v", foldPrefixes(prev))
+	}
+	inside := func(fine, coarse *folding) bool {
+		for _, n := range fine.nodes {
+			j := coarse.at(n.prefix.Addr())
+			if j < 0 || !coarse.nodes[j].prefix.Contains(n.prefix.Addr()) || coarse.nodes[j].prefix.Bits() > n.prefix.Bits() {
+				return false
+			}
+		}
+		return true
+	}
+	for steps := 0; ; steps++ {
+		// Open a random drawn node that can open, as a pan or zoom might pick it.
+		var can []int32
+		for i, n := range o.tree {
+			if !open[i] && len(n.kids) > 0 && (n.up < 0 || open[n.up]) {
+				can = append(can, int32(i))
+			}
+		}
+		if len(can) == 0 {
+			break
+		}
+		open[can[r.IntN(len(can))]] = true
+		f := o.folding(open)
+		if d := len(f.nodes) - len(prev.nodes); d < 1 || d > 255 {
+			t.Fatalf("step %d added %d nodes", steps, d)
+		}
+		if !inside(f, prev) {
+			t.Fatalf("step %d folded a node that was open", steps)
+		}
+		if r.IntN(5) == 0 { // close a drawn node's parent: only merges
+			n := f.nodes[r.IntN(len(f.nodes))]
+			ti := slices.IndexFunc(o.tree, func(t foldTreeNode) bool { return t.prefix == n.prefix })
+			if u := o.tree[ti].up; u >= 0 {
+				closed := slices.Clone(open)
+				closed[u] = false
+				if !inside(f, o.folding(closed)) {
+					t.Fatalf("step %d: closing %v split a node", steps, o.tree[u].prefix)
+				}
+			}
+		}
+		prev = f
+	}
+	if len(prev.nodes) != 600 {
+		t.Fatalf("everything open: %d nodes", len(prev.nodes))
+	}
+	for _, n := range prev.nodes {
+		if n.prefix.Bits() != 128 {
+			t.Fatalf("everything open, still folded: %v", n.prefix)
+		}
+	}
+}
+
 // A count of net-large's size builds its order and cuts it quickly: once per count, per zoom.
 func BenchmarkFold(b *testing.B) {
 	eps, pk := foldEps(6000, 4)
