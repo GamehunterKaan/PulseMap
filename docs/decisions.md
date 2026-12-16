@@ -855,8 +855,10 @@ unfolds the busiest first. Every endpoint with traffic in the view is always ins
 and "+k more" goes away. A folded node counts as one of D44's 500 and takes D77's room; its size
 is its members' packets (D85); an edge between two nodes sums their conversations; traffic inside
 a node is given on hover, not drawn; selecting a node selects its endpoints. A node that unfolds
-places its members around where it was without moving the rest (D84.4). The rule is a pure
-function in `internal/ui/fold.go` (track A); track C wires it into the Graph. No engine change.
+places its members around where it was without moving the rest (D84.4). A node is named by the
+narrowest byte boundary its endpoints share, so a /8 whose members all sit in one /24 shows as
+that /24 and every unfold splits a node into two or more (track A, 87cc9f7). The rule is a pure
+function in `internal/ui/fold.go` (track A, 87cc9f7); track C wires it into the Graph. No engine change.
 *The price:* the largest UI item in M2; a /8 node of public addresses is a truthful but weak name.
 
 **D109. No export or hand-off while indexing (track B, provisional, 2026-12-16).** An unzoomed window is the span indexed so far, so an export during indexing would cut off; the commands are absent and Details' "Open in Wireshark" says to wait. *The price:* nothing can be exported from a capture still indexing.
