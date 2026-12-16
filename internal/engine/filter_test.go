@@ -2,6 +2,7 @@ package engine
 
 import (
 	"errors"
+	"fmt"
 	"net/netip"
 	"strings"
 	"testing"
@@ -125,6 +126,67 @@ func TestFilterBounds(t *testing.T) {
 	if _, err := ParseFilter(strings.Repeat("not ", 50) + "tcp"); err != nil {
 		t.Errorf("50 nots are within the bound: %v", err)
 	}
+	if _, err := ParseFilter("ip" + strings.Repeat(" or ip", maxFilterTerms-1)); err != nil {
+		t.Errorf("%d terms are within the bound: %v", maxFilterTerms, err)
+	}
+	expr := "ip" + strings.Repeat(" or ip", maxFilterTerms)
+	_, err := ParseFilter(expr)
+	if fe, ok := err.(*FilterError); !ok || fe.Pos != len(expr)-2 || fe.End != len(expr) {
+		t.Errorf("term %d: %v, want an error at the last term (D38)", maxFilterTerms+1, err)
+	}
+}
+
+// A net with host bits set is refused like tcpdump (D37); IPv4-mapped IPv6 prefixes match IPv4
+// packets, as IPv4-mapped hosts do (#9).
+func TestFilterNetPrefixes(t *testing.T) {
+	for _, expr := range []string{"net 10.0.0.1/8", "dst 10.0.0.1/8", "net fd00::1/64"} {
+		_, err := ParseFilter(expr)
+		fe, ok := err.(*FilterError)
+		if !ok || expr[fe.Pos:fe.End] != expr[strings.LastIndex(expr, " ")+1:] || !strings.Contains(fe.Msg, "host bits") {
+			t.Errorf("%q: %v, want a host-bits error at the prefix", expr, err)
+		}
+	}
+	v4 := key("10.1.2.3", "192.0.2.1", 6, 1000, 80)
+	for expr, want := range map[string]bool{
+		"net ::ffff:10.0.0.0/104":  true,
+		"src ::ffff:10.1.2.0/120":  true,
+		"dst ::ffff:10.1.2.0/120":  false,
+		"net ::ffff:192.0.2.1/128": true,
+		"net ::/0":                 false, // an IPv6 prefix: IPv4 packets are not in it
+		"net 10.0.0.0/8":           true,
+	} {
+		f, err := ParseFilter(expr)
+		if err != nil {
+			t.Fatalf("%q: %v", expr, err)
+		}
+		if got := f.matchKey(&v4); got != want {
+			t.Errorf("%q matches 10.1.2.3 → 192.0.2.1: %v, want %v", expr, got, want)
+		}
+	}
+}
+
+// "host A" and "net A/32" (or /128) match the same packets, mapped or not.
+func TestFilterHostIsFullPrefix(t *testing.T) {
+	addrs := []string{"10.0.0.1", "10.0.0.2", "::ffff:10.0.0.1", "fd00::1", "fd00::2"}
+	for _, a := range addrs {
+		bits := 32
+		if netip.MustParseAddr(a).Is6() {
+			bits = 128
+		}
+		host, err1 := ParseFilter("host " + a)
+		net, err2 := ParseFilter(fmt.Sprintf("net %s/%d", a, bits))
+		if err1 != nil || err2 != nil {
+			t.Fatal(err1, err2)
+		}
+		for _, s := range addrs {
+			for _, d := range addrs {
+				k := key(s, d, 17, 1, 2)
+				if host.matchKey(&k) != net.matchKey(&k) {
+					t.Errorf("host %s and its full prefix differ on %s → %s", a, s, d)
+				}
+			}
+		}
+	}
 }
 
 // FuzzParseFilter: no panic, a bounded error position, and a parsed filter evaluates (D25).
@@ -133,7 +195,8 @@ func FuzzParseFilter(f *testing.F) {
 		"src net fd00::/16 or dst portrange 1-1024", "port 80 or 443", "udp dst port 53", "!(!(ip))"} {
 		f.Add(s)
 	}
-	keys := []packetKey{key("10.0.0.1", "10.0.0.2", 6, 1, 2), key("fd00::1", "::ffff:10.0.0.1", 17, 53, 53)}
+	keys := []packetKey{key("10.0.0.1", "10.0.0.2", 6, 1, 2), key("fd00::1", "::ffff:10.0.0.1", 17, 53, 53),
+		key("192.0.2.7", "10.0.0.1", 1, 0, 0), key("fd00::2", "fd00::1", 58, 0, 0), key("10.0.0.2", "10.0.0.1", 47, 0, 0)}
 	f.Fuzz(func(t *testing.T, expr string) {
 		flt, err := ParseFilter(expr)
 		if err != nil {
@@ -143,8 +206,18 @@ func FuzzParseFilter(f *testing.F) {
 			}
 			return
 		}
+		// Matching invariants: "not (e)" is the opposite of e, "(e) and (e)" and "(e) or (e)" are e.
+		neg, _ := ParseFilter("not (" + expr + ")")
+		both, _ := ParseFilter("(" + expr + ") and (" + expr + ")")
+		either, _ := ParseFilter("(" + expr + ") or (" + expr + ")")
 		for i := range keys {
-			flt.matchKey(&keys[i])
+			m := flt.matchKey(&keys[i])
+			if neg != nil && neg.matchKey(&keys[i]) == m {
+				t.Fatalf("%q and its negation agree on %+v", expr, keys[i])
+			}
+			if (both != nil && both.matchKey(&keys[i]) != m) || (either != nil && either.matchKey(&keys[i]) != m) {
+				t.Fatalf("%q combined with itself changes its match on %+v", expr, keys[i])
+			}
 		}
 	})
 }

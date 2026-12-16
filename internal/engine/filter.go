@@ -21,7 +21,8 @@ import (
 //	          | [dir] "host" ADDR | [dir] "net" CIDR | dir (ADDR | CIDR)
 //	dir       = "src" | "dst"
 //
-// ADDR is an IPv4 or IPv6 literal, CIDR an address and prefix length; N is 0–65535. Without dir,
+// ADDR is an IPv4 or IPv6 literal, CIDR an address and prefix length with no host bits set (D37);
+// N is 0–65535. At most maxFilterTerms primitives (D38). Without dir,
 // host, net and port match either side. Ports match TCP and UDP only. icmp matches ICMP and
 // ICMPv6. There are no names, no byte offsets and no inherited qualifiers: "port 80 or 443" is an
 // error at "443". One evaluator serves the index and, later, live capture.
@@ -29,6 +30,9 @@ import (
 const (
 	maxFilterLen   = 4096
 	maxFilterDepth = 64
+	// maxFilterTerms bounds the primitives in one expression (D38): the filter is evaluated twice
+	// per flow, so its cost at the 3M-flow cap (D75) grows with its length.
+	maxFilterTerms = 32
 )
 
 // Filter is a parsed filter expression: immutable and safe to share.
@@ -143,6 +147,7 @@ type parser struct {
 	toks  []token
 	i     int
 	depth int
+	terms int
 }
 
 func (p *parser) peek() (token, bool) {
@@ -275,6 +280,9 @@ func (p *parser) next() (token, bool) {
 
 func (p *parser) primitive() (node, error) {
 	t, _ := p.next()
+	if p.terms++; p.terms > maxFilterTerms {
+		return nil, p.fail(t, "more than %d terms", maxFilterTerms)
+	}
 	switch t.text {
 	case "ip":
 		return familyNode{false}, nil
@@ -393,7 +401,13 @@ func (p *parser) addrPrimitive() (node, error) {
 		if err != nil || (kw.text == "host") {
 			return nil, p.fail(v, "%q is not an address", v.text)
 		}
-		return addrNode{prefix: pre.Masked(), src: src, dst: dst}, nil
+		if pre != pre.Masked() { // like tcpdump (D37)
+			return nil, p.fail(v, "%q has host bits set: did you mean %s?", v.text, pre.Masked())
+		}
+		if pre.Addr().Is4In6() && pre.Bits() >= 96 { // IPv4 packets are matched unmapped
+			pre = netip.PrefixFrom(pre.Addr().Unmap(), pre.Bits()-96)
+		}
+		return addrNode{prefix: pre, src: src, dst: dst}, nil
 	}
 	a, err := netip.ParseAddr(v.text)
 	if err != nil || a.Zone() != "" {
