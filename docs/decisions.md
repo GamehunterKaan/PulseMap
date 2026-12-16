@@ -770,3 +770,28 @@ columns of IPv6 took 16–17.5 ms a frame, worst 21 ms, so PageUp/PageDown held 
 drag over IPv6 rows runs below 60 fps once the pane is that large or E2's three columns join.
 Cells lose kerning (none found on the table's text). Exceeding SPEC's 16.7 ms is the product
 owner's to accept: for the next review round.
+
+**D100. A reopened pane takes its default side and share (track B, provisional, 2026-12-16).** When "Show <pane>" reopens a pane and none of
+its default stack-mates is open, it goes to the side of the layout its default stack sits on, at that stack's default share,
+instead of always splitting the focused stack. Amends D40. Why: with D121's layout, reopening the Timeline or Details put it in
+the wrong place.
+
+**D101. The Timeline takes a quarter of the height by default (track B, provisional, 2026-12-16).** D121 placed it along the bottom without a
+share; 0.25 shows the histogram and overview strip at 800 px without crowding the Graph.
+
+**D102. Command-line misuse exits with code 2 (track B, provisional, 2026-12-16).** `--at` or `--filter` without a capture, two captures, or an
+unknown flag print a message to stderr and exit 2, before any window opens. A bad `--at` value or filter with a capture does not
+exit: the window opens and says what was wrong (D120, D123).
+
+**D103. Escape's order (track B, provisional, 2026-12-16).** Escape first leaves the filter field, then cancels a dock drag, then clears the
+selection; one press does one of these.
+
+**D104. A newly opened capture starts unfiltered (track B, provisional, 2026-12-16).** Opening another capture clears the filter and the field;
+the field's history is kept.
+
+**D105. The keyboard zoom step (track B, provisional, 2026-12-16).** Ctrl+= and Ctrl+− on the Timeline zoom by 1.25² about the window's middle,
+the same as two wheel notches. Ctrl+0 shows the whole capture.
+
+**D106. Ctrl+0 and "Fit to view" act on the focused pane (track B, provisional, 2026-12-16).** Extends D125(3) from zoom in and out to the
+whole-view command: "Show whole capture (Timeline)" and the Graph's "Fit to view" are each focus-scoped, so the keys never act on
+a pane that doesn't have focus.
