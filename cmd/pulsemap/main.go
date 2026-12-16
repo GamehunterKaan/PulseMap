@@ -28,6 +28,11 @@ func main() {
 	} else {
 		fmt.Fprintln(os.Stderr, "pulsemap: no settings folder, the layout won't be saved:", err)
 	}
+	if dir, err := ui.IndexDir(); err == nil {
+		v.UseCacheDir(dir)
+	} else {
+		v.UseCacheDir("") // no folder: captures open uncached and the bar says so
+	}
 	go func() {
 		// A capture that fails to open is explained in the window, not on a console.
 		if err := ui.Run(v, flag.Arg(0)); err != nil {

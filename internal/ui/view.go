@@ -114,6 +114,14 @@ type View struct {
 	wake     func()
 	owner    uintptr // the window handle, for the file dialog's owner
 
+	// The index cache (D23): nil when there is none, and captures open uncached. cacheNote is
+	// for the bar: a fault (the cache couldn't be used) or that it was cleared.
+	cache      *engine.Cache
+	cacheNote  string
+	cacheFault bool
+	clearing   bool
+	cleared    chan error
+
 	// The Windows app theme, read by a registry watcher (D73): 0 unknown (not following, as
 	// in tests), 1 light, 2 dark.
 	system   atomic.Int32
@@ -132,31 +140,31 @@ type openResult struct {
 	path string
 	c    *engine.Capture
 	err  error
+	note string // the capture opened, but without the index cache: why
 }
 
 func NewView(th *Theme) *View {
-	v := &View{th: th, dock: newDock(), prefs: prefs{settings: defaultSettings()}, opened: make(chan openResult, 1), picked: make(chan pickResult, 1)}
+	v := &View{th: th, dock: newDock(), prefs: prefs{settings: defaultSettings()}, opened: make(chan openResult, 1), picked: make(chan pickResult, 1), cleared: make(chan error, 1)}
 	v.speedIdx = 2
 	v.graph.wake = v.redraw
 	v.commands = v.buildCommands()
 	return v
 }
 
-// Open replaces the current capture, waiting for engine.Open. The command line and tests use
-// it; the window uses openAsync.
+// Open replaces the current capture, waiting for the open. Tests use it; the window uses
+// openAsync.
 func (v *View) Open(path string) error {
-	c, err := engine.Open(path)
-	v.opened <- openResult{path, c, err}
+	r := v.openCapture(path)
+	v.opened <- r
 	v.receive()
-	return err
+	return r.err
 }
 
 // openAsync opens path on another goroutine, so a slow disk never stalls a frame (D62).
 func (v *View) openAsync(path string) {
 	v.opening = filepath.Base(path)
 	go func() {
-		c, err := engine.Open(path)
-		v.opened <- openResult{path, c, err}
+		v.opened <- v.openCapture(path)
 		v.redraw()
 	}()
 }
@@ -191,9 +199,21 @@ func (v *View) receive() {
 		}
 		v.player = player{capture: r.c, name: filepath.Base(r.path), playing: true, speedIdx: v.speedIdx}
 		v.message = ""
+		if v.cache != nil || r.note != "" {
+			v.cacheNote, v.cacheFault = r.note, r.note != ""
+		}
 		v.graph.stop()
 		v.graph = Graph{wake: v.redraw}
 		v.timeline = Timeline{}
+	default:
+	}
+	select {
+	case err := <-v.cleared:
+		v.clearing = false
+		v.cacheNote, v.cacheFault = "index cache cleared", false
+		if err != nil {
+			v.cacheNote, v.cacheFault = "couldn't clear the index cache: "+err.Error(), true
+		}
 	default:
 	}
 }

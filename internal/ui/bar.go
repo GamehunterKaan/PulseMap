@@ -135,8 +135,20 @@ func (b *bar) Layout(gtx layout.Context, th *Theme, v *View) int {
 	return h
 }
 
-// status is the bar's description of the capture, or the last error.
+// status is the bar's description of the capture, or the last error, with the index cache's
+// note after it.
 func (v *View) status() (string, colorRole) {
+	s, role := v.captureStatus()
+	if v.cacheNote == "" || v.message != "" || v.opening != "" {
+		return s, role
+	}
+	if v.cacheFault {
+		role = roleWarning
+	}
+	return s + " · " + v.cacheNote, role
+}
+
+func (v *View) captureStatus() (string, colorRole) {
 	switch {
 	case v.message != "":
 		return v.message, roleWarning

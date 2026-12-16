@@ -233,10 +233,13 @@ dir       = "src" | "dst"
   opens it. Typing filters by words in any order; ↑ ↓ choose, Enter runs, Escape or a click outside
   closes. Shortcuts are dispatched from the same table, and while the list is open its search box
   takes every key. Pane commands: "Show <pane> pane" (reopens a closed one at its default place),
-  "Close <pane> pane", "Reset layout".
+  "Close <pane> pane", "Reset layout". "Clear index cache" empties the cache off the frame,
+  keeping entries in use, and the bar says it was cleared (§4).
 - **Open capture** (D59): Ctrl+O, the Windows file dialog (`GetOpenFileNameW` through `syscall`,
   owned by the main window). The dialog and `Open` both run off the frame (D62); a capture that
-  fails to open leaves the current one and says why in the bar.
+  fails to open leaves the current one and says why in the bar. Captures open through the index
+  cache (§4, #11); if its folder can't be created or used, the capture opens uncached and the bar
+  adds "opened without the index cache" and why.
 - **Docking** (D40): tabs show a × to close; a press moved 6 dp starts a drag; the outer quarter of
   a stack on each side is that side's zone, the middle the centre; a release outside every stack or
   Escape cancels. The default layout is Graph, Matrix, Lanes above Timeline, Flows, Details (72 %
@@ -352,7 +355,7 @@ dir       = "src" | "dst"
 |---|---|---|
 | Layout | `%APPDATA%\PulseMap\layout.json` | Kept on uninstall (D18). Versioned JSON (D68): the dock tree (splits with fractions, stacks with tab order and active tab), the closed panes, the window's size in dp and whether it is maximised. Written through a temporary file and a rename once a change has been still for 1 s, and at exit |
 | Settings | `%APPDATA%\PulseMap\settings.json` | Kept on uninstall. Versioned JSON: `theme` ("follow", "dark", "light"; D73). "Reset layout" never touches it |
-| Index cache | `%LOCALAPPDATA%\PulseMap\index\` | 10 GB cap, clearable (D23) |
+| Index cache | `%LOCALAPPDATA%\PulseMap\index\` | 10 GB cap, clearable (D23). Every capture opens through it; a folder that can't be used means uncached opens, said in the bar (#11) |
 | Logs | `%LOCALAPPDATA%\PulseMap\logs\` | Rotated (D18) |
 
 A layout or settings file that can't be read, or has another version, is renamed to `*.bad`, one
