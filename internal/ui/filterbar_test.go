@@ -58,6 +58,11 @@ func TestFilterBar(t *testing.T) {
 	if h.v.filter == nil || h.v.filter.String() != "tcp and host 10.0.0.1" || h.v.view() == h.v.capture.View {
 		t.Fatal("Enter didn't apply the filter")
 	}
+	fv := h.v.fview
+	h.press(key.NameReturn, 0)
+	if h.v.fview != fv {
+		t.Fatal("Enter on the filter in effect started another pass")
+	}
 	h.waitFilter()
 	h.frame()
 	want := h.v.view().Activity(h.v.capture.Span(), 1)[0].Packets

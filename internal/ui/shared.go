@@ -380,8 +380,11 @@ func derive(in deriveIn) *derived {
 	if in.kind == selNone {
 		return d
 	}
-	flows := in.c.Flows()
+	flows := in.c.Flows() // empty if the capture closed meanwhile
 	for _, fa := range t.flows {
+		if int(fa.Flow) >= len(flows) {
+			continue
+		}
 		f := flows[fa.Flow]
 		var carries bool
 		switch in.kind {
@@ -410,7 +413,15 @@ func countWindow(in deriveIn) *windowTotals {
 	conv := make([]engine.Bucket, len(convs))
 	ep := make([]engine.Bucket, len(in.c.Endpoints()))
 	for _, fa := range t.flows {
+		// The tables are read after the scan, so they hold every flow it found, unless the
+		// capture closed meanwhile and they came back empty.
+		if int(fa.Flow) >= len(flows) {
+			continue
+		}
 		f := flows[fa.Flow]
+		if int(f.Conv) >= len(conv) || int(max(f.A, f.B)) >= len(ep) {
+			continue
+		}
 		c := &conv[f.Conv]
 		c.Packets += fa.Packets
 		c.Bytes += fa.Bytes

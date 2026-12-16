@@ -95,7 +95,7 @@ func (t *Timeline) commands() []command {
 		// Ctrl+=, Ctrl+− and Ctrl+0 act on the focused pane (D125).
 		{title: "Zoom in (Timeline)", keys: []key.Filter{{Name: "+", Required: key.ModShortcut, Optional: key.ModShift}, {Name: "=", Required: key.ModShortcut, Optional: key.ModShift}}, run: func() { t.zoomAbout(0.5, windowZoom*windowZoom) }, focused: true},
 		{title: "Zoom out (Timeline)", keys: []key.Filter{{Name: "-", Required: key.ModShortcut}}, run: func() { t.zoomAbout(0.5, 1/(windowZoom*windowZoom)) }, focused: true},
-		{title: "Show whole capture (Timeline)", keys: []key.Filter{{Name: "0", Required: key.ModShortcut}}, run: t.s.wholeCapture, ok: func() bool { return t.s.zoomed }},
+		{title: "Show whole capture (Timeline)", keys: []key.Filter{{Name: "0", Required: key.ModShortcut}}, run: t.s.wholeCapture, ok: func() bool { return t.s.zoomed }, focused: true},
 	}
 }
 
@@ -146,6 +146,8 @@ func (t *Timeline) histogram(gtx layout.Context, th *Theme) layout.Dimensions {
 		if !ok {
 			continue
 		}
+		// The panes drawn before the Timeline this frame read the old window or playhead.
+		gtx.Execute(op.InvalidateCmd{})
 		f := min(max(pe.Position.X/float32(size.X), 0), 1)
 		switch pe.Kind {
 		case pointer.Scroll:
@@ -216,6 +218,7 @@ func (t *Timeline) overviewStrip(gtx layout.Context, th *Theme) {
 		if !ok {
 			continue
 		}
+		gtx.Execute(op.InvalidateCmd{})
 		win := t.s.window()
 		at := toT(pe.Position.X)
 		switch pe.Kind {

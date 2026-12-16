@@ -45,8 +45,25 @@ func TestTimelineZoomAndScroll(t *testing.T) {
 		return w.Start + time.Duration(float64(x-float32(act.Min.X))/float64(act.Dx())*float64(w.End-w.Start))
 	}
 
-	// Two notches away from the user zoom in about the pointer, at a quarter of the width.
+	// One notch asks for another frame at once: the panes drawn before the Timeline read the
+	// old window. (Alone in the window, so nothing else is asking for frames.)
 	x := float32(act.Min.X + act.Dx()/4)
+	lone := newHarness(t, DarkPalette, "../../testdata/small.pcap", image.Pt(1000, 640), 0.5)
+	lone.v.dock.Root = &dockNode{Tabs: []PaneKind{PaneTimeline}}
+	lone.frame()
+	lone.r.WakeupTime() // the layout change's own redraw
+	lone.frame()
+	if at, ok := lone.r.WakeupTime(); ok && at.IsZero() { // a zero time is "at once"
+		t.Fatal("an idle Timeline asks for frames")
+	}
+	_, lact := timelineAreas(t, lone)
+	lone.r.Queue(pointer.Event{Kind: pointer.Scroll, Source: pointer.Mouse, Position: f32.Pt(float32(lact.Min.X+lact.Dx()/2), float32(lact.Min.Y+lact.Dy()/2)), Scroll: f32.Pt(0, -120)})
+	lone.frame()
+	if at, ok := lone.r.WakeupTime(); !ok || !at.IsZero() || !lone.v.zoomed {
+		t.Fatalf("the wheel (zoomed %v) didn't ask for a frame", lone.v.zoomed)
+	}
+
+	// Two notches away from the user zoom in about the pointer, at a quarter of the width.
 	before := at(x, span)
 	h.wheel(x, y, 0, -240, 0)
 	w := h.v.window()

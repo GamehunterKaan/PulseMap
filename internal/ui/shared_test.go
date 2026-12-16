@@ -239,6 +239,13 @@ func TestSharedCountSettles(t *testing.T) {
 	if s.totals() != tot || s.derived.selGen != s.sel.gen {
 		t.Fatal("a selection change rescanned, or wasn't worked out")
 	}
+	// A count made from tables read after the capture closed (empty) doesn't fail.
+	in := deriveIn{c: s.capture, view: s.view(), window: w, kind: selEndpoints, ids: s.sel.ids.clone(), selGen: s.sel.gen}
+	s.capture.Close()
+	derive(in)
+	in.totals = tot
+	derive(in)
+
 	// A new capture forgets it all.
 	s.resetShared()
 	if s.totals() != nil || s.sel.count() != 0 || s.zoomed {

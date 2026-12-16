@@ -61,7 +61,7 @@ func parseAt(s string) (atTime, error) {
 func (v *View) StartAt(s string) error {
 	a, err := parseAt(s)
 	if err != nil {
-		v.startNote = err.Error()
+		v.atNote = err.Error()
 		return err
 	}
 	v.pendingAt = &a
@@ -80,9 +80,6 @@ func (v *View) StartFilter(expr string) error {
 func (v *View) applyStart() {
 	if v.capture == nil {
 		return
-	}
-	if v.startNote != "" {
-		v.message, v.startNote = v.startNote, ""
 	}
 	if f := v.pendingFilter; f != nil {
 		v.pendingFilter = nil
@@ -105,9 +102,9 @@ func (v *View) applyStart() {
 	v.pendingAt = nil
 	switch {
 	case t > span.End:
-		v.message = "--at " + a.text + " is after the capture's end: the playhead is at the end"
+		v.atNote = "--at " + a.text + " is after the capture's end: the playhead is at the end"
 	case t < span.Start:
-		v.message = "--at " + a.text + " is before the capture's start: the playhead is at the start"
+		v.atNote = "--at " + a.text + " is before the capture's start: the playhead is at the start"
 	}
 	v.seek(t)
 }

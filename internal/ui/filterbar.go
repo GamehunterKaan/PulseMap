@@ -77,7 +77,9 @@ func (v *View) applyFilter() {
 	if err != nil {
 		return
 	}
-	v.setFilter(pf)
+	if v.filter == nil || v.filter.String() != t {
+		v.setFilter(pf) // each new filter starts a pass over the index: not again for the same one
+	}
 	if n := len(f.history); n == 0 || f.history[n-1] != t {
 		f.history = append(f.history, t)
 	}

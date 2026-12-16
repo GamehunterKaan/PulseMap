@@ -108,7 +108,7 @@ type View struct {
 	// The command line's --at and --filter, for the first capture (startflags.go).
 	pendingAt     *atTime
 	pendingFilter *string
-	startNote     string // a bad --at, shown once the capture opens
+	atNote        string // a bad or clamped --at, after the bar's status until another capture opens
 	commands      []command
 	palette       palette
 	prefs         prefs
@@ -204,8 +204,12 @@ func (v *View) receive() {
 		if v.capture != nil {
 			v.capture.Close()
 		}
+		if v.capture != nil {
+			v.atNote = "" // the note was about the first capture
+		}
 		v.player = player{capture: r.c, name: filepath.Base(r.path), playing: true, speedIdx: v.speedIdx}
 		v.resetShared()
+		v.filterBar.setText("") // a new capture opens unfiltered
 		v.message = ""
 		if v.cache != nil || r.note != "" {
 			v.cacheNote, v.cacheFault = r.note, r.note != ""

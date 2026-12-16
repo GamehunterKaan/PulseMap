@@ -156,6 +156,9 @@ func (b *bar) Layout(gtx layout.Context, th *Theme, v *View) int {
 // note after it.
 func (v *View) status() (string, colorRole) {
 	s, role := v.captureStatus()
+	if v.atNote != "" && v.message == "" && v.opening == "" && v.capture != nil {
+		s, role = s+" · "+v.atNote, roleWarning
+	}
 	if v.cacheNote == "" || v.message != "" || v.opening != "" {
 		return s, role
 	}

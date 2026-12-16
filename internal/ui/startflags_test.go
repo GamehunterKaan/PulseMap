@@ -74,8 +74,8 @@ func TestStartFlags(t *testing.T) {
 			t.Fatal("a bad --filter parsed")
 		}
 	})
-	if h.v.playhead != h.v.capture.Span().End || !strings.Contains(h.v.message, "after the capture's end") {
-		t.Fatalf("--at past the end: playhead %v, message %q", h.v.playhead, h.v.message)
+	if st, _ := h.v.status(); h.v.playhead != h.v.capture.Span().End || !strings.Contains(st, "after the capture's end") || !strings.Contains(st, "small.pcap · ") {
+		t.Fatalf("--at past the end: playhead %v, status %q; want the note after the capture's status", h.v.playhead, st)
 	}
 	if h.v.filter != nil || h.v.filterBar.err == nil || h.v.filterBar.editor.Text() != "udp and hots 10.0.0.1" {
 		t.Fatal("a bad --filter: want the text in the field, its error, nothing filtered")
@@ -100,7 +100,15 @@ func TestStartFlags(t *testing.T) {
 			t.Fatal("--at soon parsed")
 		}
 	})
-	if !strings.Contains(h3.v.message, "--at") {
-		t.Fatalf("a bad --at isn't in the bar: %q", h3.v.message)
+	if st, _ := h3.v.status(); !strings.Contains(st, "--at") {
+		t.Fatalf("a bad --at isn't in the bar: %q", st)
+	}
+	// Another capture opens unfiltered, with no note.
+	if err := h.v.Open("../../testdata/small.pcap"); err != nil {
+		t.Fatal(err)
+	}
+	h.frame()
+	if st, _ := h.v.status(); strings.Contains(st, "--at") || h.v.filterBar.editor.Text() != "" {
+		t.Fatalf("after another capture: status %q, field %q", st, h.v.filterBar.editor.Text())
 	}
 }
