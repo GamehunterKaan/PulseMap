@@ -257,7 +257,10 @@ dir       = "src" | "dst"
   - **Timeline**: activity over the whole capture and the playhead; seek by click or drag.
   - **Flows**: a sortable table of flows.
   - **Details**: whatever is selected.
-- **Selection and filter** are shared by every pane.
+- **Selection and filter** are shared by every pane. Each pane kind registers its drawing and
+  commands from its own file (the pane seam, D88); the window, filter, selection and one count of
+  the window's flows, conversations and endpoints, made off the frame once the window has been
+  still for 250 ms, are shared state every pane reads (D89, E2.3a). Escape clears the selection.
 - **Hand-off** (D6, D14): "Export selection as pcap"; "Open selection in Wireshark" when Wireshark
   is installed.
 - **Layout persistence** (D17, D68): `layout.json` and `settings.json`, versioned; a bad file gives

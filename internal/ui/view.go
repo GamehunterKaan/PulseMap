@@ -94,8 +94,8 @@ func (p *player) indexing() bool {
 // View is the whole window: the bar above the panes, which sit in a dock the user arranges
 // (D7, D40, D41), and the command list over them when it is open (D42).
 type View struct {
-	th *Theme
-	player
+	th      *Theme
+	shared         // the capture, playback, filter, window, selection and window totals (shared.go)
 	message string // the last error, shown in the bar until the next capture opens
 
 	dock     *Dock
@@ -111,7 +111,6 @@ type View struct {
 	opening  string // base name of the file being opened, if any
 	choosing bool   // the file dialog is up
 	picked   chan pickResult
-	wake     func()
 	owner    uintptr // the window handle, for the file dialog's owner
 
 	// The index cache (D23): nil when there is none, and captures open uncached. cacheNote is
@@ -146,6 +145,7 @@ type openResult struct {
 func NewView(th *Theme) *View {
 	v := &View{th: th, dock: newDock(), prefs: prefs{settings: defaultSettings()}, opened: make(chan openResult, 1), picked: make(chan pickResult, 1), cleared: make(chan error, 1)}
 	v.speedIdx = 2
+	v.resetShared()
 	v.makePanes()
 	v.commands = v.buildCommands()
 	return v
@@ -198,6 +198,7 @@ func (v *View) receive() {
 			v.capture.Close()
 		}
 		v.player = player{capture: r.c, name: filepath.Base(r.path), playing: true, speedIdx: v.speedIdx}
+		v.resetShared()
 		v.message = ""
 		if v.cache != nil || r.note != "" {
 			v.cacheNote, v.cacheFault = r.note, r.note != ""
@@ -227,10 +228,6 @@ func (v *View) cancelIndexing() {
 		v.cancelled = true
 	}
 }
-
-// window is the time range the panes show: in M1 the Timeline always shows the whole capture,
-// so it is the capture's span, growing while it indexes.
-func (v *View) window() engine.Window { return v.capture.Span() }
 
 // travel is how far back in capture time the pulses on screen reach: pulseTravel at the
 // current speed.
@@ -301,6 +298,9 @@ func (v *View) Frame(gtx layout.Context) layout.Dimensions {
 		v.shortcuts(gtx)
 	}
 	v.advance(gtx.Now)
+	if at := v.refreshShared(gtx.Now); !at.IsZero() {
+		gtx.Execute(op.InvalidateCmd{At: at})
+	}
 	v.applyTheme()
 	defer func() {
 		if at := v.prefs.tick(gtx.Now, v.dock); !at.IsZero() {

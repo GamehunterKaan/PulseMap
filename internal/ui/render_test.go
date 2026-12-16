@@ -35,6 +35,7 @@ type harness struct {
 func newHarness(t *testing.T, p Palette, capture string, size image.Point, frac float64) *harness {
 	t.Helper()
 	h := &harness{t: t, v: NewView(NewTheme(p)), size: size}
+	h.v.scan.still = true // the shared counts are made on the frame goroutine, at once
 	t.Cleanup(h.v.Close)
 	if capture != "" {
 		if err := h.v.Open(capture); err != nil {

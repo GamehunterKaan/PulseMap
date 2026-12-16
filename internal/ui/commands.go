@@ -42,6 +42,8 @@ func (v *View) buildCommands() []command {
 		{title: "Go to start", keys: []key.Filter{{Name: key.NameHome}}, run: func() { v.seek(v.capture.Span().Start) }, ok: hasCapture},
 		{title: "Go to end", keys: []key.Filter{{Name: key.NameEnd}}, run: func() { v.seek(v.capture.Span().End) }, ok: hasCapture},
 		{title: "Cancel indexing", run: v.cancelIndexing, ok: v.indexing},
+		// Escape also cancels a tab drag (dockui.go): the drag comes first.
+		{title: "Clear selection", keys: []key.Filter{{Name: key.NameEscape}}, run: v.clearSelection, ok: func() bool { return v.sel.count() > 0 && !v.dockUI.drag.pressed }},
 	}
 	// The panes' own: the arrows belong to the focused pane (D69).
 	cmds = append(cmds, v.paneCommands()...)

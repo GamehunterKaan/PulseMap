@@ -102,3 +102,11 @@ Venue in bold is where the test *must* pass; others are optional confirmations.
 | Test | Proves | Venue |
 |---|---|---|
 | A filtered view's flow set off the caller: while the filter's evaluation is held, every query answers at once and indexing finishes; the view then answers as an unheld one. Three states: part of the set evaluated (undercounts, never over, not `Done`), the set complete with no chunk passed (exact by scanning), the pass done (exact by block totals). A filtered view queried while indexing (race in CI) (`TestFilterNeverBlocksQueriesOrIndexing`, `TestFilterPassStates`, `TestQueriesWhileIndexing`) | #10, D67 | **LOCAL**; **CI** (`-race`) |
+
+### M2 track B: the window and time
+
+| Test | Proves | Venue |
+|---|---|---|
+| Pane seam: every registered pane is drawn, reset on a new capture and stopped at Close, and its commands listen only while it is open (or focused) with a capture open; the Graph's and Timeline's tests and render references pass unchanged on it (`TestArrowsGoToTheFocusedPane`, `TestCommandShortcutsAreUnique`, `TestRender*`) | D88 | **LOCAL**; CI |
+| Selection model: one kind at a time, replace, Ctrl+click toggle, add a range, another kind replaces, clear; Escape clears it but a tab drag's Escape only cancels the drag (`TestSelectionModel`, `TestEscapeClearsSelection`) | D89(1) | **LOCAL**; CI |
+| Shared window and counts: the window is the whole capture until narrowed, clamped, a covering window is the whole capture; the shared count of a window equals the engine's per-conversation answer and the window's packets, by flow, conversation and endpoint; a selection lights exactly the conversations, flows and partners carrying its packets in the window; a new window is counted once still for 250 ms, a selection change reuses the count, a new capture forgets it all (`TestSharedWindow`, `TestSharedTotalsAndHighlight`, `TestSharedCountSettles`) | D89(2)(3), S4, E2.3a | **LOCAL**; CI |
