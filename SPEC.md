@@ -411,8 +411,8 @@ dir       = "src" | "dst"
   border drawn), with "+k more endpoints, not shown". A row's cell is the packets that endpoint sent
   to the column's: a square sized on a log scale to the busiest cell shown, in one colour ramp, with
   a key; hovering a cell gives its packets and bytes that way, a label the endpoint's totals. The
-  counts are made off the frame from the window's flow counts each way (at most 512 endpoints
-  ranked). A click on a cell with packets selects its conversation, on a label its endpoint;
+  counts are made off the frame from the window's conversation counts each way (at most 512
+  endpoints ranked). A click on a cell with packets selects its conversation, on a label its endpoint;
   Ctrl+click adds or removes; elsewhere clears. With focus the arrows move a cell cursor, Enter
   selects its conversation and Ctrl+Enter adds or removes it. Selected endpoints' rows and
   columns are tinted and their labels warm with a bar; cells of conversations carrying selected

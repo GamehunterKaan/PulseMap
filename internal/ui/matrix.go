@@ -86,9 +86,9 @@ func (p *Matrix) reset() {
 
 func (p *Matrix) stop() {}
 
-// countMatrix ranks t's endpoints by packets sent and received (D85's measure) and sums its
-// flows' packets each way between the busiest. Off the frame: t.flows may hold millions.
-func countMatrix(t *windowTotals, flows []engine.Flow) *matrixData {
+// countMatrix ranks t's endpoints by packets sent and received (D85's measure) and takes its
+// conversations' packets each way between the busiest. Off the frame: t.convs may hold millions.
+func countMatrix(t *windowTotals, convs []engine.Conversation) *matrixData {
 	d := &matrixData{totals: t, all: len(t.endpoints), cells: map[[2]int32]matrixCell{},
 		index: map[engine.EndpointID]int32{}, sums: map[engine.EndpointID][2]int64{}}
 	act := slices.Clone(t.endpoints)
@@ -108,33 +108,33 @@ func countMatrix(t *windowTotals, flows []engine.Flow) *matrixData {
 		c.conv = conv
 		d.cells[[2]int32{from, to}] = c
 	}
-	for _, fa := range t.flows {
-		if int(fa.Flow) >= len(flows) {
+	for _, ca := range t.convs {
+		if int(ca.Conv) >= len(convs) {
 			continue
 		}
-		f := flows[fa.Flow]
-		a, okA := d.index[f.A]
-		b, okB := d.index[f.B]
+		cv := convs[ca.Conv]
+		a, okA := d.index[cv.A]
+		b, okB := d.index[cv.B]
 		if !okA || !okB {
 			continue
 		}
-		add(a, b, fa.FromA, f.Conv) // FromA is sent by the flow's A
-		add(b, a, fa.FromB, f.Conv)
+		add(a, b, ca.FromA, ca.Conv) // FromA is sent by the conversation's A
+		add(b, a, ca.FromB, ca.Conv)
 	}
 	return d
 }
 
 // count starts a count of t, off the frame (on it in tests).
 func (p *Matrix) count(t *windowTotals) {
-	flows := p.s.capture.Flows()
+	convs := p.s.capture.Conversations()
 	p.counting = true
 	if p.s.scan.still {
-		p.counted <- countMatrix(t, flows)
+		p.counted <- countMatrix(t, convs)
 		return
 	}
 	out, wake := p.counted, p.wake
 	go func() {
-		out <- countMatrix(t, flows)
+		out <- countMatrix(t, convs)
 		if wake != nil {
 			wake()
 		}
