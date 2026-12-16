@@ -97,6 +97,12 @@ session the same afternoon.
   after a failed gate and broke master's UI tests for one commit (track A, b56d380). Use
   `pwsh scripts/gate.ps1 && git pull --rebase && git push`.
 
+### Across tracks
+- **An added field can break another track's tests.** Track B compared whole
+  `ConversationActivity` structs, so new `FromA`/`FromB` fields failed its test though no call
+  changed. Run the whole gate (all packages) before pushing an engine type change, and compare
+  the fields a test means in tests.
+
 ### Measuring
 - **A capture you just generated is in the OS file cache.** Spike S4's 0.38 s for 1.33 GB
   (3.3 GB/s) was CPU-bound, not disk-bound. Measure cold-cache reads separately (M0 box).

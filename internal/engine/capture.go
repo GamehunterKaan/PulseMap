@@ -373,14 +373,16 @@ func (v *View) ProtocolActivity(w Window) (out [ProtoICMP + 1]Bucket) {
 }
 
 // ConversationActivity counts each conversation's traffic in w, in ID order; conversations
-// without any are left out. Over the whole span it is answered from precomputed totals.
+// without any are left out. Over the whole span it is answered from precomputed totals; a
+// smaller window is scanned, taking the index's lock one sealed chunk at a time, so indexing and
+// other queries go on meanwhile. Flows that appear during the scan are left out.
 func (v *View) ConversationActivity(w Window) []ConversationActivity {
 	x := v.x
 	x.mu.RLock()
-	defer x.mu.RUnlock()
-	acc := make([]Bucket, len(x.convs))
 	fs, _ := v.mask()
-	x.perFlow(w, fs, func(fd uint32, b Bucket) {
+	nf, acc := len(x.flows), make([]Bucket, len(x.convs))
+	x.mu.RUnlock()
+	x.perFlow(w, fs, nf, func(fd uint32, b Bucket) { // under x.mu: the flows existed at the start
 		a := &acc[x.flows[fd&flowMask].Conv]
 		a.Packets += b.Packets
 		a.Bytes += b.Bytes
@@ -395,22 +397,28 @@ func (v *View) ConversationActivity(w Window) []ConversationActivity {
 }
 
 // FlowActivity counts each flow's traffic in w, in ID order; flows without any are left out. Over
-// the whole span it is answered from precomputed totals.
+// the whole span it is answered from precomputed totals; a smaller window is scanned as
+// ConversationActivity's is.
 func (v *View) FlowActivity(w Window) []FlowActivity {
 	x := v.x
 	x.mu.RLock()
-	defer x.mu.RUnlock()
-	acc := make([][2]Bucket, len(x.flows)) // 0: sent by the flow's A
 	fs, _ := v.mask()
-	x.perFlow(w, fs, func(fd uint32, b Bucket) {
+	acc := make([][2]Bucket, len(x.flows)) // 0: sent by the flow's A
+	x.mu.RUnlock()
+	x.perFlow(w, fs, len(acc), func(fd uint32, b Bucket) {
 		a := &acc[fd&flowMask][fd>>31]
 		a.Packets += b.Packets
 		a.Bytes += b.Bytes
 	})
+	x.mu.RLock()
+	defer x.mu.RUnlock()
 	var out []FlowActivity
 	for id, a := range acc {
 		if n := a[0].Packets + a[1].Packets; n > 0 {
-			ft := x.flowTimes[id]
+			var ft flowTime
+			if id < len(x.flowTimes) { // not released meanwhile
+				ft = x.flowTimes[id]
+			}
 			out = append(out, FlowActivity{Flow: FlowID(id), Packets: n, Bytes: a[0].Bytes + a[1].Bytes, FromA: a[0], FromB: a[1],
 				First: time.Duration(ft.first), Last: time.Duration(ft.last)})
 		}
@@ -423,11 +431,10 @@ func (v *View) FlowActivity(w Window) []FlowActivity {
 // done it returns nil. Lanes come back in the order of convs; a conversation without packets in
 // w, repeated or unknown has all-zero buckets.
 func (v *View) Lanes(ctx context.Context, w Window, n int, convs []ConversationID) []Lane {
-	x := v.x
-	x.mu.RLock()
-	defer x.mu.RUnlock()
+	v.x.mu.RLock()
 	fs, _ := v.mask()
-	return x.lanes(ctx, w, max(n, 0), convs, fs)
+	v.x.mu.RUnlock()
+	return v.x.lanes(ctx, w, max(n, 0), convs, fs)
 }
 
 // PulseSlices is what Pulses returns.

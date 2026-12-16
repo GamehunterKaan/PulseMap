@@ -357,26 +357,6 @@ func (x *index) readBlock(ci, bi int) []record {
 	return recs
 }
 
-// scan calls fn for each record in w that f matches, chunk by chunk (not in time order), until
-// fn returns false. Under mu.
-func (x *index) scan(w Window, fs flowSet, fn func(record) bool) {
-	for ci := range x.chunks {
-		lo, hi := x.chunks[ci].overlap(w)
-		for bi := lo; bi < hi; bi++ {
-			for _, r := range x.readBlock(ci, bi) {
-				if r.off >= int64(w.Start) && r.off < int64(w.End) && fs.has(r.flow) && !fn(r) {
-					return
-				}
-			}
-		}
-	}
-	for _, r := range x.tail {
-		if r.off >= int64(w.Start) && r.off < int64(w.End) && fs.has(r.flow) && !fn(r) {
-			return
-		}
-	}
-}
-
 // ordered calls fn for each record in w that f matches in time order, merging the chunks that
 // overlap w (D33), until fn returns false. Under mu.
 func (x *index) ordered(w Window, fs flowSet, fn func(record) bool) {
@@ -561,12 +541,15 @@ func (x *index) protocols(w Window, fs flowSet, filtered func(ci int) []protoTot
 	}
 }
 
-// perFlow calls fn with each flow's traffic in w that fs matches, by flow and direction (the
-// flow ID, the top bit set for packets sent by the flow's B), from the totals when w covers
-// everything. Under mu.
-func (x *index) perFlow(w Window, fs flowSet, fn func(flowDir uint32, b Bucket)) {
+// perFlow calls fn, under mu (read), with the traffic in w that fs matches of each of the first
+// nf flows, by flow and direction (the flow ID, the top bit set for packets sent by the flow's
+// B): from the totals under one hold of mu when w covers everything, else by scanChunks. Not
+// under mu.
+func (x *index) perFlow(w Window, fs flowSet, nf int, fn func(flowDir uint32, b Bucket)) {
+	x.mu.RLock()
 	if x.whole(w) {
-		for id, t := range x.flowTotals {
+		defer x.mu.RUnlock()
+		for id, t := range x.flowTotals[:min(nf, len(x.flowTotals))] {
 			for dir := range t {
 				if t[dir].Packets > 0 && fs.has(uint32(id)|uint32(dir)<<31) {
 					fn(uint32(id)|uint32(dir)<<31, t[dir])
@@ -575,10 +558,56 @@ func (x *index) perFlow(w Window, fs flowSet, fn func(flowDir uint32, b Bucket))
 		}
 		return
 	}
-	x.scan(w, fs, func(r record) bool {
+	x.mu.RUnlock()
+	x.scanChunks(w, fs, nf, func(r record) bool {
 		fn(r.flow, Bucket{1, int64(r.size)})
 		return true
 	})
+}
+
+// scanChunks is scan for long scans: it takes mu (read) for one sealed chunk at a time, so
+// indexing can publish and other queries run between chunks, and reads the chunks sealed
+// meanwhile and the tail under one last hold. Sealed chunks never change and the tail moves into
+// a chunk under the write lock, so every record indexed by the end is read once. Records of
+// flows from nf on, which appeared during the scan, are left out. fn runs under mu. Not under mu.
+func (x *index) scanChunks(w Window, fs flowSet, nf int, fn func(record) bool) {
+	want := func(r record) bool {
+		return r.off >= int64(w.Start) && r.off < int64(w.End) && int(r.flow&flowMask) < nf && fs.has(r.flow)
+	}
+	chunk := func(ci int) bool {
+		lo, hi := x.chunks[ci].overlap(w)
+		for bi := lo; bi < hi; bi++ {
+			for _, r := range x.readBlock(ci, bi) {
+				if want(r) && !fn(r) {
+					return false
+				}
+			}
+		}
+		return true
+	}
+	x.mu.RLock()
+	sealed := len(x.chunks)
+	x.mu.RUnlock()
+	for ci := 0; ci < sealed; ci++ {
+		x.mu.RLock()
+		more := ci < len(x.chunks) && chunk(ci) // fewer chunks: released
+		x.mu.RUnlock()
+		if !more {
+			return
+		}
+	}
+	x.mu.RLock()
+	defer x.mu.RUnlock()
+	for ci := sealed; ci < len(x.chunks); ci++ {
+		if !chunk(ci) {
+			return
+		}
+	}
+	for _, r := range x.tail {
+		if want(r) && !fn(r) {
+			return
+		}
+	}
 }
 
 // packet expands a record with the flow table. Under mu.
@@ -770,8 +799,9 @@ type Lane struct {
 // lanes counts convs' packets and bytes that fs matches in n buckets of w, exact: every record
 // in w is read, since block totals don't say which conversation a packet belongs to. Lanes come
 // back in the order of convs; repeated or unknown conversations get empty lanes. It returns nil
-// once ctx is done. Under mu.
+// once ctx is done. It scans with scanChunks. Not under mu.
 func (x *index) lanes(ctx context.Context, w Window, n int, convs []ConversationID, fs flowSet) []Lane {
+	x.mu.RLock()
 	out := make([]Lane, len(convs))
 	slot := make([]int32, len(x.convs)) // lane + 1 per conversation; 0: not asked for
 	asked := false
@@ -782,6 +812,7 @@ func (x *index) lanes(ctx context.Context, w Window, n int, convs []Conversation
 		}
 	}
 	if n <= 0 || w.End <= w.Start || !asked {
+		x.mu.RUnlock()
 		return out
 	}
 	// Per flow, its lane + 1 shifted left once, the low bit set if the flow's A is its
@@ -796,9 +827,10 @@ func (x *index) lanes(ctx context.Context, w Window, n int, convs []Conversation
 			}
 		}
 	}
+	x.mu.RUnlock()
 	var read int
 	cancelled := false
-	x.scan(w, fs, func(r record) bool {
+	x.scanChunks(w, fs, len(lane), func(r record) bool {
 		if read++; read%blockLen == 0 && ctx.Err() != nil {
 			cancelled = true
 			return false
