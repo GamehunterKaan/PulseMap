@@ -123,6 +123,9 @@ func (k *Cache) open(f *os.File, path string) (*Capture, error) {
 
 // captureKey is D23's key: path, size, modification time and a hash of the header.
 func captureKey(f *os.File, path string, info os.FileInfo) ([32]byte, error) {
+	if !info.Mode().IsRegular() { // a pipe, console or device can block the read for good (#18)
+		return [32]byte{}, fmt.Errorf("%s: not a file", path)
+	}
 	abs, err := filepath.Abs(path)
 	if err != nil {
 		return [32]byte{}, err

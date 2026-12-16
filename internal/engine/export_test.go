@@ -177,14 +177,18 @@ func FuzzCopyFrames(f *testing.F) {
 	b.block(blockDSB, make([]byte, 8))
 	b.epb(0, y2020, udpFrame)
 	f.Add(b.Bytes())
+	f.Add(append(bytes.Repeat(smallSHB(), maxSkipsInARow+1), b.Bytes()...)) // #18, finding 3
 	f.Fuzz(func(t *testing.T, data []byte) {
-		in, _ := readFrames(data)
+		in, ended := readFrames(data)
 		if len(in) == 0 {
 			return
 		}
 		var out bytes.Buffer
 		n, _, err := copyFrames(context.Background(), bytes.NewReader(data), &out, func(f uint64) bool { return f%2 == 1 }, uint64(len(in)), nil)
 		if err != nil {
+			if ended == io.EOF { // the indexer read the file to its end: so must export
+				t.Fatalf("%d frames read in to a clean end; export: %v", len(in), err)
+			}
 			return // the file ends inside its last frame
 		}
 		got, end := readFrames(out.Bytes())

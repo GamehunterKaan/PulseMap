@@ -26,9 +26,10 @@ type ExportResult struct {
 // (D122). It first waits, cancellable by ctx, until indexing has ended and v's Progress is Done,
 // so it never writes too few packets (D90). progress, if set, is called on Export's goroutine
 // every few thousand frames with the capture's bytes read and its size. It refuses dst being the
-// capture itself, an empty result and a capture file changed since it was opened; it writes a
-// temporary file in dst's folder and renames it to dst, leaving nothing behind on failure. Unlike
-// queries it returns an error: a write failure, a refusal, a released view or ctx's.
+// capture itself, an empty result, a damaged index and a capture file changed since it was opened
+// or while it is exported (by size or modification time); it writes a temporary file in dst's
+// folder and renames it to dst, leaving nothing behind on failure. Unlike queries it returns an
+// error: a write failure, a refusal, a released view or ctx's.
 func (c *Capture) Export(ctx context.Context, dst string, v *View, w Window, progress func(read, total int64)) (ExportResult, error) {
 	switch {
 	case c.path == "":
@@ -38,13 +39,6 @@ func (c *Capture) Export(ctx context.Context, dst string, v *View, w Window, pro
 	}
 	if err := c.settle(ctx, v); err != nil {
 		return ExportResult{}, err
-	}
-	want, last, err := v.frames(ctx, w)
-	if err != nil {
-		return ExportResult{}, err
-	}
-	if last == 0 {
-		return ExportResult{}, errors.New("export: no packets to export")
 	}
 	src, err := os.Open(c.path)
 	if err != nil {
@@ -68,6 +62,18 @@ func (c *Capture) Export(ctx context.Context, dst string, v *View, w Window, pro
 	if err != nil {
 		return ExportResult{}, err
 	}
+	// A record takes at least 16 bytes of the file, which bounds the frame numbers a cached
+	// index may claim (#18).
+	want, last, err := v.frames(ctx, w, uint64(info.Size()/16))
+	if err == nil && c.x.readErr.Load() != nil {
+		err = errIndexDamaged // a block that failed its check was left out: too few packets (#18)
+	}
+	if err != nil {
+		return ExportResult{}, err
+	}
+	if last == 0 {
+		return ExportResult{}, errors.New("export: no packets to export")
+	}
 	tmp, err := os.CreateTemp(filepath.Dir(dst), ".pulsemap-export-*")
 	if err != nil {
 		return ExportResult{}, err
@@ -79,12 +85,16 @@ func (c *Capture) Export(ctx context.Context, dst string, v *View, w Window, pro
 		}
 	}
 	has := func(f uint64) bool { return f>>6 < uint64(len(want)) && want[f>>6]&(1<<(f&63)) != 0 }
-	packets, secrets, err := copyFrames(ctx, countingReader{src, &read}, tmp, has, last, report)
+	packets, secrets, err := copyFrames(ctx, countingReader{ctxReader{ctx, src}, &read}, tmp, has, last, report)
+	// Best effort: a write that keeps the size and leaves the modification time is not seen.
+	if now, e := src.Stat(); e == nil && (now.Size() != info.Size() || !now.ModTime().Equal(info.ModTime())) {
+		err = errors.New("export: the capture file changed while it was exported")
+	}
 	if e := tmp.Close(); err == nil {
 		err = e
 	}
-	if err == nil {
-		err = ctx.Err() // cancelled after the last frame: still not written
+	if e := ctx.Err(); e != nil {
+		err = e // cancelled, even after the last frame: not written
 	}
 	if err == nil {
 		err = os.Rename(tmp.Name(), dst)
@@ -123,9 +133,12 @@ func (c *Capture) settle(ctx context.Context, v *View) error {
 	}
 }
 
+var errIndexDamaged = errors.New("export: the index is damaged; reopen the capture")
+
 // frames marks the frame numbers of v's packets in w, one bit each, and returns the highest (0:
-// none). It scans with scanChunks, so indexing and queries go on meanwhile.
-func (v *View) frames(ctx context.Context, w Window) (want []uint64, last uint64, err error) {
+// none). A frame number of 0 or above most is a damaged index. It scans with scanChunks, so
+// indexing and queries go on meanwhile.
+func (v *View) frames(ctx context.Context, w Window, most uint64) (want []uint64, last uint64, err error) {
 	x := v.x
 	x.mu.RLock()
 	fs, _ := v.mask()
@@ -136,6 +149,10 @@ func (v *View) frames(ctx context.Context, w Window) (want []uint64, last uint64
 		if read++; read%blockLen == 0 && ctx.Err() != nil {
 			return false
 		}
+		if r.frame == 0 || r.frame > most {
+			err = errIndexDamaged
+			return false
+		}
 		for r.frame>>6 >= uint64(len(want)) {
 			want = append(want, 0)
 		}
@@ -143,7 +160,24 @@ func (v *View) frames(ctx context.Context, w Window) (want []uint64, last uint64
 		last = max(last, r.frame)
 		return true
 	})
+	if err != nil {
+		return nil, 0, err
+	}
 	return want, last, ctx.Err()
+}
+
+// ctxReader fails its reads once ctx is done, so a cancelled export stops within one read
+// rather than after the frames or bytes left to the next check (#18).
+type ctxReader struct {
+	ctx context.Context
+	r   io.Reader
+}
+
+func (c ctxReader) Read(p []byte) (int, error) {
+	if err := c.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return c.r.Read(p)
 }
 
 // sameFile reports whether dst is the file info describes.
@@ -201,8 +235,8 @@ func copyFrames(ctx context.Context, r io.Reader, w io.Writer, want func(frame u
 		}
 	}
 	if err := finish(); err != nil {
-		if errors.Is(err, errDamaged) {
-			err = errors.New("the capture ended inside its last wanted frame: changed since it was opened")
+		if errors.Is(err, errDamaged) { // the indexer counts a frame over readBuffer from its start
+			err = fmt.Errorf("the capture ends inside frame %d, which is cut short and can't be exported", last)
 		}
 		return 0, false, err
 	}

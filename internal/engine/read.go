@@ -279,7 +279,7 @@ func (n *ngReader) block() (*frame, error) {
 		// An export holds fewer bytes than the section said: its length becomes unknown (all
 		// ones, the same in either byte order), written into the read buffer so the copy that
 		// follows carries it (D122).
-		if len(b) >= 24 {
+		if length >= 28 { // a shorter block has no length field: bytes 20–24 are its trailer
 			for i := 16; i < 24; i++ {
 				b[i] = 0xff
 			}

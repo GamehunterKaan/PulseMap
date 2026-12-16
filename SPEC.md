@@ -56,8 +56,8 @@ M2's E2 (c629425, 9ac3ad3, dc2edbe, 6856706, 315c5b1, 58b9e41).
 
 | Name | Meaning |
 |---|---|
-| `Open(path) (*Capture, error)` | Uncached. Before returning reads only the first 64 KiB (the capture's key, D23, kept for `Export`) and the magic and fixed header (`ErrNotCapture` otherwise), then indexes in the background; never blocks on the rest of the file (D62). |
-| `OpenCache(dir, capBytes) (*Cache, error)`; `(*Cache).Open(path)`, `Clear()` | The per-user index cache (D23, D66): the app passes `%LOCALAPPDATA%\PulseMap\index`. `Open` reuses a valid entry; `Clear` skips entries in use. Each fails if the cache's lock file can't be locked (#12); the capture can still open uncached. |
+| `Open(path) (*Capture, error)` | Uncached. Refuses a path that isn't a regular file (a folder, pipe, console or device) before reading it. Before returning reads only the first 64 KiB (the capture's key, D23, kept for `Export`) and the magic and fixed header (`ErrNotCapture` otherwise), then indexes in the background; never blocks on the rest of the file (D62). |
+| `OpenCache(dir, capBytes) (*Cache, error)`; `(*Cache).Open(path)`, `Clear()` | The per-user index cache (D23, D66): the app passes `%LOCALAPPDATA%\PulseMap\index`. `Open` refuses what `Open` refuses, reuses a valid entry; `Clear` skips entries in use. Each fails if the cache's lock file can't be locked (#12); the capture can still open uncached. |
 | `(*Capture).Cancel()` | Stops indexing; what is indexed stays queryable; `Progress().Cancelled` (D24, D41's cancel button). |
 | `(*Capture).Close() error`, `Wait()` | Close stops indexing and releases the file and the index: queries afterwards return empty. Wait blocks until indexing ends. |
 | `(*Capture).Stats()` | Never filtered. `Frames == IP + NonIP + Untracked + MalformedTotal()`; `Untracked` counts packets past a table cap (D34); `Damaged` if the file ended in a broken record. |
@@ -75,7 +75,7 @@ M2's E2 (c629425, 9ac3ad3, dc2edbe, 6856706, 315c5b1, 58b9e41).
 | `ProtocolActivity(w)` | Packets and bytes per protocol in `w`; exact (the legend, D72). |
 | `ConversationActivity(w)`, `FlowActivity(w)`; `…Ctx(ctx, w)` | Per conversation / flow active in `w`; exact. A `FlowActivity` also holds the traffic each way, `FromA` (sent by the flow's A, which sent its first packet) and `FromB`, summing to its totals, and the flow's `First` and `Last` packet indexed so far in the whole capture, not limited by the window or the filter (D124). A `ConversationActivity` holds the same each way, `FromA` sent by the conversation's A (the lower endpoint ID) (6b7e839). Over `Span()` from precomputed totals; over a smaller window they scan it, taking the index's lock one sealed chunk at a time, so not per frame; flows that appear during a scan are left out of it. The `…Ctx` forms return nil once `ctx` is done (58b9e41). |
 | `Lanes(ctx, w, n, convs) []Lane` | Each of `convs`' packets and bytes in `n` equal buckets of `w`, each way (`FromA` sent by the conversation's A, the lower endpoint ID), exact, never sampled (P4). Lanes come back in the order of `convs`; repeated or unknown conversations get empty lanes. Scans `w` as above; returns nil once `ctx` is done. |
-| `(*Capture).Export(ctx, dst, v, w, progress) (ExportResult, error)` | Writes `v`'s packets (filter and selection) in `w` to a new file at `dst` in the capture's format, records and blocks copied byte for byte (D122). Waits, cancellable by `ctx`, until indexing has ended and `v` is `Done`, so it never writes too few (D90). Refuses `dst` being the capture (the same file by any name), an empty result, a released or another capture's view, and a capture file changed since it was opened (its key). Writes a temporary file in `dst`'s folder and renames it; leaves nothing on an error or cancel. `progress(read, total)` is called on `Export`'s goroutine every few thousand frames. `ExportResult` gives `Packets` written and `Secrets` (decryption-secrets blocks copied: the bar says so). Unlike queries it returns an error; the UI calls it off its frame. |
+| `(*Capture).Export(ctx, dst, v, w, progress) (ExportResult, error)` | Writes `v`'s packets (filter and selection) in `w` to a new file at `dst` in the capture's format, records and blocks copied byte for byte (D122). Waits, cancellable by `ctx`, until indexing has ended and `v` is `Done`, so it never writes too few (D90). Refuses `dst` being the capture (the same file by any name), an empty result, a released or another capture's view, a damaged index (a block that failed its check, or a frame number past what the file's size allows), and a capture file changed since it was opened (its key) or during the pass (its size or modification time, best effort: a write that keeps both isn't seen). Stops within one read of `ctx` being cancelled. Writes a temporary file in `dst`'s folder and renames it; leaves nothing on an error or cancel. `progress(read, total)` is called on `Export`'s goroutine every few thousand frames. `ExportResult` gives `Packets` written and `Secrets` (decryption-secrets blocks copied: the bar says so). Unlike queries it returns an error; the UI calls it off its frame. |
 | `Pulses(width, first, n) PulseSlices` | Packets per conversation, direction and protocol in slices `first … first+n−1` of a fixed grid: slice k holds offsets with ⌊offset / width⌋ = k, negative allowed. A finished slice never changes, so the caller keeps slices and asks only for new ones. `Sample` is 1 when exact, k when one block in k was read past a 65,536-record ceiling (D35). |
 
 Rules:
@@ -125,11 +125,13 @@ caught, logged and shown in a dialog with the log path (D18).
   the frame numbers of the view's packets in the window (a scan, as below), checks the file's key
   against the one taken at opening, then copies in one pass with the indexer's reader, so frames
   number as D32's: pcap's header and records byte for byte; pcapng's section headers (length
-  rewritten to unknown), interface, name-resolution and decryption-secrets blocks, and the wanted
+  rewritten to unknown when the block has one, 28 bytes or more), interface, name-resolution and decryption-secrets blocks, and the wanted
   packet blocks; statistics, custom and damaged blocks dropped. It stops after the last wanted
   frame, writes a temporary file in the destination's folder and renames it, and leaves nothing
   behind on an error or cancel. It refuses the capture itself as destination (the same file, by
-  any name), an empty result and a changed capture, and reports whether secrets were copied.
+  any name), an empty result, a damaged index and a changed capture, and reports whether secrets
+  were copied. A capture cut inside a final record over 1 MiB (indexed from its start) can't
+  export that frame, and says so.
 - **Flows** (D31): keyed by IP protocol number and the two endpoint:port pairs, ports 0 where the
   protocol has none (ICMP, later fragments); side A sent the first packet seen.
 
