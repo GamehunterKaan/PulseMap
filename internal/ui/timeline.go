@@ -7,6 +7,7 @@ import (
 
 	"gioui.org/f32"
 	"gioui.org/io/event"
+	"gioui.org/io/key"
 	"gioui.org/io/pointer"
 	"gioui.org/layout"
 	"gioui.org/op/clip"
@@ -16,9 +17,14 @@ import (
 	"github.com/GamehunterKaan/PulseMap/internal/engine"
 )
 
+func init() {
+	registerPane(PaneTimeline, func(v *View) pane { return &Timeline{p: &v.player} })
+}
+
 // Timeline is the Timeline pane: activity over the whole capture and the playhead, which a
 // click or drag moves (SPEC §6). Playback controls are in the window-wide bar (D41).
 type Timeline struct {
+	p    *player
 	seek struct{} // pointer tag for the histogram
 
 	hist    []engine.Bucket
@@ -29,12 +35,24 @@ type Timeline struct {
 	}
 }
 
-func (t *Timeline) Layout(gtx layout.Context, th *Theme, v *player) layout.Dimensions {
+func (t *Timeline) layout(gtx layout.Context, th *Theme) {
 	size := gtx.Constraints.Max
 	fillRect(gtx.Ops, image.Rectangle{Max: size}, th.Surface)
-	return layout.UniformInset(unit.Dp(8)).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		return t.histogram(gtx, th, v)
+	layout.UniformInset(unit.Dp(8)).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		return t.histogram(gtx, th, t.p)
 	})
+}
+
+func (t *Timeline) reset() { *t = Timeline{p: t.p} }
+
+func (t *Timeline) stop() {}
+
+func (t *Timeline) commands() []command {
+	// The arrows seek while the Timeline has focus (D69).
+	return []command{
+		{title: "Step back (Timeline)", keys: []key.Filter{{Name: key.NameLeftArrow}}, run: func() { t.p.step(-1) }, focused: true},
+		{title: "Step forward (Timeline)", keys: []key.Filter{{Name: key.NameRightArrow}}, run: func() { t.p.step(+1) }, focused: true},
+	}
 }
 
 func (t *Timeline) histogram(gtx layout.Context, th *Theme, v *player) layout.Dimensions {

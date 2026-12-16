@@ -1,0 +1,82 @@
+package ui
+
+import (
+	"gioui.org/layout"
+)
+
+// The pane seam (D88): each kind of pane registers itself from its own file, with what draws it
+// and the commands it offers, so a new pane joins the window without editing the window's files.
+//
+//	func init() { registerPane(PaneFlows, func(v *View) pane { return &Flows{s: &v.shared} }) }
+//
+// The View makes one of each registered kind when it is made and keeps it for its life; a kind
+// with nothing registered shows a placeholder.
+
+// pane is one kind of pane in the window.
+type pane interface {
+	// layout draws the pane into gtx.Constraints.Max, reading the shared state.
+	layout(gtx layout.Context, th *Theme)
+	// commands are the pane's own, asked for once when the View is made. A command whose
+	// focused is set listens only while the pane has keyboard focus (as the arrows, D69); any
+	// other only while the pane is open. Either needs a capture open.
+	commands() []command
+	// reset forgets everything about the previous capture: another one has opened.
+	reset()
+	// stop ends the pane's goroutines: the window is closing.
+	stop()
+}
+
+var paneMakers = map[PaneKind]func(v *View) pane{}
+
+// registerPane makes kind k's panes with mk. Each pane file calls it from init.
+func registerPane(k PaneKind, mk func(v *View) pane) {
+	if !knownKind(k) || paneMakers[k] != nil {
+		panic("ui: pane " + string(k) + " registered twice or unknown")
+	}
+	paneMakers[k] = mk
+}
+
+// makePanes makes one pane of each registered kind.
+func (v *View) makePanes() {
+	v.panes = map[PaneKind]pane{}
+	for _, k := range paneKinds {
+		if mk := paneMakers[k]; mk != nil {
+			v.panes[k] = mk(v)
+		}
+	}
+}
+
+// paneCommands is every pane's commands, in paneKinds order, each available only while its pane
+// is open (or focused) and a capture is open.
+func (v *View) paneCommands() []command {
+	var cmds []command
+	for _, k := range paneKinds {
+		p := v.panes[k]
+		if p == nil {
+			continue
+		}
+		for _, c := range p.commands() {
+			ok, focused := c.ok, c.focused
+			c.ok = func() bool {
+				if v.capture == nil {
+					return false
+				}
+				if focused && !v.hasFocus(k) || !focused && !v.dock.Open(k) {
+					return false
+				}
+				return ok == nil || ok()
+			}
+			cmds = append(cmds, c)
+		}
+	}
+	return cmds
+}
+
+// drawPane draws kind k's pane, or a placeholder for a kind no file has registered yet.
+func (v *View) drawPane(gtx layout.Context, k PaneKind) {
+	if p := v.panes[k]; p != nil {
+		p.layout(gtx, v.th)
+		return
+	}
+	hint(gtx, v.th, k.Title()+" arrives in M2") // a placeholder, so docking can be tried with all six (D40)
+}

@@ -1,0 +1,49 @@
+package ui
+
+import (
+	"gioui.org/io/key"
+	"gioui.org/layout"
+)
+
+// The Graph on the pane seam (D88): what the window needs to draw it and the commands it offers.
+// The Graph itself stays in View.graph, reset in place, so its commands keep pointing at it.
+
+func init() {
+	registerPane(PaneGraph, func(v *View) pane {
+		v.graph.wake = v.redraw
+		return graphPane{v}
+	})
+}
+
+type graphPane struct{ v *View }
+
+func (p graphPane) layout(gtx layout.Context, th *Theme) {
+	v := p.v
+	if v.capture == nil {
+		hint(gtx, th, "No capture open. Open one with Ctrl+O.")
+		return
+	}
+	v.graph.Layout(gtx, th, v.capture, v.window(), v.playhead, v.travel())
+}
+
+func (p graphPane) reset() {
+	p.v.graph.stop()
+	p.v.graph = Graph{wake: p.v.redraw}
+}
+
+func (p graphPane) stop() { p.v.graph.stop() }
+
+func (p graphPane) commands() []command {
+	g := &p.v.graph
+	ctrl := key.ModShortcut
+	return []command{
+		// The arrows pan (D70) while the Graph has focus.
+		{title: "Pan left (Graph)", keys: []key.Filter{{Name: key.NameLeftArrow}}, run: func() { g.pan(-0.1, 0) }, focused: true},
+		{title: "Pan right (Graph)", keys: []key.Filter{{Name: key.NameRightArrow}}, run: func() { g.pan(0.1, 0) }, focused: true},
+		{title: "Pan up (Graph)", keys: []key.Filter{{Name: key.NameUpArrow}}, run: func() { g.pan(0, -0.1) }, focused: true},
+		{title: "Pan down (Graph)", keys: []key.Filter{{Name: key.NameDownArrow}}, run: func() { g.pan(0, 0.1) }, focused: true},
+		{title: "Zoom in (Graph)", keys: []key.Filter{{Name: "+", Required: ctrl, Optional: key.ModShift}, {Name: "=", Required: ctrl, Optional: key.ModShift}}, run: func() { g.zoom(+1) }},
+		{title: "Zoom out (Graph)", keys: []key.Filter{{Name: "-", Required: ctrl}}, run: func() { g.zoom(-1) }},
+		{title: "Fit to view (Graph)", keys: []key.Filter{{Name: "0", Required: ctrl}}, run: g.fit},
+	}
+}

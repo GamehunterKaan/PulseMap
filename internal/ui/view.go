@@ -127,8 +127,8 @@ type View struct {
 	system   atomic.Int32
 	titleBar int // the title bar's state as last set, same coding
 
-	graph    Graph
-	timeline Timeline
+	panes map[PaneKind]pane // one of each registered kind (pane.go)
+	graph Graph             // the Graph pane's state, kept here so it is reset in place
 }
 
 type pickResult struct {
@@ -146,7 +146,7 @@ type openResult struct {
 func NewView(th *Theme) *View {
 	v := &View{th: th, dock: newDock(), prefs: prefs{settings: defaultSettings()}, opened: make(chan openResult, 1), picked: make(chan pickResult, 1), cleared: make(chan error, 1)}
 	v.speedIdx = 2
-	v.graph.wake = v.redraw
+	v.makePanes()
 	v.commands = v.buildCommands()
 	return v
 }
@@ -202,9 +202,11 @@ func (v *View) receive() {
 		if v.cache != nil || r.note != "" {
 			v.cacheNote, v.cacheFault = r.note, r.note != ""
 		}
-		v.graph.stop()
-		v.graph = Graph{wake: v.redraw}
-		v.timeline = Timeline{}
+		for _, k := range paneKinds {
+			if p := v.panes[k]; p != nil {
+				p.reset()
+			}
+		}
 	default:
 	}
 	select {
@@ -229,6 +231,10 @@ func (v *View) cancelIndexing() {
 // window is the time range the panes show: in M1 the Timeline always shows the whole capture,
 // so it is the capture's span, growing while it indexes.
 func (v *View) window() engine.Window { return v.capture.Span() }
+
+// travel is how far back in capture time the pulses on screen reach: pulseTravel at the
+// current speed.
+func (v *View) travel() time.Duration { return time.Duration(float64(pulseTravel) * v.speed()) }
 
 // Title is the window title.
 func (v *View) Title() string {
@@ -308,21 +314,7 @@ func (v *View) Frame(gtx layout.Context) layout.Dimensions {
 	off := op.Offset(image.Pt(0, barH)).Push(gtx.Ops)
 	dg := gtx
 	dg.Constraints = layout.Exact(image.Pt(size.X, max(size.Y-barH, 0)))
-	travel := time.Duration(float64(pulseTravel) * v.speed())
-	v.dockUI.Layout(dg, v.th, v.dock, v.focused(), func(gtx layout.Context, k PaneKind) {
-		switch k {
-		case PaneGraph:
-			if v.capture == nil {
-				hint(gtx, v.th, "No capture open. Open one with Ctrl+O.")
-				return
-			}
-			v.graph.Layout(gtx, v.th, v.capture, v.window(), v.playhead, travel)
-		case PaneTimeline:
-			v.timeline.Layout(gtx, v.th, &v.player)
-		default:
-			hint(gtx, v.th, k.Title()+" arrives in M2") // a placeholder, so docking can be tried with all six (D40)
-		}
-	})
+	v.dockUI.Layout(dg, v.th, v.dock, v.focused(), v.drawPane)
 	off.Pop()
 	if v.dockUI.clicked != "" {
 		v.focus = v.dockUI.clicked
@@ -346,9 +338,13 @@ func hint(gtx layout.Context, th *Theme, s string) {
 	layout.Center.Layout(gtx, l.Layout)
 }
 
-// Close releases the capture.
+// Close stops the panes and releases the capture.
 func (v *View) Close() {
-	v.graph.stop()
+	for _, k := range paneKinds {
+		if p := v.panes[k]; p != nil {
+			p.stop()
+		}
+	}
 	if v.capture != nil {
 		v.capture.Close()
 	}
