@@ -58,10 +58,12 @@ func TestLayoutSanitized(t *testing.T) {
 		"closed": ["matrix"],
 		"window": {"width": 5, "height": 5}}`), 0o600)
 	d, w := loadLayout(dir)
-	if got := str(d.Root); got != "columns([graph timeline lanes details*] | [flows*])" {
+	// Lanes joins the Graph, its default stack-mate; Details, with none open, takes its own
+	// column on the right (D121).
+	if got := str(d.Root); got != "columns(columns([graph timeline lanes*] | [flows*]) | [details*])" {
 		t.Fatal(got)
 	}
-	if d.Root.Frac != maxFrac || d.Open(PaneMatrix) || w.Width != 0 {
+	if d.Root.A.Frac != maxFrac || d.Open(PaneMatrix) || w.Width != 0 {
 		t.Fatalf("frac %v matrix %v window %v", d.Root.Frac, d.Open(PaneMatrix), w)
 	}
 	deep := strings.Repeat(`{"split":"rows","a":{"tabs":["graph"]},"b":`, 40) + `{"tabs":["timeline"]}` + strings.Repeat("}", 40)

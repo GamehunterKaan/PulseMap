@@ -82,12 +82,16 @@ const (
 // Split fractions are kept inside these bounds so no pane is dragged to nothing.
 const minFrac, maxFrac = 0.1, 0.9
 
-// defaultDock is the layout "Reset layout" restores: the Graph above the Timeline, as in M0,
-// with M2's panes as tabs beside them.
+// defaultDock is the layout "Reset layout" restores (D121): the Graph, Matrix, Lanes and Flows as
+// tabs in the main stack, Details in a column on its right, and the Timeline alone along the
+// bottom.
 func defaultDock() *dockNode {
-	return &dockNode{Axis: SplitRows, Frac: 0.72,
-		A: &dockNode{Tabs: []PaneKind{PaneGraph, PaneMatrix, PaneLanes}},
-		B: &dockNode{Tabs: []PaneKind{PaneTimeline, PaneFlows, PaneDetails}},
+	return &dockNode{Axis: SplitRows, Frac: 0.75,
+		A: &dockNode{Axis: SplitColumns, Frac: 0.75,
+			A: &dockNode{Tabs: []PaneKind{PaneGraph, PaneMatrix, PaneLanes, PaneFlows}},
+			B: &dockNode{Tabs: []PaneKind{PaneDetails}},
+		},
+		B: &dockNode{Tabs: []PaneKind{PaneTimeline}},
 	}
 }
 
@@ -248,7 +252,8 @@ func (d *Dock) place(k PaneKind) {
 		d.Root = &dockNode{Tabs: []PaneKind{k}}
 		return
 	}
-	if home := defaultDock().stackOf(k); home != nil {
+	def := defaultDock()
+	if home := def.stackOf(k); home != nil {
 		for _, mate := range home.Tabs {
 			if s := d.Root.stackOf(mate); s != nil {
 				s.Tabs = append(s.Tabs, k)
@@ -257,7 +262,33 @@ func (d *Dock) place(k PaneKind) {
 			}
 		}
 	}
-	d.Root = &dockNode{Axis: SplitColumns, Frac: 0.75, A: d.Root, B: &dockNode{Tabs: []PaneKind{k}}}
+	// No stack-mate is open: a new stack on the side its default stack has (the Timeline along
+	// the bottom, Details on the right).
+	split := &dockNode{Axis: SplitColumns, Frac: 0.75, A: d.Root, B: &dockNode{Tabs: []PaneKind{k}}}
+	if p := def.parentOf(k); p != nil {
+		// The new stack takes the share its default stack has, on the same side.
+		split.Axis, split.Frac = p.Axis, p.Frac
+		if p.A.stackOf(k) != nil {
+			split.A, split.B = split.B, split.A
+		}
+	}
+	d.Root = split
+}
+
+// parentOf returns the split whose A or B is the stack holding k, or nil.
+func (n *dockNode) parentOf(k PaneKind) *dockNode {
+	if n == nil || !n.isSplit() {
+		return nil
+	}
+	for _, c := range []*dockNode{n.A, n.B} {
+		if !c.isSplit() && c.stackOf(k) != nil {
+			return n
+		}
+		if p := c.parentOf(k); p != nil {
+			return p
+		}
+	}
+	return nil
 }
 
 // Reset restores the default layout.

@@ -34,7 +34,18 @@ func str(n *dockNode) string {
 	return b.String()
 }
 
-const defaultStr = "rows([graph* matrix lanes] / [timeline* flows details])"
+// D121's default layout.
+const defaultStr = "rows(columns([graph* matrix lanes flows] | [details*]) / [timeline*])"
+
+// twoStacks is M1's two-stack layout, which the operation tests start from.
+const twoStacksStr = "rows([graph* matrix lanes] / [timeline* flows details])"
+
+func twoStacks() *Dock {
+	return &Dock{Root: &dockNode{Axis: SplitRows, Frac: 0.72,
+		A: &dockNode{Tabs: []PaneKind{PaneGraph, PaneMatrix, PaneLanes}},
+		B: &dockNode{Tabs: []PaneKind{PaneTimeline, PaneFlows, PaneDetails}},
+	}}
+}
 
 func TestDockDefault(t *testing.T) {
 	d := newDock()
@@ -46,7 +57,7 @@ func TestDockDefault(t *testing.T) {
 			t.Errorf("%s not in the default layout", k)
 		}
 	}
-	if got := fmt.Sprint(d.Root.visible()); got != "[graph timeline]" {
+	if got := fmt.Sprint(d.Root.visible()); got != "[graph details timeline]" {
 		t.Fatal(got)
 	}
 }
@@ -65,7 +76,7 @@ func TestDockMove(t *testing.T) {
 			"rows([graph* lanes] / [timeline flows details matrix*])"},
 		{"active tab leaves: neighbour becomes active", PaneGraph, bottom, ZoneCentre,
 			"rows([matrix* lanes] / [timeline flows details graph*])"},
-		{"own centre is a no-op", PaneGraph, top, ZoneCentre, defaultStr},
+		{"own centre is a no-op", PaneGraph, top, ZoneCentre, twoStacksStr},
 		{"split own stack to the right", PaneLanes, top, ZoneRight,
 			"rows(columns([graph* matrix] | [lanes*]) / [timeline* flows details])"},
 		{"split another stack to the left", PaneGraph, bottom, ZoneLeft,
@@ -74,13 +85,13 @@ func TestDockMove(t *testing.T) {
 			"rows(rows([details*] / [graph* matrix lanes]) / [timeline* flows])"},
 		{"bottom", PaneDetails, top, ZoneBottom,
 			"rows(rows([graph* matrix lanes] / [details*]) / [timeline* flows])"},
-		{"no zone", PaneGraph, bottom, ZoneNone, defaultStr},
-		{"no target", PaneGraph, func(*Dock) *dockNode { return nil }, ZoneCentre, defaultStr},
-		{"a split is not a target", PaneGraph, func(d *Dock) *dockNode { return d.Root }, ZoneLeft, defaultStr},
+		{"no zone", PaneGraph, bottom, ZoneNone, twoStacksStr},
+		{"no target", PaneGraph, func(*Dock) *dockNode { return nil }, ZoneCentre, twoStacksStr},
+		{"a split is not a target", PaneGraph, func(d *Dock) *dockNode { return d.Root }, ZoneLeft, twoStacksStr},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			d := newDock()
+			d := twoStacks()
 			d.Move(c.kind, c.target(d), c.zone)
 			if got := str(d.Root); got != c.want {
 				t.Fatalf("got  %s\nwant %s", got, c.want)
@@ -91,7 +102,7 @@ func TestDockMove(t *testing.T) {
 
 // Moving the last pane out of a stack collapses the stack and its split.
 func TestDockMoveCollapses(t *testing.T) {
-	d := newDock()
+	d := twoStacks()
 	d.Move(PaneLanes, d.Root.A, ZoneRight) // rows(columns([graph matrix] | [lanes]) / ...)
 	lanes := d.Root.stackOf(PaneLanes)
 	if len(lanes.Tabs) != 1 {
@@ -108,7 +119,7 @@ func TestDockMoveCollapses(t *testing.T) {
 }
 
 func TestDockCloseAndReopen(t *testing.T) {
-	d := newDock()
+	d := twoStacks()
 	for _, k := range []PaneKind{PaneGraph, PaneMatrix, PaneLanes} {
 		d.Close(k)
 	}
@@ -118,17 +129,18 @@ func TestDockCloseAndReopen(t *testing.T) {
 	if d.Open(PaneGraph) {
 		t.Fatal("closed pane still open")
 	}
-	// Reopening goes beside its default stack-mates if any is open, else to the right.
+	// Reopening goes beside its default stack-mates if any is open (Flows, for the Graph).
 	d.Show(PaneGraph)
-	if got := str(d.Root); got != "columns([timeline* flows details] | [graph*])" {
+	if got := str(d.Root); got != "[timeline flows details graph*]" {
 		t.Fatal(got)
 	}
-	d.Show(PaneMatrix)
-	if got := str(d.Root); got != "columns([timeline* flows details] | [graph matrix*])" {
+	d.Close(PaneFlows)
+	d.Show(PaneMatrix) // beside the Graph now
+	if got := str(d.Root); got != "[timeline details graph matrix*]" {
 		t.Fatal(got)
 	}
-	d.Show(PaneFlows) // open already: just becomes active
-	if got := str(d.Root); got != "columns([timeline flows* details] | [graph matrix*])" {
+	d.Show(PaneTimeline) // open already: just becomes active
+	if got := str(d.Root); got != "[timeline* details graph matrix]" {
 		t.Fatal(got)
 	}
 	for _, k := range paneKinds {
@@ -144,6 +156,24 @@ func TestDockCloseAndReopen(t *testing.T) {
 	d.Reset()
 	if got := str(d.Root); got != defaultStr {
 		t.Fatal(got)
+	}
+
+	// With no stack-mate open, a pane reopens on its default stack's side: the Timeline along
+	// the bottom, Details on the right.
+	d.Close(PaneTimeline)
+	d.Close(PaneDetails)
+	d.Show(PaneTimeline)
+	if got := str(d.Root); got != "rows([graph* matrix lanes flows] / [timeline*])" {
+		t.Fatal(got)
+	}
+	d.Show(PaneDetails)
+	if got := str(d.Root); got != "columns(rows([graph* matrix lanes flows] / [timeline*]) | [details*])" {
+		t.Fatal(got)
+	}
+	d.Root = &dockNode{Tabs: []PaneKind{PaneTimeline}}
+	d.Show(PaneGraph)
+	if got := str(d.Root); got != "columns([graph*] | [timeline*])" || d.Root.Frac != 0.75 {
+		t.Fatalf("%s at %v", got, d.Root.Frac)
 	}
 }
 

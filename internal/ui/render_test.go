@@ -35,7 +35,8 @@ type harness struct {
 func newHarness(t *testing.T, p Palette, capture string, size image.Point, frac float64) *harness {
 	t.Helper()
 	h := &harness{t: t, v: NewView(NewTheme(p)), size: size}
-	h.v.scan.still = true // the shared counts are made on the frame goroutine, at once
+	h.v.scan.still = true  // the shared counts are made on the frame goroutine, at once
+	h.v.dock = twoStacks() // M1's layout, which the tests and references were written for
 	t.Cleanup(h.v.Close)
 	if capture != "" {
 		if err := h.v.Open(capture); err != nil {
@@ -268,4 +269,16 @@ func readPNG(t *testing.T, path string) *image.RGBA {
 		}
 	}
 	return rgba
+}
+
+// TestRenderDefaultLayout: D121's default layout with a capture, at the window's default size.
+func TestRenderDefaultLayout(t *testing.T) {
+	for _, p := range palettes {
+		t.Run(p.Name, func(t *testing.T) {
+			h := newHarness(t, p, "../../testdata/small.pcap", image.Pt(1280, 800), 0.5)
+			h.v.dock = newDock()
+			h.frame()
+			checkRender(t, "default_layout", p, h.screenshot())
+		})
+	}
 }

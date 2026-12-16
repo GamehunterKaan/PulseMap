@@ -258,9 +258,11 @@ dir       = "src" | "dst"
   adds "opened without the index cache" and why.
 - **Docking** (D40): tabs show a × to close; a press moved 6 dp starts a drag; the outer quarter of
   a stack on each side is that side's zone, the middle the centre; a release outside every stack or
-  Escape cancels. The default layout is Graph, Matrix, Lanes above Timeline, Flows, Details (72 %
-  to the upper stack); a reopened pane joins a stack holding one of its default stack-mates, or
-  else a new stack on the right. Placeholders say "<pane> arrives in M2".
+  Escape cancels. The default layout (D121): Graph, Matrix, Lanes and Flows as tabs in the main stack,
+  Details in a column on its right (a quarter of the width), the Timeline alone along the bottom
+  (a quarter of the height); saved layouts are kept and "Reset layout" gives it. A reopened pane
+  joins a stack holding one of its default stack-mates, or else a new stack on the side its
+  default stack has, with that stack's share. Placeholders say "<pane> arrives in M2".
 - **v1 panes** (D14):
   - **Graph**: endpoints and conversations, with pulses following the playhead.
   - **Matrix**: endpoint × endpoint activity.
