@@ -10,7 +10,7 @@ import (
 
 func init() {
 	registerPane(PaneGraph, func(v *View) pane {
-		v.graph.wake = v.redraw
+		v.graph.wake, v.graph.s = v.redraw, &v.shared
 		return graphPane{v}
 	})
 }
@@ -28,7 +28,7 @@ func (p graphPane) layout(gtx layout.Context, th *Theme) {
 
 func (p graphPane) reset() {
 	p.v.graph.stop()
-	p.v.graph = Graph{wake: p.v.redraw}
+	p.v.graph = Graph{wake: p.v.redraw, s: &p.v.shared}
 }
 
 func (p graphPane) stop() { p.v.graph.stop() }

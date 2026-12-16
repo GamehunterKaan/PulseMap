@@ -12,6 +12,7 @@ import (
 	"gioui.org/f32"
 	"gioui.org/font"
 	"gioui.org/io/event"
+	"gioui.org/io/key"
 	"gioui.org/io/pointer"
 	"gioui.org/layout"
 	"gioui.org/op"
@@ -27,6 +28,7 @@ import (
 // goroutine; the busiest drawnMost endpoints are drawn and the rest counted in a note.
 type Graph struct {
 	wake   func()        // asks for a frame; the layout and the counting goroutines call it
+	s      *shared       // the selection a click changes and the highlight shows; nil in some tests
 	worker *layoutWorker // started on the first frame; nil after stop
 	still  *forceLayout  // tests only: counting and layout run on the frame goroutine, settled
 
@@ -59,11 +61,14 @@ type Graph struct {
 	size     image.Point
 	dp       float32 // pixels per dp, last frame
 
-	shownN   int // endpoints shown this frame: the busiest of drawn that the zoom has room for
-	dragging bool
-	last     f32.Point
-	hovering bool
-	hover    f32.Point
+	shownN    int // endpoints shown this frame: the busiest of drawn that the zoom has room for
+	dragging  bool
+	last      f32.Point
+	hovering  bool
+	hover     f32.Point
+	pressAt   f32.Point // where the button went down: a release near it is a click
+	pressMods key.Modifiers
+	moved     bool
 
 	// scratch, reused every frame
 	gen       uint32      // this frame's number: marks visGen and active
@@ -81,6 +86,7 @@ type Graph struct {
 	ctrs      []f32.Point
 	rads      []float32
 	labels    []image.Rectangle // placed this frame: the legend, the note, subnet names, then address labels
+	subLabels []subnetLabel     // subnet names placed this frame, for a click to select their endpoints
 	subN      []int32           // by subnet: endpoints shown this frame
 	subMin    []f32.Point       // by subnet: its shaded area's bounds
 	subMax    []f32.Point
@@ -601,13 +607,20 @@ func (g *Graph) events(gtx layout.Context) {
 		case pointer.Press:
 			if e.Buttons.Contain(pointer.ButtonPrimary) {
 				g.dragging, g.last, g.hovering = true, e.Position, false
+				g.pressAt, g.pressMods, g.moved = e.Position, e.Modifiers, false
 			}
 		case pointer.Drag:
 			if g.dragging && g.hasView {
 				g.centre = g.centre.Sub(e.Position.Sub(g.last).Mul(1 / g.scale))
 				g.last, g.manual = e.Position, true
 			}
+			if d := e.Position.Sub(g.pressAt); d.X*d.X+d.Y*d.Y > 36*g.dp*g.dp {
+				g.moved = true // 6 dp: a drag, as for a tab (D40)
+			}
 		case pointer.Release, pointer.Cancel:
+			if g.dragging && e.Kind == pointer.Release && !g.moved {
+				g.click(e.Position, g.pressMods)
+			}
 			g.dragging = false
 			g.hovering, g.hover = e.Kind == pointer.Release, e.Position
 		case pointer.Move:
@@ -769,6 +782,7 @@ func (g *Graph) Layout(gtx layout.Context, th *Theme, c *engine.Capture, win eng
 		lines(gtx.Ops, segs, tierWidth[i]*dp, col)
 	}
 	lines(gtx.Ops, g.segActive, 1.6*dp, th.EdgeActive)
+	g.highlightEdges(gtx, th)
 
 	// Halos shrink with the room between nodes and fade as they cover more of the pane (D84).
 	haloR := min(2.6*pulseRadius*dp, max(1.3*pulseRadius*dp, look.haloRoom*look.minSep*g.scale))
@@ -793,6 +807,7 @@ func (g *Graph) Layout(gtx layout.Context, th *Theme, c *engine.Capture, win eng
 		}
 	}
 	dots(gtx.Ops, g.ctrs, g.rads, th.NodeStroke)
+	g.highlightNodes(gtx, th)
 	for i := range g.rads {
 		g.rads[i] = max(g.rads[i]-min(1.5*dp, g.rads[i]/3), 0)
 	}
@@ -811,40 +826,67 @@ func (g *Graph) Layout(gtx layout.Context, th *Theme, c *engine.Capture, win eng
 	return layout.Dimensions{Size: size}
 }
 
+// highlightEdges draws the edges of selected conversations in the warm accent, wider, and those
+// carrying selected packets lightly (D89(3)).
+func (g *Graph) highlightEdges(gtx layout.Context, th *Theme) {
+	if g.s == nil || g.s.sel.count() == 0 {
+		return
+	}
+	var sel, lit []f32.Point
+	for _, ci := range g.edges {
+		cv := g.convs[ci]
+		if !g.visible(cv.A) || !g.visible(cv.B) {
+			continue
+		}
+		switch g.s.strength(selConversations, uint32(ci)) {
+		case selected:
+			sel = append(sel, g.scr[cv.A], g.scr[cv.B])
+		case carriesSelected:
+			lit = append(lit, g.scr[cv.A], g.scr[cv.B])
+		}
+	}
+	dp := gtx.Metric.PxPerDp
+	lines(gtx.Ops, lit, 1.6*dp, withAlpha(th.Playhead, 0x90))
+	lines(gtx.Ops, sel, 2.8*dp, th.Playhead)
+}
+
+// highlightNodes rings selected endpoints in the warm accent with a thicker ring, and those
+// carrying selected packets lightly (D89(3)), over the rings in g.ctrs and g.rads.
+func (g *Graph) highlightNodes(gtx layout.Context, th *Theme) {
+	if g.s == nil || g.s.sel.count() == 0 {
+		return
+	}
+	dp := gtx.Metric.PxPerDp
+	var selC, litC []f32.Point
+	var selR, litR []float32
+	for _, id := range g.drawn {
+		if !g.visible(engine.EndpointID(id)) {
+			continue
+		}
+		switch g.s.strength(selEndpoints, uint32(id)) {
+		case selected:
+			selC, selR = append(selC, g.scr[id]), append(selR, g.radius[id]+1.5*dp)
+		case carriesSelected:
+			litC, litR = append(litC, g.scr[id]), append(litR, g.radius[id])
+		}
+	}
+	dots(gtx.Ops, litC, litR, withAlpha(th.Playhead, 0xb0))
+	dots(gtx.Ops, selC, selR, th.Playhead)
+}
+
 // hovered highlights the endpoint or conversation under the pointer and returns its tooltip.
 func (g *Graph) hovered(gtx layout.Context, th *Theme) []string {
 	if !g.hovering || g.dragging {
 		return nil
 	}
 	dp := gtx.Metric.PxPerDp
-	best, bestD := int32(-1), float32(math.MaxFloat32)
-	for _, id := range g.drawn {
-		if !g.visible(engine.EndpointID(id)) {
-			continue
-		}
-		d := g.scr[id].Sub(g.hover)
-		dd := d.X*d.X + d.Y*d.Y
-		r := g.radius[id] + 3*dp
-		if dd <= r*r && dd < bestD {
-			best, bestD = id, dd
-		}
-	}
-	if best >= 0 {
+	if best := g.nodeAt(g.hover); best >= 0 {
 		c, r := g.scr[best], g.radius[best]+2*dp
 		dots(gtx.Ops, []f32.Point{c}, []float32{r}, th.Playhead)
 		dots(gtx.Ops, []f32.Point{c}, []float32{r - 2*dp}, th.Node)
 		return []string{g.eps[best].Addr.String(), totals(g.epPackets[best], g.epBytes[best])}
 	}
-	edge, edgeD := -1, 4*dp
-	for i, ci := range g.edges {
-		cv := g.convs[ci]
-		if !g.visible(cv.A) || !g.visible(cv.B) {
-			continue
-		}
-		if d := segDist(g.hover, g.scr[cv.A], g.scr[cv.B]); d < edgeD {
-			edge, edgeD = i, d
-		}
-	}
+	edge := g.edgeAt(g.hover)
 	if edge < 0 {
 		return nil
 	}
@@ -852,6 +894,102 @@ func (g *Graph) hovered(gtx layout.Context, th *Theme) []string {
 	cv := g.convs[ci]
 	lines(gtx.Ops, []f32.Point{g.scr[cv.A], g.scr[cv.B]}, 2.5*dp, th.Playhead)
 	return []string{g.eps[cv.A].Addr.String() + " ↔ " + g.eps[cv.B].Addr.String(), totals(g.convPacks[ci], g.convBytes[ci])}
+}
+
+// nodeAt is the endpoint drawn at p (within 3 dp of its disc), the nearest if several; −1 if none.
+// Positions are the last frame's.
+func (g *Graph) nodeAt(p f32.Point) int32 {
+	best, bestD := int32(-1), float32(math.MaxFloat32)
+	for _, id := range g.drawn {
+		if !g.visible(engine.EndpointID(id)) {
+			continue
+		}
+		d := g.scr[id].Sub(p)
+		dd := d.X*d.X + d.Y*d.Y
+		r := g.radius[id] + 3*g.dp
+		if dd <= r*r && dd < bestD {
+			best, bestD = id, dd
+		}
+	}
+	return best
+}
+
+// edgeAt is the index in edges of the edge drawn within 4 dp of p, the nearest; −1 if none.
+func (g *Graph) edgeAt(p f32.Point) int {
+	edge, edgeD := -1, 4*g.dp
+	for i, ci := range g.edges {
+		cv := g.convs[ci]
+		if !g.visible(cv.A) || !g.visible(cv.B) {
+			continue
+		}
+		if d := segDist(p, g.scr[cv.A], g.scr[cv.B]); d < edgeD {
+			edge, edgeD = i, d
+		}
+	}
+	return edge
+}
+
+// subnetLabel is a subnet's name as placed on screen.
+type subnetLabel struct {
+	r   image.Rectangle
+	grp int32
+}
+
+// click selects what is under p (P5, D89(1)): a subnet's name selects its endpoints, a node its
+// endpoint, an edge its conversation; Ctrl adds or removes; a click on empty space clears.
+func (g *Graph) click(p f32.Point, mods key.Modifiers) {
+	if g.s == nil || g.graphData == nil || g.snap == nil {
+		return
+	}
+	add := mods.Contain(key.ModShortcut)
+	pt := p.Round()
+	for _, l := range g.subLabels {
+		if pt.In(l.r) {
+			g.selectSubnet(l.grp, add)
+			return
+		}
+	}
+	pick := func(k selKind, id uint32) {
+		if add {
+			g.s.toggleSelected(k, id)
+		} else {
+			g.s.selectOnly(k, id)
+		}
+	}
+	if id := g.nodeAt(p); id >= 0 {
+		pick(selEndpoints, uint32(id))
+	} else if e := g.edgeAt(p); e >= 0 {
+		pick(selConversations, uint32(g.edges[e]))
+	} else if !add {
+		g.s.clearSelection()
+	}
+}
+
+// selectSubnet selects every endpoint of the capture in subnet grp, drawn or not (D89(1)); with
+// add, they join the selection, or leave it if all were already selected.
+func (g *Graph) selectSubnet(grp int32, add bool) {
+	pfx, err := netip.ParsePrefix(g.prefix[grp])
+	if err != nil {
+		return
+	}
+	var ids []uint32
+	all := true
+	for _, ep := range g.eps {
+		if pfx.Contains(ep.Addr) {
+			ids = append(ids, uint32(ep.ID))
+			all = all && g.s.sel.has(selEndpoints, uint32(ep.ID))
+		}
+	}
+	switch {
+	case !add:
+		g.s.selectOnly(selEndpoints, ids...)
+	case all:
+		for _, id := range ids {
+			g.s.toggleSelected(selEndpoints, id)
+		}
+	default:
+		g.s.addToSelection(selEndpoints, ids...)
+	}
 }
 
 func segDist(p, a, b f32.Point) float32 {
@@ -1046,6 +1184,7 @@ func (g *Graph) joinSubnet() {
 func (g *Graph) drawSubnetLabels(gtx layout.Context, th *Theme, free func(image.Rectangle) bool) {
 	lg := gtx
 	lg.Constraints = layout.Constraints{Max: g.size}
+	g.subLabels = g.subLabels[:0]
 	for _, grp := range g.subOrder {
 		l := material.Label(th.M, unit.Sp(11), g.prefix[grp])
 		l.Color = th.TextMuted
@@ -1062,6 +1201,7 @@ func (g *Graph) drawSubnetLabels(gtx layout.Context, th *Theme, free func(image.
 				continue
 			}
 			g.labels = append(g.labels, box)
+			g.subLabels = append(g.subLabels, subnetLabel{box, grp})
 			off := op.Offset(at).Push(gtx.Ops)
 			text.Add(gtx.Ops)
 			off.Pop()

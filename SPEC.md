@@ -338,6 +338,12 @@ dir       = "src" | "dst"
     packets in the pulse window (the last pulse-travel time up to the playhead, from
     `ProtocolActivity`, exact), hidden endpoints included; a last row, "Subnet", shows the shaded
     area's swatch.
+- **Selection in the Graph** (P5, D89): a click on a node selects its endpoint, on an edge its
+  conversation, on a subnet's name every endpoint of the capture in that subnet, drawn or not;
+  Ctrl+click adds or removes (a subnet: all of it); a click on empty space clears; a press moved
+  6 dp is a drag and pans. Selected endpoints get a thicker ring and selected conversations a
+  wider edge, in the warm accent; endpoints and edges carrying selected packets in the window
+  get a lighter warm ring or edge (D89(3)).
 - **Flows pane in M2** (D89(6), S21, D110): every flow with packets in the window and filter, from
   the shared count, in a table that draws only the rows in view. Columns: protocol, A, B
   (address:port, IPv6 in brackets, the address alone without ports), packets and bytes in the
