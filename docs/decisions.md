@@ -591,13 +591,13 @@ same measure. The legend and the keys stay as D45 set them.
 scrolling the timeline), though not on a Graph zoom (D84) and not while playing; ranking costs a
 window scan (D35's speed, about 9M records/s), so it runs off the frame, after the window settles.
 
-**D37. A `net` prefix with host bits set is an error (provisional (track A), track A, 2026-12-16).**
+**D37. A `net` prefix with host bits set is an error (track A, 2026-12-16; confirmed by the product owner in round M1-5).**
 From M1's input review (#9, F2): `net 10.0.0.1/8` was masked silently to 10.0.0.0/8.
 *Decision:* a CIDR with host bits set, after `net` or bare after `src`/`dst`, is refused at that
 token with "has host bits set: did you mean 10.0.0.0/8?", as tcpdump refuses it. *The price:* a
 user who meant the network retypes it; nothing is matched silently other than what was written.
 
-**D38. A filter holds at most 32 terms (provisional (track A), track A, 2026-12-16).**
+**D38. A filter holds at most 32 terms (track A, 2026-12-16; confirmed by the product owner in round M1-5).**
 From M1's input review (#9, F3): a filter is evaluated twice per flow, so its cost grows with
 its length times the flows; a 4 KB chain of about 1,000 terms costs 20–28 µs per evaluation.
 Measured (spikes/filter-terms): 1 term 5 ns, 2 terms 14 ns, 32 `host` terms 416 ns, 64 terms

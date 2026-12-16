@@ -202,14 +202,14 @@ dir       = "src" | "dst"
 - ADDR is an IPv4 or IPv6 literal, CIDR an address with a prefix length, N a number 0–65535.
   Host names and service names are not accepted (no lookups, D19). A v4-mapped IPv6 address, or a
   v4-mapped prefix of /96 or longer, matches its IPv4 form. A CIDR with host bits set
-  (`10.0.0.1/8`) is an error that suggests the network, as in tcpdump (D37 provisional).
+  (`10.0.0.1/8`) is an error that suggests the network, as in tcpdump (D37).
 - Without `src` or `dst`, `host`, `net`, `port` and `portrange` match either side.
 - `port` and `portrange` match TCP and UDP packets only; `tcp port 80` limits them to one.
   `icmp` matches ICMP and ICMPv6; `ip` IPv4 packets, `ip6` IPv6 packets.
 - No inherited qualifiers: `port 80 or 443` is an error at `443`. No byte offsets, `len` or
   link-layer primitives.
 - An error names the token at fault by its byte offsets (`FilterError`). Expressions are at most
-  4,096 bytes, nest at most 64 deep and hold at most 32 terms (primitives; D38 provisional): a
+  4,096 bytes, nest at most 64 deep and hold at most 32 terms (primitives; D38): a
   filter is evaluated twice per flow, and 32 terms cost about 0.42 µs, so about 2.5 s at the
   3M-flow cap, against 30–85 ms for a filter of one or two terms. The first query on a new
   filtered view waits for that evaluation (#10).
