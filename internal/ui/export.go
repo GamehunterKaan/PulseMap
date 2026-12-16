@@ -60,6 +60,7 @@ const handoffPrefix = "pulsemap-handoff-"
 
 // exportHooks are what tests replace: the dialog, the finder, the launcher and the folder.
 type exportHooks struct {
+	pickOpen       func(owner uintptr) (string, error) // the Open dialog, also replaced in tests
 	pickSave       func(owner uintptr, name string) (string, error)
 	findWireshark  func() (string, []string)
 	startWireshark func(exe, file string) (wait func() error, err error)
@@ -68,6 +69,7 @@ type exportHooks struct {
 
 func defaultExportHooks() exportHooks {
 	return exportHooks{
+		pickOpen:      pickCapture,
 		pickSave:      pickSave,
 		findWireshark: findWireshark,
 		startWireshark: func(exe, file string) (func() error, error) {

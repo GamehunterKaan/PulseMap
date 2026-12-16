@@ -15,7 +15,7 @@ import (
 // speed, the clock, the capture's status, indexing progress and cancel. It is not a pane, so
 // closing the Timeline never takes playback away.
 type bar struct {
-	commands, open, play, slower, faster, cancel widget.Clickable
+	commands, open, play, slower, faster, cancel, cancelOpen widget.Clickable
 
 	countedAt                int64 // Stats().IP when the tables below were counted
 	endpoints, conversations int
@@ -42,6 +42,9 @@ func (b *bar) Layout(gtx layout.Context, th *Theme, v *View) int {
 	}
 	for b.cancel.Clicked(gtx) {
 		v.cancelIndexing()
+	}
+	for b.cancelOpen.Clicked(gtx) {
+		v.cancelOpening()
 	}
 
 	h := gtx.Dp(barDp)
@@ -91,7 +94,7 @@ func (b *bar) Layout(gtx layout.Context, th *Theme, v *View) int {
 	status, role := v.status()
 	children := []layout.FlexChild{
 		button(&b.commands, "Commands", true),
-		button(&b.open, "Open…", v.opening == ""),
+		button(&b.open, "Open…", !v.choosing),
 		gap,
 		button(&b.play, playLabel, has),
 		button(&b.slower, "−", true),
@@ -145,6 +148,9 @@ func (b *bar) Layout(gtx layout.Context, th *Theme, v *View) int {
 			text(fmt.Sprintf("Indexing %d%%", int(frac*100)), roleMuted),
 			button(&b.cancel, "Cancel", true),
 		)
+	}
+	if v.opening != "" {
+		children = append(children, button(&b.cancelOpen, "Cancel", true)) // beside "Opening x…" (#18, 10b)
 	}
 	layout.Inset{Left: unit.Dp(8), Right: unit.Dp(4)}.Layout(bg, func(gtx layout.Context) layout.Dimensions {
 		// W centres the row vertically and lets each control take its own height.

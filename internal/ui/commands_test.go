@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"gioui.org/io/key"
+
+	"github.com/GamehunterKaan/PulseMap/internal/engine"
 )
 
 // press queues a key press and release and draws the frames that handle them.
@@ -165,4 +167,58 @@ func TestCancelKeepsIndexed(t *testing.T) {
 	if span := h.v.capture.Span(); span.End <= span.Start || len(h.v.capture.Endpoints()) == 0 {
 		t.Fatal("a cancelled capture stopped answering")
 	}
+}
+
+// An open that never returns (a pipe, a stalled share) doesn't lock the window (#18, 10b): Ctrl+O
+// opens another in its place, "Cancel opening" gives up on it, and its late result is dropped
+// and its capture closed.
+func TestStuckOpen(t *testing.T) {
+	h := newHarness(t, DarkPalette, "../../testdata/small.pcap", image.Pt(800, 500), 0.5)
+	h.v.hooks.pickOpen = func(uintptr) (string, error) { return "../../testdata/small.pcapng", nil }
+	stuck := func() int { // what openAsync leaves while its goroutine is blocked
+		h.v.opening, h.v.openGen = "pipe", h.v.openGen+1
+		return h.v.openGen
+	}
+	late := func(gen int) *engine.Capture {
+		c, err := engine.Open("../../testdata/small.pcap")
+		if err != nil {
+			t.Fatal(err)
+		}
+		h.v.opened <- openResult{gen: gen, path: "pipe", c: c}
+		h.frame()
+		return c
+	}
+	closed := func(c *engine.Capture) {
+		t.Helper()
+		for deadline := time.Now().Add(5 * time.Second); len(c.Endpoints()) != 0; time.Sleep(time.Millisecond) {
+			if time.Now().After(deadline) {
+				t.Fatal("a dropped open's capture was never closed")
+			}
+		}
+	}
+
+	g := stuck()
+	h.press("O", key.ModShortcut)
+	for deadline := time.Now().Add(5 * time.Second); h.v.name != "small.pcapng"; time.Sleep(time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("Ctrl+O was refused while an open was stuck")
+		}
+		h.frame()
+	}
+	c := late(g)
+	if h.v.name != "small.pcapng" || h.v.capture == c || h.v.opening != "" {
+		t.Fatalf("the late open replaced the newer one: %q", h.v.name)
+	}
+	closed(c)
+
+	g = stuck()
+	h.run("Cancel opening")
+	if s, _ := h.v.status(); strings.HasPrefix(s, "Opening") {
+		t.Fatalf("still %q", s)
+	}
+	c = late(g)
+	if h.v.capture == c {
+		t.Fatal("a cancelled open's result was used")
+	}
+	closed(c)
 }

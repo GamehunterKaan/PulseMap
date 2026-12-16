@@ -122,6 +122,7 @@ type View struct {
 	// Opening runs off the frame (D62); the result arrives here and wake redraws the window.
 	opened   chan openResult
 	opening  string // base name of the file being opened, if any
+	openGen  int    // counts opens; only the latest one's result is used
 	choosing bool   // the file dialog is up
 	picked   chan pickResult
 	owner    uintptr // the window handle, for the file dialog's owner
@@ -149,6 +150,7 @@ type pickResult struct {
 }
 
 type openResult struct {
+	gen  int // which open it answers: one replaced or cancelled since is dropped
 	path string
 	c    *engine.Capture
 	err  error
@@ -168,7 +170,9 @@ func NewView(th *Theme) *View {
 // Open replaces the current capture, waiting for the open. Tests use it; the window uses
 // openAsync.
 func (v *View) Open(path string) error {
+	v.openGen++
 	r := v.openCapture(path)
+	r.gen = v.openGen
 	v.opened <- r
 	v.receive()
 	return r.err
@@ -177,10 +181,23 @@ func (v *View) Open(path string) error {
 // openAsync opens path on another goroutine, so a slow disk never stalls a frame (D62).
 func (v *View) openAsync(path string) {
 	v.opening = filepath.Base(path)
+	v.openGen++
+	gen := v.openGen
 	go func() {
-		v.opened <- v.openCapture(path)
+		r := v.openCapture(path)
+		r.gen = gen
+		v.opened <- r
 		v.redraw()
 	}()
+}
+
+// cancelOpening gives up on an open that hasn't returned, such as one stuck on a pipe or a
+// stalled share (#18, 10b): its result, whenever it comes, is dropped and its capture closed.
+func (v *View) cancelOpening() {
+	if v.opening != "" {
+		v.openGen++
+		v.opening = ""
+	}
 }
 
 func (v *View) redraw() {
@@ -203,6 +220,12 @@ func (v *View) receive() {
 	}
 	select {
 	case r := <-v.opened:
+		if r.gen != v.openGen { // replaced or cancelled meanwhile
+			if r.c != nil {
+				go r.c.Close()
+			}
+			break
+		}
 		v.opening = ""
 		if r.err != nil {
 			v.message = "Couldn't open " + filepath.Base(r.path) + ": " + r.err.Error()
@@ -393,13 +416,13 @@ func (v *View) Close() {
 
 // chooseCapture shows the file dialog off the frame and opens what the user picks (D59).
 func (v *View) chooseCapture() {
-	if v.opening != "" || v.choosing {
+	if v.choosing { // an open still under way is replaced by the new one
 		return
 	}
 	v.choosing = true
-	owner := v.owner
+	owner, pick := v.owner, v.hooks.pickOpen
 	go func() {
-		path, err := pickCapture(owner)
+		path, err := pick(owner)
 		v.picked <- pickResult{path, err}
 		v.redraw()
 	}()

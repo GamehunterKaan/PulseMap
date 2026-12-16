@@ -286,7 +286,10 @@ dir       = "src" | "dst"
   keeping entries in use, and the bar says it was cleared (§4).
 - **Open capture** (D59): Ctrl+O, the Windows file dialog (`GetOpenFileNameW` through `syscall`,
   owned by the main window). The dialog and `Open` both run off the frame (D62); a capture that
-  fails to open leaves the current one and says why in the bar. Captures open through the index
+  fails to open leaves the current one and says why in the bar. While "Opening x…" shows, a
+  Cancel beside it ("Cancel opening") gives up on the open, and Ctrl+O may open another in its
+  place; the abandoned open's result is dropped and its capture closed when it comes (an open
+  stuck on a stalled share, #18). Captures open through the index
   cache (§4, #11); if its folder can't be created or used, the capture opens uncached and the bar
   adds "opened without the index cache" and why.
 - **Docking** (D40): tabs show a × to close; a press moved 6 dp starts a drag; the outer quarter of
