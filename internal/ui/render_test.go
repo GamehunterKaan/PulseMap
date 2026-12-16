@@ -275,6 +275,7 @@ func readPNG(t *testing.T, path string) *image.RGBA {
 func TestRenderDefaultLayout(t *testing.T) {
 	for _, p := range palettes {
 		t.Run(p.Name, func(t *testing.T) {
+			utcClock(t) // Details shows clock times
 			h := newHarness(t, p, "../../testdata/small.pcap", image.Pt(1280, 800), 0.5)
 			h.v.dock = newDock()
 			h.frame()

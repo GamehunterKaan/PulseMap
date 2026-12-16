@@ -276,7 +276,21 @@ dir       = "src" | "dst"
     focused). Playing past the window's end pages it forward by its width; a seek outside moves
     it to contain the playhead; while it is the whole capture it grows with indexing.
   - **Flows**: a sortable table of flows.
-  - **Details**: whatever is selected.
+  - **Details** (D121(3), D89(4)): a summary of the selection in the window and filter, with no
+    packets (D6). With nothing selected: the capture (file, size, first packet's clock time,
+    packets and frames, what wasn't indexed, table counts) and what is shown (the window's ends as
+    offsets and clock times, the filter, the traffic). One endpoint: address, subnet, traffic and its
+    ten busiest conversations; one conversation: both ends, traffic, protocols and its ten busiest
+    flows; one flow: protocol, ends and conversation, traffic. Several: how many, their traffic (a
+    conversation between two selected endpoints counted once), how many have no packets in the
+    window and filter, and the ten busiest. Listed ends, conversations and flows are items: a click
+    or Enter selects one, Ctrl+click or Ctrl+Enter adds or removes it, ↑ ↓ move between them, Ctrl+C
+    copies the pane as text. Traffic per direction and first and last seen join when the engine
+    gives them (D124).
+- **Times** (D121(1)): the bar and the Timeline's axis show offsets since the first packet
+  (m:ss.mmm, h:mm:ss past an hour); Details and hover text show the offset and the clock time in
+  local time with its UTC offset ("0:12.345 · 14:02:23.801 +03:00"; a date where a moment stands
+  alone). No setting.
 - **Selection and filter** are shared by every pane. Each pane kind registers its drawing and
   commands from its own file (the pane seam, D88); the window, filter, selection and one count of
   the window's flows, conversations and endpoints, made off the frame once the window has been

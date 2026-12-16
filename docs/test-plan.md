@@ -128,6 +128,9 @@ Venue in bold is where the test *must* pass; others are optional confirmations.
 | By hand: `pulsemap.exe net-large.pcapng --at 0:30 --filter "udp"` after "Clear index cache": the playhead lands at 0:30 once indexing reaches it, UDP only; `--filter "udp and hots 1.2.3.4"` opens with the error shown | D120, D123 | **HW** |
 | Default layout and reopening: D121's default; a reopened pane joins an open default stack-mate, or takes its default side and share (the Timeline the bottom, Details the right); a saved layout lacking panes gets them the same way (`TestDockDefault`, `TestDockCloseAndReopen`, `TestLayoutSanitized`) | D121 | **LOCAL**; CI |
 | Headless render check, dark and light: the default layout with a capture at 1280×800 (`TestRenderDefaultLayout`); the other window checks keep M1's two stacks | D121 | **LOCAL**, **CI** |
+| Details: with nothing selected the capture (file, start as a clock time, counts) and what is shown (window as offsets and clock times, filter, traffic); one endpoint's address, subnet, traffic and ten busiest conversations, most first; a click on one selects it and shows its protocols and busiest flows; ↓ and Enter select an item, Ctrl+C copies the pane; one flow's protocol, ends and conversation; several endpoints count a conversation between two of them once, and say how many the filter or window hide; a selection outrunning the tables shows the capture; clock times in a fixed zone (`TestDetails*`, `TestTimeText`) | D121(1)(3), D89(4) | **LOCAL**; CI |
+| Headless render check, dark and light: Details with the busiest endpoint selected, in the default layout (`TestRenderDetails`) | D121(3), D16 | **LOCAL**, **CI** |
+| By hand: Details on net-large while it indexes and after: nothing selected, an endpoint picked in the Graph, a conversation and a flow picked from Details, several flows from the Flows pane, a filter hiding some; ↑ ↓ Enter and Ctrl+C | D121(3) | **HW** |
 
 ### M2 track C: panes
 
