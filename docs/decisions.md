@@ -939,7 +939,11 @@ members sit in a ring, not where the force layout would put them.
 
 **D144. IPv6 folds in more steps (the product owner, 2026-12-16).**
 Round M2-8: IPv6 folded from /64 straight to addresses, so a /64 with more than 500 active
-addresses could never open, by zoom or by D142's Unfold. *Decision:* IPv6 folds on /32, /48, /64,
-/80, /96 and /112, then addresses, as IPv4 folds byte by byte, so any node can be opened a step at
-a time. *The price:* deeper IPv6 trees; more steps to reach an address.
+addresses could never open, by zoom or by D142's Unfold. *Decision:* IPv6 folds byte by byte below /32 (/32, /40, /48, /56, /64, /72 … /120), then addresses, as
+IPv4 folds byte by byte, so no step makes more than 256 nodes and any node can be opened a step at
+a time. *Amended the same day (main session, within the decision's intent):* the round's wording listed
+/80, /96 and /112, which track A found doesn't do it: a 16-bit step can make up to 65,536 nodes, so a
+/64 of 600 random interface IDs still never opened. A node is named by the narrowest boundary its
+endpoints share, which hides the empty steps. *The price:* deeper IPv6 trees; up to twelve steps from
+a /32 to an address.
 

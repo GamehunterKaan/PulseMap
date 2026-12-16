@@ -367,7 +367,7 @@ dir       = "src" | "dst"
   3.5 dp) with a halo that quietens as the view gets denser (D84); a legend. In detail:
   - The tables are counted off the frame, at most twice a second while indexing. Every endpoint
     with packets in the view is inside exactly one drawn node (D140): its own, or a folded
-    subnet's. Subnets fold on byte boundaries (/8, /16, /24; IPv6 /32, /48, /64), each named by
+    subnet's. Subnets fold on byte boundaries (/8, /16, /24; IPv6 every byte from /32 to /120, D144), each named by
     the narrowest boundary its endpoints share, so every unfold splits a node; the busiest node,
     by packets sent and received in the window, unfolds first (D85; ranked off the frame once the
     window settles). At most 500 nodes are drawn (N, D44, spike S13: the GPU's ceiling), and the
@@ -648,7 +648,7 @@ zoom and scroll, so the window can be narrower than the capture; subnet folding 
   the narrowest byte boundary its endpoints share, so every unfold splits a node.
   Double-click or "Unfold" opens a chosen folded node; "Fold" closes it (D142).
   Zooming in unfolds the busiest nodes on screen, and nodes leaving the view fold back (D143);
-  IPv6 folds on /32, /48, /64, /80, /96 and /112 (D144).
+  IPv6 folds byte by byte below /32, /40 … /120 (D144).
 - Right-click menus (D141): on everything selectable, listing the commands that apply to the item
   plus Copy; right-clicking an unselected item selects it first; Shift+F10 or the Menu key opens it
   from the keyboard; "Exclude from filter" appends `and not …` for the selection.
