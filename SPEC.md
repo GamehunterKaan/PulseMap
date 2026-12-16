@@ -561,6 +561,9 @@ zoom and scroll, so the window can be narrower than the capture; subnet folding 
   `--at` (D123); first and last seen per flow (D124).
 - Timeline zoom (D125): the activity shows the window, a strip above shows the whole capture; the
   wheel zooms, Shift+wheel scrolls, drag seeks; zoom keys follow focus; playing pages the window.
+- Matrix and Lanes (D126): the Matrix shows the busiest endpoints that fit, by subnet then address,
+  rows send and columns receive, a log-sized square per cell; Lanes' scale is linear and shared by
+  default, per lane or log on the user's choice, kept in settings.
 
 ### M3: v1.0 release
 Logs and crash dialog, opt-in update check, MSI and winget, release workflow on a version tag,

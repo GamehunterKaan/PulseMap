@@ -811,3 +811,17 @@ as each end's address and port in both directions, so the filter matches that fl
 shorter `host A and host B and tcp port X and tcp port Y` (4 terms) would also match the flow with
 the ports swapped. *The price:* at most 4 flows fit D38's 32 terms. The reason it can't is shown
 under the filter field for six seconds or until the field is edited.
+
+**D126. The Matrix and Lanes (the product owner, 2026-12-16).**
+Round M2-5, after S25's rendered variants (`PulseMap-notes/s25`, 263a207).
+*Decision:* (1) the Matrix shows the busiest endpoints in the window that fit, ordered by subnet
+then address so subnets form blocks, with "+k more"; (2) rows send, columns receive; (3) a cell is
+a square sized by packets on a log scale in one colour ramp, exact numbers on hover; a cell needs
+14 dp for readable labels. (4) Lanes' scale is the user's to change: one linear scale for all lanes
+by default, or a scale per lane, or one log scale for all lanes. The choice is made in the pane
+(a control on its caption line) and by command, and is kept in `settings.json` (the main session's
+reading of "allow user to change it, a by default"). A lane draws A→B above the midline and B→A
+below, with ↑ ↓ packet counts; 500 lanes at most, scrolled.
+*The price:* the Matrix shows 27 of net-medium's 501 endpoints, and uses about 40 % of the main
+stack's width; under the default scale quiet lanes shrink to 1 px ticks; one more setting.
+
