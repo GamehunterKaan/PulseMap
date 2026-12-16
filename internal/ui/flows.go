@@ -392,3 +392,24 @@ func (p *Flows) commands() []command {
 	}
 	return cmds
 }
+
+// menuAt is the item at pt for a right-click menu (D141): the row's flow.
+func (p *Flows) menuAt(pt image.Point) (menuItem, bool) { return p.menuRow(p.t.rowAt(pt)) }
+
+// menuFocused is the cursor row's flow, with the menu below the row.
+func (p *Flows) menuFocused() (menuItem, image.Point, bool) {
+	t := &p.t
+	if t.cursor < t.top || t.cursor >= t.top+t.shown {
+		return menuItem{}, image.Point{}, false
+	}
+	it, ok := p.menuRow(t.cursor)
+	return it, image.Pt(0, t.hh+(t.cursor-t.top+1)*t.rh), ok
+}
+
+func (p *Flows) menuRow(r int) (menuItem, bool) {
+	if r < 0 || p.shown.totals == nil || r >= len(p.shown.order) {
+		return menuItem{}, false
+	}
+	id := uint32(p.row(r).Flow)
+	return menuItem{kind: selFlows, ids: []uint32{id}, text: itemCopyText(p.s.capture, selFlows, id)}, true
+}

@@ -1708,54 +1708,64 @@ type subnetLabel struct {
 	grp int32
 }
 
-// click selects what is under p (P5, D89(1)): a subnet's name selects its endpoints, a node its
-// endpoint or a folded node its endpoints, an edge its conversation or a summed edge its
-// conversations (D140); Ctrl adds or removes; a click on empty space clears.
+// click selects what is under p (P5, D89(1)): see itemAt. Ctrl adds or removes; a click on empty
+// space clears.
 func (g *Graph) click(p f32.Point, mods key.Modifiers) {
-	if g.s == nil || g.graphData == nil || g.snap == nil || g.cut == nil {
-		return
-	}
 	add := mods.Contain(key.ModShortcut)
-	pt := p.Round()
-	for _, l := range g.subLabels {
-		if pt.In(l.r) {
-			g.selectSubnet(l.grp, add)
-			return
-		}
-	}
-	c := g.cut
-	if n := g.nodeAt(p); n >= 0 {
-		var ids []uint32
-		for _, id := range c.nodes[n].members {
-			ids = append(ids, uint32(id))
-		}
-		g.selectAll(selEndpoints, ids, add)
-	} else if e := g.edgeAt(p); e >= 0 {
-		var ids []uint32
-		for ci, ce := range c.convEdge {
-			if ce == int32(e) {
-				ids = append(ids, uint32(ci))
-			}
-		}
-		g.selectAll(selConversations, ids, add)
-	} else if !add {
+	if it, ok := g.itemAt(p); ok {
+		g.selectAll(it.kind, it.ids, add)
+	} else if !add && g.s != nil {
 		g.s.clearSelection()
 	}
 }
 
-// selectSubnet selects every endpoint of the capture in subnet grp, drawn or not (D89(1)).
-func (g *Graph) selectSubnet(grp int32, add bool) {
-	pfx, err := netip.ParsePrefix(g.cut.prefix[grp])
-	if err != nil {
-		return
+// itemAt is what is under p, as the last frame drew it: a subnet's name its endpoints, drawn or
+// not; a node its endpoint, or a folded node its endpoints; an edge its conversation, or a summed
+// edge its conversations (D140). Its text is what a menu's Copy gives (D141).
+func (g *Graph) itemAt(p f32.Point) (menuItem, bool) {
+	if g.s == nil || g.graphData == nil || g.snap == nil || g.cut == nil {
+		return menuItem{}, false
 	}
-	var ids []uint32
-	for _, ep := range g.eps {
-		if pfx.Contains(ep.Addr) {
-			ids = append(ids, uint32(ep.ID))
+	c, pt := g.cut, p.Round()
+	for _, l := range g.subLabels {
+		if !pt.In(l.r) {
+			continue
 		}
+		pfx, err := netip.ParsePrefix(c.prefix[l.grp])
+		if err != nil {
+			return menuItem{}, false
+		}
+		it := menuItem{kind: selEndpoints, text: pfx.String()}
+		for _, ep := range g.eps {
+			if pfx.Contains(ep.Addr) {
+				it.ids = append(it.ids, uint32(ep.ID))
+			}
+		}
+		return it, true
 	}
-	g.selectAll(selEndpoints, ids, add)
+	if n := g.nodeAt(p); n >= 0 {
+		it := menuItem{kind: selEndpoints, text: c.nodes[n].prefix.String()}
+		for _, id := range c.nodes[n].members {
+			it.ids = append(it.ids, uint32(id))
+		}
+		if len(it.ids) == 1 {
+			it.text = itemCopyText(g.s.capture, selEndpoints, it.ids[0])
+		}
+		return it, true
+	}
+	if e := g.edgeAt(p); e >= 0 {
+		it := menuItem{kind: selConversations, text: c.name[c.edges[e].a] + " ↔ " + c.name[c.edges[e].b]}
+		for ci, ce := range c.convEdge {
+			if ce == int32(e) {
+				it.ids = append(it.ids, uint32(ci))
+			}
+		}
+		if len(it.ids) == 1 {
+			it.text = itemCopyText(g.s.capture, selConversations, it.ids[0])
+		}
+		return it, true
+	}
+	return menuItem{}, false
 }
 
 // selectAll selects ids; with add, they join the selection, or leave it if all were already

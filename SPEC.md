@@ -291,7 +291,11 @@ dir       = "src" | "dst"
   a flow's protocol and its ends with their ports. Shift+F10 ("Open menu") and the Menu key open
   it for the focused pane's keyboard item, below its line; ↑ ↓ choose, Enter runs, Escape or a
   press outside closes it, and the window's shortcuts wait while it is open. A pane joins by
-  naming the item at a point and its keyboard item (`menuer`, pane.go's seam). In the filter
+  naming the item at a point and its keyboard item (`menuer`, pane.go's seam). The items are what
+  a click selects: in the Graph a node (a folded one's Copy gives its prefix, and its menu offers
+  Unfold or Fold), a summed edge (its conversations; Copy gives the two names) and a subnet's
+  name (its endpoints; Copy gives the prefix); in the Matrix a cell and a label; a lane; a Flows
+  row. The Graph has no keyboard item, so Shift+F10 opens nothing there. In the filter
   field the menu is Cut, Copy and Paste, Cut and Copy only with text selected; Shift+F10 there
   opens it under the field.
 - **Command list** (D42): Ctrl+Shift+P lists every available action with its shortcut; a button

@@ -532,3 +532,29 @@ func fillRGBA(img *image.RGBA, r image.Rectangle, c color.RGBA) {
 		}
 	}
 }
+
+// menuAt is the item at pt for a right-click menu (D141): the lane's conversation.
+func (p *Lanes) menuAt(pt image.Point) (menuItem, bool) {
+	if p.data == nil {
+		return menuItem{}, false
+	}
+	lane, _ := p.laneAt(p.data, pt)
+	return p.menuLane(lane)
+}
+
+// menuFocused is the lane cursor's conversation, with the menu below the lane.
+func (p *Lanes) menuFocused() (menuItem, image.Point, bool) {
+	if p.cur < p.top || p.cur >= p.top+p.shownN {
+		return menuItem{}, image.Point{}, false
+	}
+	it, ok := p.menuLane(p.cur)
+	return it, image.Pt(0, p.plot.Min.Y+(p.cur-p.top+1)*p.laneH), ok
+}
+
+func (p *Lanes) menuLane(lane int) (menuItem, bool) {
+	if p.data == nil || lane < 0 || lane >= len(p.data.lanes) {
+		return menuItem{}, false
+	}
+	id := uint32(p.data.lanes[lane].Conv)
+	return menuItem{kind: selConversations, ids: []uint32{id}, text: itemCopyText(p.s.capture, selConversations, id)}, true
+}

@@ -1,6 +1,8 @@
 package ui
 
 import (
+	"image"
+
 	"gioui.org/io/key"
 	"gioui.org/layout"
 )
@@ -33,6 +35,14 @@ func (p graphPane) reset() {
 
 func (p graphPane) stop() { p.v.graph.stop() }
 
+// menuAt is the item at pt for a right-click menu (D141): see Graph.itemAt.
+func (p graphPane) menuAt(pt image.Point) (menuItem, bool) { return p.v.graph.itemAt(layout.FPt(pt)) }
+
+// menuFocused: the Graph has no keyboard cursor, so Shift+F10 opens no menu on it.
+func (p graphPane) menuFocused() (menuItem, image.Point, bool) {
+	return menuItem{}, image.Point{}, false
+}
+
 func (p graphPane) commands() []command {
 	g := &p.v.graph
 	ctrl := key.ModShortcut
@@ -47,7 +57,7 @@ func (p graphPane) commands() []command {
 		{title: "Zoom out (Graph)", keys: []key.Filter{{Name: "-", Required: ctrl}}, run: func() { g.zoom(-1) }, focused: true},
 		{title: "Fit to view (Graph)", keys: []key.Filter{{Name: "0", Required: ctrl}}, run: g.fit, focused: true},
 		// A selected folded subnet opens and closes by hand (D142).
-		{title: "Unfold (Graph)", run: func() { g.eachSelected(g.unfold) }, ok: func() bool { return g.eachSelected(g.canUnfold) }},
-		{title: "Fold (Graph)", run: func() { g.eachSelected(g.fold) }, ok: func() bool { return g.eachSelected(g.canFold) }},
+		{title: "Unfold (Graph)", run: func() { g.eachSelected(g.unfold) }, ok: func() bool { return g.eachSelected(g.canUnfold) }, onSelection: true},
+		{title: "Fold (Graph)", run: func() { g.eachSelected(g.fold) }, ok: func() bool { return g.eachSelected(g.canFold) }, onSelection: true},
 	}
 }

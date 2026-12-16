@@ -531,3 +531,40 @@ func (p *Matrix) commands() []command {
 		{title: "Add or remove cell (Matrix)", keys: []key.Filter{{Name: key.NameReturn, Required: ctrl}, {Name: key.NameEnter, Required: ctrl}}, ok: has, focused: true, run: pick(true)},
 	}
 }
+
+// menuAt is the item at pt for a right-click menu (D141): a cell's conversation or a label's
+// endpoint, as a click selects.
+func (p *Matrix) menuAt(pt image.Point) (menuItem, bool) {
+	col, row, ok := p.at(pt)
+	if !ok {
+		return menuItem{}, false
+	}
+	return p.menuCell(col, row)
+}
+
+// menuFocused is the cell cursor's conversation, with the menu below the cell.
+func (p *Matrix) menuFocused() (menuItem, image.Point, bool) {
+	if n := len(p.shown); p.cur.X < 0 || p.cur.Y < 0 || p.cur.X >= n || p.cur.Y >= n {
+		return menuItem{}, image.Point{}, false
+	}
+	it, ok := p.menuCell(p.cur.X, p.cur.Y)
+	return it, p.grid.Min.Add(image.Pt(p.cur.X*p.cs, (p.cur.Y+1)*p.cs)), ok
+}
+
+// menuCell is the item of a cell, or of a row's label (col −1) or a column's (row −1).
+func (p *Matrix) menuCell(col, row int) (menuItem, bool) {
+	k, id := selEndpoints, uint32(0)
+	switch {
+	case col >= 0 && row >= 0:
+		c, has := p.cell(col, row)
+		if !has {
+			return menuItem{}, false
+		}
+		k, id = selConversations, uint32(c.conv)
+	case col < 0:
+		id = uint32(p.shown[row])
+	default:
+		id = uint32(p.shown[col])
+	}
+	return menuItem{kind: k, ids: []uint32{id}, text: itemCopyText(p.s.capture, k, id)}, true
+}

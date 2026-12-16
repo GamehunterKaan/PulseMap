@@ -28,6 +28,8 @@ type table struct {
 	anchor int // where a Shift range starts
 	n      int // rows, as last drawn
 	shown  int // rows that fit, as last drawn
+	hh, rh int // the header's and a row's height, as last drawn
+	colsW  int // the columns' width, as last drawn
 
 	thumb   image.Rectangle // the scroll bar's thumb, as last drawn
 	track   image.Rectangle
@@ -99,6 +101,10 @@ func (t *table) layout(gtx layout.Context, th *Theme, tv tableView) {
 	t.n = tv.n
 	size := gtx.Constraints.Max
 	rh, hh, bw := gtx.Dp(tableRowH), gtx.Dp(tableHeadH), gtx.Dp(tableBarW)
+	t.hh, t.rh, t.colsW = hh, rh, 0
+	for _, c := range t.cols {
+		t.colsW += gtx.Dp(c.width)
+	}
 	t.shown = max((size.Y-hh)/rh, 0)
 	t.clamp()
 
@@ -224,8 +230,7 @@ func (t *table) events(gtx layout.Context, size image.Point, hh, rh int) {
 					t.onHeader(c)
 				}
 			default:
-				r := t.top + (p.Y-hh)/rh
-				if r < t.n && t.colAt(gtx, p.X) >= 0 {
+				if r := t.rowAt(p); r >= 0 {
 					if t.onRow != nil {
 						t.onRow(r, e.Modifiers)
 					}
@@ -324,4 +329,16 @@ func (c *cellText) draw(gtx layout.Context, th *Theme, s string, x, y, w, h int,
 	paint.PaintOp{}.Add(gtx.Ops)
 	cl.Pop()
 	st.Pop()
+}
+
+// rowAt is the row under p, as last drawn; −1 over the header or the scroll bar, below the last
+// row or right of the last column.
+func (t *table) rowAt(p image.Point) int {
+	if t.rh == 0 || p.Y < t.hh || p.X < 0 || p.X >= t.colsW || p.In(t.track) {
+		return -1
+	}
+	if r := t.top + (p.Y-t.hh)/t.rh; r < t.n {
+		return r
+	}
+	return -1
 }
