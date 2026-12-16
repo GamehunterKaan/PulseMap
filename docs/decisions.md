@@ -762,12 +762,16 @@ text size in pixels, so per px/dp), one path per cell; headers and the footer st
 are not coalesced while the scroll bar's thumb is dragged. Cached glyphs match the whole string's
 shaping within half a pixel on the table's text, at 1 and 1.5 px/dp. Measured in the whole window
 (S21b: 1920×1200 px at 1.5 px/dp, bar and Timeline drawn, Flows in the main stack: 23 rows, 5
-columns), a new screen of rows every frame: 6.3–6.5 ms, worst 10.2 ms, on net-large (IPv4); 9.5
-ms, worst 16.3 ms, on an all-IPv6 capture in the quietest pass. While indexing, the rows change
-only when a new count has been sorted, at most twice a second.
+columns), a new screen of rows every frame: 6.3–6.5 ms, worst 10.2 ms, on net-large (IPv4); on an
+all-IPv6 capture first 9.5 ms, worst 16.3 ms, in the one undisturbed pass, then, rerun with D121's
+layout (24 rows), 6.8–8.4 ms, worst 12.8 ms, in three undisturbed passes. While indexing, the rows
+change only when a new count has been sorted, at most twice a second. The cache is bounded because
+every cell is ASCII from addresses, ports, numbers and fixed names; a column showing text taken from
+a capture (names, M3 or later) bounds it then.
 *The price:* a bigger Flows pane drops frames while paging fast: S21's table of 40 rows × 8
 columns of IPv6 took 16–17.5 ms a frame, worst 21 ms, so PageUp/PageDown held or a fast thumb
-drag over IPv6 rows runs below 60 fps once the pane is that large or E2's three columns join.
+drag over IPv6 rows runs below 60 fps once the pane is that large or E2's three columns join;
+S21b's paging case is rerun when they do and this price updated.
 Cells lose kerning (none found on the table's text). Exceeding SPEC's 16.7 ms is the product
 owner's to accept: for the next review round.
 
