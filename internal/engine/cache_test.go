@@ -4,7 +4,9 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
+	"hash/crc32"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"runtime"
@@ -281,6 +283,15 @@ func FuzzReadMeta(f *testing.F) {
 		if err != nil {
 			return
 		}
+		// Fix up each block's CRC as for meta's checksum, so mutated records reach the other
+		// checks and the queries.
+		for ci := range x.chunks {
+			c := &x.chunks[ci]
+			for bi := range c.blocks {
+				from := c.pos + int64(bi)*blockLen*recordSize
+				c.blocks[bi].crc = crc32.Checksum(recs[from:from+c.count(bi)*recordSize], castagnoli)
+			}
+		}
 		x.file = &memBacking{b: recs}
 		sel := &selection{f: flt}
 		for _, v := range []*View{{x: x}, {x: x, sel: sel}} {
@@ -292,7 +303,8 @@ func FuzzReadMeta(f *testing.F) {
 			v.ProtocolActivity(Window{span.Start, span.End / 2})
 			v.ConversationActivity(Window{span.Start, span.End / 2})
 			v.FlowActivity(span)
-			v.Pulses(max(1, (span.End-span.Start)/9), -1, 11)
+			width := max(1, (span.End-span.Start)/9)
+			v.Pulses(width, int(floorDiv(int64(span.Start), int64(width)))-1, 11)
 			v.Packets(span, func(p Packet) bool { return true })
 		}
 	})
@@ -388,6 +400,7 @@ func FuzzCacheOps(f *testing.F) {
 			}
 		}
 		closeAll()
+		defer os.RemoveAll(folder)
 		for i, p := range paths { // the folder recovers: at worst one open finds the damage
 			for try := range 2 {
 				c, err := k1.Open(p)
@@ -596,4 +609,58 @@ func TestMetaTotalsDontWrap(t *testing.T) {
 	if _, err := readMeta(writeMeta(x, key), key, int64(len(recs))); err != nil {
 		t.Errorf("the restored meta is refused: %v", err)
 	}
+}
+
+// A second PulseMap clearing the cache all the time, in its own process, never breaks a capture
+// being opened, indexed, committed or reopened here (#9).
+func TestCacheClearFromAnotherProcess(t *testing.T) {
+	if d := os.Getenv("PULSEMAP_CLEAR_LOOP"); d != "" { // the other process
+		k, _ := OpenCache(d, 1<<30)
+		for end := time.Now().Add(20 * time.Second); time.Now().Before(end); {
+			k.Clear()
+			if _, err := os.Stat(filepath.Join(d, "stop")); err == nil {
+				return
+			}
+		}
+		return
+	}
+	dir := t.TempDir()
+	folder := filepath.Join(dir, "index")
+	k, _ := OpenCache(folder, 1<<30)
+	path := copyCapture(t, dir, "flows.pcapng", "a.pcapng")
+	ref, _ := Open(path)
+	ref.Wait()
+	want := summarise(ref)
+	ref.Close()
+	other := exec.Command(os.Args[0], "-test.run=^TestCacheClearFromAnotherProcess$")
+	other.Env = append(os.Environ(), "PULSEMAP_CLEAR_LOOP="+folder)
+	if err := other.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		os.WriteFile(filepath.Join(folder, "stop"), nil, 0o600)
+		other.Wait()
+	}()
+	time.Sleep(200 * time.Millisecond) // let it start clearing
+	bad, rebuilt := 0, 0
+	for i := range 150 {
+		c, err := k.Open(path)
+		if err != nil {
+			t.Fatalf("open %d: %v", i, err)
+		}
+		c.Wait()
+		if c.entry != nil && i > 0 {
+			rebuilt++ // the other process cleared the entry since the last open
+		}
+		got := summarise(c)
+		if err := c.Progress().Err; err != nil || !reflect.DeepEqual(got, want) {
+			bad++
+			t.Logf("open %d: error %v, same answers %v", i, err, reflect.DeepEqual(got, want))
+		}
+		c.Close()
+	}
+	if bad > 0 || rebuilt == 0 {
+		t.Fatalf("%d of 150 opens broken by a Clear in another process; %d rebuilt (0: it never cleared)", bad, rebuilt)
+	}
+	t.Logf("%d of 150 opens rebuilt after the other process cleared", rebuilt)
 }

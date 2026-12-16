@@ -210,8 +210,9 @@ dir       = "src" | "dst"
   link-layer primitives.
 - An error names the token at fault by its byte offsets (`FilterError`). Expressions are at most
   4,096 bytes, nest at most 64 deep and hold at most 32 terms (primitives; D38 provisional): a
-  filter is evaluated twice per flow, and 32 terms cost about 0.45 µs, so about 3 s at the
-  3M-flow cap.
+  filter is evaluated twice per flow, and 32 terms cost about 0.42 µs, so about 2.5 s at the
+  3M-flow cap, against 30–85 ms for a filter of one or two terms. The first query on a new
+  filtered view waits for that evaluation (#10).
 - **Applying a filter** (D67): it sees a packet's addresses, ports and IP protocol, which are fixed
   per flow and direction, so against the index it is evaluated twice per flow, giving a flow set.
   Every query of the filtered view masks by it. One background pass per filtered view builds the
