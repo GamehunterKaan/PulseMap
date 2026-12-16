@@ -41,6 +41,11 @@ session the same afternoon.
   of CPU a page, about half of it shaping, and the new paths added GPU time. Glyphs from a
   per-character cache passed to `Shaper.Shape` halve the CPU; one cached path per character,
   placed per glyph, removes the CPU but costs 40–100 ms of GPU in thousands of fills (spike S21).
+- **Thousands of small rectangles cost GPU every frame, even unchanged.** Lanes' bars, about 6,700
+  rectangles in one `clip.Outline` path per colour, took a whole window from about 6 ms to 15–16 ms
+  a frame (worst 21), with 1.6 ms of CPU: Gio rasterises the path again each frame. Drawn into an
+  `image.RGBA` when they change and shown as one `paint.ImageOp`, the same frame is back to 5–6 ms
+  while playing (`spikes/s28-lanes-frame`). For many small static shapes, draw an image.
 
 ### Packet libraries
 - **`gopacket/pcap` loads `wpcap.dll` in `init()` and ignores the failure** (read in

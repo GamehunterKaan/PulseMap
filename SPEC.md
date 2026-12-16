@@ -415,6 +415,23 @@ dir       = "src" | "dst"
   selects its conversation and Ctrl+Enter adds or removes it. Selected endpoints' rows and
   columns are tinted and their labels warm with a bar; cells of conversations carrying selected
   packets are warm, lighter (D89(3)).
+- **Lanes pane** (D126(4), S22, S25, S28): the 500 busiest conversations in the window and filter
+  (packets), busiest first, one 34 dp lane each, scrolled by the wheel (three lanes a notch) or
+  the keyboard. A lane is labelled "A ↔ B" with ↑ ↓ packet counts; its bars are packets per bucket
+  across the window (3 dp a bucket), A→B (sent by the conversation's A) above the midline and B→A
+  below; a bucket with packets is at least 1 px; the playhead is a line across the lanes. The
+  scale is the user's, on the caption line or by command: one linear scale for all lanes (the
+  default), a scale per lane, or one log scale for all lanes; the shared scales' peak is over all
+  500 lanes, so it holds while scrolling. The scale is meant to be kept in `settings.json`; it is
+  kept only while the app runs until track B adds the key (#15). The engine scans the window
+  off the frame (`View.Lanes`); a new window or filter cancels a scan, a grown capture lets it
+  finish first, and a new width waits 250 ms still, the old lanes stretched meanwhile. The bars
+  are drawn into an image when they change (S28). Hovering a bucket gives its time (offset and
+  clock, D121(1)) and packets each way; a label, the conversation's totals. A click selects the
+  conversation, Ctrl+click adds or removes; with focus ↑ ↓ and Page Up/Down move a lane cursor,
+  Enter selects and Ctrl+Enter adds or removes. Lanes of selected conversations are tinted with a
+  warm bar and warm bars; lanes carrying selected packets are tinted lighter with lighter warm
+  bars (D89(3)).
 - **Flows pane in M2** (D89(6), S21, D110): every flow with packets in the window and filter, from
   the shared count, in a table that draws only the rows in view. Columns: protocol, A, B
   (address:port, IPv6 in brackets, the address alone without ports), packets and bytes in the

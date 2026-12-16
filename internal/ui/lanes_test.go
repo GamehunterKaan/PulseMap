@@ -1,0 +1,217 @@
+package ui
+
+import (
+	"image"
+	"testing"
+
+	"gioui.org/f32"
+	"gioui.org/io/key"
+	"gioui.org/io/pointer"
+
+	"github.com/GamehunterKaan/PulseMap/internal/engine"
+)
+
+// openLanes opens small.pcap with the Lanes pane in front.
+func openLanes(t *testing.T, pal Palette, size image.Point) (*harness, *Lanes) {
+	t.Helper()
+	h := newHarness(t, pal, "../../testdata/small.pcap", size, 0.5)
+	h.v.dock.Show(PaneLanes)
+	h.frame()
+	h.frame()
+	p := h.v.panes[PaneLanes].(*Lanes)
+	if p.data == nil || p.shownN < 8 {
+		t.Fatalf("lanes not drawn or too few fit (%d)", p.shownN)
+	}
+	return h, p
+}
+
+// lanePoint is the middle of the lane shown at row i, over its bars or its label, in window
+// coordinates.
+func lanePoint(t *testing.T, h *harness, p *Lanes, i int, label bool) f32.Point {
+	t.Helper()
+	r := paneArea(t, h, PaneLanes)
+	x := p.plot.Min.X + p.plot.Dx()/3
+	if label {
+		x = 12
+	}
+	return f32.Pt(float32(r.Min.X+x), float32(r.Min.Y+p.plot.Min.Y+i*p.laneH+p.laneH/2))
+}
+
+// checkLanes checks the lanes are the busiest conversations in the window, busiest first, and
+// that each way's packets add up to what the window's flows sent that way: A→B is what the
+// conversation's A sent.
+func checkLanes(t *testing.T, h *harness, p *Lanes) {
+	t.Helper()
+	d, tot := p.data, h.v.totals()
+	if d.window != h.v.window() || d.totals != tot {
+		t.Fatal("the lanes are not of the window's count")
+	}
+	flows, convs := h.v.capture.Flows(), h.v.capture.Conversations()
+	want := map[engine.ConversationID][2]int64{}
+	for _, fa := range tot.flows {
+		f := flows[fa.Flow]
+		s := want[f.Conv]
+		if f.A == convs[f.Conv].A {
+			s[0], s[1] = s[0]+fa.FromA.Packets, s[1]+fa.FromB.Packets
+		} else {
+			s[0], s[1] = s[0]+fa.FromB.Packets, s[1]+fa.FromA.Packets
+		}
+		want[f.Conv] = s
+	}
+	lopsided := false
+	for i, l := range d.lanes {
+		if d.sums[i] != want[l.Conv] {
+			t.Fatalf("lane %d: A→B, B→A %v, flows say %v", i, d.sums[i], want[l.Conv])
+		}
+		lopsided = lopsided || d.sums[i][0] != d.sums[i][1]
+		if i > 0 {
+			prev, _ := tot.conv(d.lanes[i-1].Conv)
+			c, _ := tot.conv(l.Conv)
+			if prev.Packets < c.Packets {
+				t.Fatal("lanes not busiest first")
+			}
+		}
+	}
+	if !lopsided {
+		t.Fatal("no lopsided lane: swapped directions would pass")
+	}
+	if len(d.lanes) != min(len(tot.convs), lanesMost) || d.all != len(tot.convs) {
+		t.Fatalf("%d lanes of %d conversations", len(d.lanes), len(tot.convs))
+	}
+}
+
+// Lanes shows the busiest conversations, A→B above and B→A below, over the window (D126(4)).
+func TestLanesCounts(t *testing.T) {
+	h, p := openLanes(t, DarkPalette, image.Pt(1000, 900))
+	checkLanes(t, h, p)
+	if want := p.plot.Dx() / laneBucketDp; p.data.n != want {
+		t.Fatalf("%d buckets, want %d for the pane's width", p.data.n, want)
+	}
+	span := h.v.capture.Span()
+	h.v.setWindow(engine.Window{Start: span.Start, End: span.Start + (span.End-span.Start)/2})
+	h.frame()
+	h.frame()
+	checkLanes(t, h, p)
+}
+
+// Lanes follows the filter (D120).
+func TestLanesFollowsFilter(t *testing.T) {
+	h, p := openLanes(t, DarkPalette, image.Pt(1000, 900))
+	f, err := engine.ParseFilter("udp")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.v.setFilter(f)
+	h.waitFilter()
+	h.frame()
+	if p.data.filter != f {
+		t.Fatal("the lanes are not the filter's")
+	}
+	checkLanes(t, h, p)
+}
+
+// The scale is chosen on the caption line or by command, and kept when another capture opens.
+// The busiest bucket of the scale's reach is half a lane high; one packet is at least 1 px.
+func TestLanesScale(t *testing.T) {
+	h, p := openLanes(t, DarkPalette, image.Pt(1000, 900))
+	if p.scale != lanesLinear {
+		t.Fatalf("default scale %q", p.scale)
+	}
+	r := paneArea(t, h, PaneLanes)
+	chip := p.chips[1].Add(r.Min)
+	h.click(f32.Pt(float32(chip.Min.X+chip.Dx()/2), float32(chip.Min.Y+chip.Dy()/2)), 0)
+	if p.scale != lanesLane {
+		t.Fatalf("after a click on the second chip: %q", p.scale)
+	}
+	h.run("Lanes scale: one log scale for all lanes")
+	if p.scale != lanesLog {
+		t.Fatalf("after the command: %q", p.scale)
+	}
+	p.reset()
+	if p.scale != lanesLog {
+		t.Fatal("another capture forgot the scale")
+	}
+	h.frame()
+	d, half := p.data, 14
+	last := len(d.lanes) - 1
+	for _, c := range []struct {
+		scale     string
+		lane      int
+		v         int64
+		want, min int
+	}{
+		{lanesLinear, 0, d.peak, half, 0},
+		{lanesLane, last, d.peaks[last], half, 0},
+		{lanesLog, last, d.peaks[last], 0, 1},
+		{lanesLinear, last, 1, 0, 1},
+		{lanesLane, last, 1, 0, 1},
+		{lanesLog, last, 1, 0, 1},
+	} {
+		p.scale = c.scale
+		got := p.height(d, c.lane, c.v, half)
+		if c.want > 0 && got != c.want || got < c.min {
+			t.Fatalf("%s, lane %d, %d packets: %d px", c.scale, c.lane, c.v, got)
+		}
+	}
+	if p.height(d, last, d.peaks[last], half) > p.height(d, 0, d.peak, half) {
+		t.Fatal("the log scale isn't shared")
+	}
+}
+
+// A click selects the lane's conversation; Ctrl adds or removes. With focus ↑ ↓ move the lane
+// cursor, Page Down scrolls, Enter selects; the wheel scrolls three lanes a notch.
+func TestLanesSelect(t *testing.T) {
+	h, p := openLanes(t, DarkPalette, image.Pt(1000, 900))
+	conv := func(i int) uint32 { return uint32(p.data.lanes[p.top+i].Conv) }
+	h.click(lanePoint(t, h, p, 1, false), 0)
+	if h.v.sel.kind != selConversations || h.v.sel.count() != 1 || !h.v.sel.has(selConversations, conv(1)) {
+		t.Fatalf("click on a lane: %+v", h.v.sel)
+	}
+	h.click(lanePoint(t, h, p, 3, true), key.ModShortcut)
+	if h.v.sel.count() != 2 || !h.v.sel.has(selConversations, conv(3)) {
+		t.Fatalf("Ctrl+click on a lane's label: %+v", h.v.sel)
+	}
+	h.click(lanePoint(t, h, p, 3, false), key.ModShortcut)
+	if h.v.sel.count() != 1 {
+		t.Fatal("Ctrl+click didn't take the lane out")
+	}
+	h.v.focus = PaneLanes
+	h.press(key.NamePageDown, 0)
+	if p.top == 0 || p.cur < p.shownN-1 {
+		t.Fatalf("Page Down: top %d cursor %d", p.top, p.cur)
+	}
+	h.press(key.NameUpArrow, 0)
+	h.press(key.NameReturn, 0)
+	if !h.v.sel.has(selConversations, uint32(p.data.lanes[p.cur].Conv)) || h.v.sel.count() != 1 {
+		t.Fatalf("Enter: %+v", h.v.sel)
+	}
+	top := p.top
+	h.r.Queue(pointer.Event{Kind: pointer.Scroll, Source: pointer.Mouse, Position: lanePoint(t, h, p, 2, false), Scroll: f32.Pt(0, -120)})
+	h.frame()
+	if p.top != top-3 {
+		t.Fatalf("the wheel moved the lanes from %d to %d, want three up", top, p.top)
+	}
+}
+
+// Headless render check, dark and light: Lanes, then with its busiest endpoint selected and a
+// bucket hovered (D126(4), D89(3), D121(1)).
+func TestRenderLanes(t *testing.T) {
+	for _, pal := range []Palette{DarkPalette, LightPalette} {
+		t.Run(pal.Name, func(t *testing.T) {
+			utcClock(t)
+			h, p := openLanes(t, pal, image.Pt(1000, 640))
+			checkRender(t, "lanes", pal, h.screenshot())
+			busiest := h.v.totals().endpoints[0]
+			for _, a := range h.v.totals().endpoints {
+				if a.Packets > busiest.Packets {
+					busiest = a
+				}
+			}
+			h.v.selectOnly(selEndpoints, uint32(busiest.Endpoint))
+			h.r.Queue(pointer.Event{Kind: pointer.Move, Source: pointer.Mouse, Position: lanePoint(t, h, p, 2, false)})
+			h.frame()
+			h.frame()
+			checkRender(t, "lanes_selected", pal, h.screenshot())
+		})
+	}
+}
