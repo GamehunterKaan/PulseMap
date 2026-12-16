@@ -393,6 +393,17 @@ dir       = "src" | "dst"
   filtered view. Endpoints and conversations with no matching packets are not drawn; a new filter
   is counted at once and the layout moves on from where it was; the legend counts only matching
   packets. Clearing the filter draws everything again.
+- **Matrix pane** (D126(1)–(3), S25): the busiest endpoints in the window and filter (packets sent
+  and received) that fit at 14 dp a cell, ordered by address so subnets form blocks (a subnet's
+  border drawn), with "+k more endpoints, not shown". A row's cell is the packets that endpoint sent
+  to the column's: a square sized on a log scale to the busiest cell shown, in one colour ramp, with
+  a key; hovering a cell gives its packets and bytes that way, a label the endpoint's totals. The
+  counts are made off the frame from the window's flow counts each way (at most 512 endpoints
+  ranked). A click on a cell with packets selects its conversation, on a label its endpoint;
+  Ctrl+click adds or removes; elsewhere clears. With focus the arrows move a cell cursor, Enter
+  selects its conversation and Ctrl+Enter adds or removes it. Selected endpoints' rows and
+  columns are tinted and their labels warm with a bar; cells of conversations carrying selected
+  packets are warm, lighter (D89(3)).
 - **Flows pane in M2** (D89(6), S21, D110): every flow with packets in the window and filter, from
   the shared count, in a table that draws only the rows in view. Columns: protocol, A, B
   (address:port, IPv6 in brackets, the address alone without ports), packets and bytes in the
