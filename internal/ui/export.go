@@ -34,7 +34,12 @@ type exportJob struct {
 	total   atomic.Int64
 	capture *engine.Capture // the capture it reads: a result for another is dropped
 	view    *engine.View    // what it writes: the filtered view (held, see shared.held) or a selection of one
+	retire  *engine.Capture // a capture replaced while the job was stopping: closed when it ends
 }
+
+// exportExitWait is how long closing the window waits for a cancelled export to stop. Past it
+// the capture is left open for the process's exit, which is safer than closing it under a read.
+var exportExitWait = 2 * time.Second
 
 type exportResult struct {
 	dst     string // "" if the user cancelled the dialog
@@ -196,15 +201,33 @@ func (v *View) cancelExport() {
 	}
 }
 
-// stopExport cancels the running export and waits for it: the capture is about to close.
-func (v *View) stopExport() {
+// retireCapture cancels the running export, which reads the capture another is replacing, and
+// gives the export that capture to close when it has stopped, so the frame never waits on a read
+// (#18, 2b). It reports whether it did; if not, the caller closes the capture.
+func (v *View) retireCapture() bool {
 	if !v.export.running {
-		return
+		return false
 	}
 	v.export.cancel()
-	<-v.export.ended
-	v.endExport()
+	v.export.retire = v.capture
 	v.notify("Export cancelled: another capture opened", roleMuted)
+	return true
+}
+
+// stopExportAtExit cancels the running export and waits for it, at most exportExitWait. It
+// reports whether the export has stopped, so the capture may be closed.
+func (v *View) stopExportAtExit() bool {
+	if !v.export.running {
+		return true
+	}
+	v.export.cancel()
+	select {
+	case <-v.export.ended:
+		v.receiveExport()
+		return true
+	case <-time.After(exportExitWait):
+		return false
+	}
 }
 
 // endExport releases what the export held: its selection view, and a filtered view no longer
@@ -235,6 +258,10 @@ func (v *View) receiveExport() {
 		return
 	}
 	v.endExport()
+	if j.retire != nil {
+		j.retire.Close()
+		j.retire = nil
+	}
 	if j.capture != v.capture {
 		return
 	}

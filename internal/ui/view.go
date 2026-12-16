@@ -208,8 +208,7 @@ func (v *View) receive() {
 			v.message = "Couldn't open " + filepath.Base(r.path) + ": " + r.err.Error()
 			return
 		}
-		if v.capture != nil {
-			v.stopExport() // it reads the capture
+		if v.capture != nil && !v.retireCapture() { // an export reading it closes it when it stops
 			v.capture.Close()
 		}
 		if v.capture != nil {
@@ -380,14 +379,14 @@ func hint(gtx layout.Context, th *Theme, s string) {
 
 // Close stops the panes and releases the capture.
 func (v *View) Close() {
-	v.stopExport()
+	stopped := v.stopExportAtExit()
 	v.handoffs.cleanAtExit()
 	for _, k := range paneKinds {
 		if p := v.panes[k]; p != nil {
 			p.stop()
 		}
 	}
-	if v.capture != nil {
+	if v.capture != nil && stopped {
 		v.capture.Close()
 	}
 }

@@ -346,7 +346,8 @@ dir       = "src" | "dst"
   "Wireshark wasn't found in App Paths, %ProgramFiles%\Wireshark or PATH"). An export writes what
   was shown when it started: a filter or selection changed meanwhile doesn't change it, and the
   old filter's view is released when it ends. A cancelled or failed export leaves no file, and
-  opening another capture cancels it. Hand-off files whose Wireshark has exited are deleted at exit, the rest
+  opening another capture cancels it without the window waiting: the old capture closes once
+  the export has stopped. Closing the window waits at most two seconds for it. Hand-off files whose Wireshark has exited are deleted at exit, the rest
   at the next start once a minute old, skipping any Wireshark still holds; the clean-up deletes
   only `pulsemap-handoff-` files and `.pulsemap-export-` leftovers, and nothing when the folder is
   a link or junction. Without an absolute `%LOCALAPPDATA%` there is no hand-off.
