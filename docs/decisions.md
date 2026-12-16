@@ -872,3 +872,5 @@ function in `internal/ui/fold.go` (track A, 87cc9f7); track C wires it into the 
 **D133. An export writes what was shown when it started (track B, provisional, 2026-12-16).** A filter or selection changed meanwhile doesn't change it; the old filter's view is released when it ends.
 
 **D134. Wireshark is found with syscall's registry calls (track B, provisional, 2026-12-16).** No new module (D13, D22).
+
+**D135. Filter text not yet applied says so (track B, provisional, 2026-12-16).** From the product owner's export hand check: `udp` sat in the field unapplied while Details said "Filter none", and the export was unfiltered. A text that parses but isn't the filter in effect shows "Enter to apply" (an emptied field "Enter to clear") muted inside the field, with the plain border instead of the applied one, caret or not. Enter still applies; nothing applies on its own. *The price:* the hint narrows the field while it shows.

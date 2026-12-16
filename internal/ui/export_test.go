@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"bufio"
 	"errors"
 	"image"
 	"os"
@@ -12,6 +13,9 @@ import (
 	"time"
 
 	"github.com/GamehunterKaan/PulseMap/internal/engine"
+	"github.com/gopacket/gopacket"
+	"github.com/gopacket/gopacket/layers"
+	"github.com/gopacket/gopacket/pcapgo"
 )
 
 // waitExport draws frames until the running export has reported.
@@ -277,5 +281,76 @@ func TestRenderExportNotice(t *testing.T) {
 			h.waitExport()
 			checkRender(t, "export_not_found", p, h.screenshot())
 		})
+	}
+}
+
+// bigCapture writes a capture of n small UDP packets, large enough that it is still indexing just
+// after it opens.
+func bigCapture(t *testing.T, n int) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "big.pcap")
+	f, err := os.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	bw := bufio.NewWriterSize(f, 1<<20)
+	w := pcapgo.NewWriterNanos(bw)
+	if err := w.WriteFileHeader(65535, layers.LinkTypeEthernet); err != nil {
+		t.Fatal(err)
+	}
+	frame := make([]byte, 14+20+8)
+	frame[12], frame[13] = 0x08, 0x00                               // IPv4
+	frame[14], frame[16+1], frame[22], frame[23] = 0x45, 28, 64, 17 // version, length, TTL, UDP
+	copy(frame[26:], []byte{10, 0, 0, 1, 10, 0, 0, 2})
+	frame[34], frame[35], frame[36], frame[37], frame[39] = 0x13, 0x88, 0, 53, 8
+	t0 := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	for i := range n {
+		ci := gopacket.CaptureInfo{Timestamp: t0.Add(time.Duration(i) * time.Microsecond), CaptureLength: len(frame), Length: len(frame)}
+		if err := w.WritePacket(ci, frame); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := bw.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+// No export or hand-off while indexing (D109): the commands aren't offered, and Details' line
+// says to wait and writes nothing.
+func TestNoExportWhileIndexing(t *testing.T) {
+	path := bigCapture(t, 2_000_000)
+	h := newHarness(t, DarkPalette, "", image.Pt(1000, 640), 0.5)
+	h.v.hooks.handoffDir = t.TempDir()
+	h.v.hooks.findWireshark = func() (string, []string) { return `C:\fake\Wireshark.exe`, nil }
+	h.v.hooks.pickSave = func(uintptr, string) (string, error) {
+		t.Error("the Save dialog opened while indexing")
+		return "", nil
+	}
+	if err := h.v.Open(path); err != nil {
+		t.Fatal(err)
+	}
+	for h.v.capture == nil {
+		h.frame()
+	}
+	if !h.v.indexing() {
+		t.Skip("indexed before it could be checked")
+	}
+	for _, c := range h.v.commands {
+		if (strings.HasPrefix(c.title, "Export") || c.title == "Open in Wireshark") && c.available() && h.v.indexing() {
+			t.Errorf("%q offered while indexing", c.title)
+		}
+	}
+	h.v.startExport(true) // what Details' "Open in Wireshark" does
+	if h.v.export.running || h.v.notice.text != "Wait for indexing to finish before exporting" {
+		t.Errorf("hand-off while indexing: running %v, bar %q", h.v.export.running, h.v.notice.text)
+	}
+	if ents, _ := os.ReadDir(h.v.hooks.handoffDir); len(ents) != 0 {
+		t.Errorf("%d files written while indexing", len(ents))
+	}
+	h.v.capture.Wait()
+	if !h.v.exportable() {
+		t.Error("not exportable once indexed")
 	}
 }

@@ -262,7 +262,9 @@ dir       = "src" | "dst"
   it. Each keystroke only parses: an error gives the field a warning border and a "!" mark,
   underlines the token at fault and writes the message under the field, over the panes. Enter
   applies a valid filter (the border then shows one is in effect); Enter on an empty field, or
-  "Clear filter", clears it; Enter on the filter in effect does nothing. ↑ and ↓ recall this
+  "Clear filter", clears it; Enter on the filter in effect does nothing. A text that parses but
+  isn't the filter in effect says "Enter to apply" (an emptied field "Enter to clear") in the
+  field, muted, with the plain border, caret or not (D135). ↑ and ↓ recall this
   session's applied filters; nothing is saved. Another capture opens unfiltered, the field empty.
   Every pane's counts go through the filtered view; the bar shows "Filtering n%" while its pass
   runs, then "0 packets match" in the warning colour if nothing does; the Timeline then says "No packets match <filter>"; a window holding none of the matches says "No

@@ -28,6 +28,7 @@ type filterBar struct {
 	focus   bool                // put the caret in the field on the next frame
 	err     *engine.FilterError // what is wrong with the text, if anything
 	parsed  string              // the text err is for
+	applied string              // the text of the filter in effect, as Enter applied it
 	history []string            // applied filters, oldest first, this session only
 	recall  int                 // index into history while ↑ ↓ recall; len(history) when not
 
@@ -43,6 +44,23 @@ const (
 
 // typing reports whether the field has the caret.
 func (f *filterBar) typing(gtx layout.Context) bool { return gtx.Focused(&f.editor) }
+
+// pending is the hint for a text that parses but isn't the filter in effect (D135): "Enter to
+// apply", or "Enter to clear" for an emptied field; "" when the text is what is in effect.
+func (f *filterBar) pending(v *View) string {
+	in := ""
+	if v.filter != nil {
+		in = f.applied
+	}
+	switch t := strings.TrimSpace(f.editor.Text()); {
+	case f.err != nil || t == in:
+		return ""
+	case t == "":
+		return "Enter to clear"
+	default:
+		return "Enter to apply"
+	}
+}
 
 // focusField puts the caret in the field (Ctrl+F).
 func (f *filterBar) focusField() { f.focus = true }
@@ -89,6 +107,7 @@ func (v *View) applyFilter() {
 	if v.filter == nil || v.filter.String() != t {
 		v.setFilter(pf) // each new filter starts a pass over the index: not again for the same one
 	}
+	f.applied = t
 	if n := len(f.history); n == 0 || f.history[n-1] != t {
 		f.history = append(f.history, t)
 	}
@@ -157,12 +176,13 @@ func (f *filterBar) Layout(gtx layout.Context, th *Theme, v *View) layout.Dimens
 	h := gtx.Dp(28)
 	r := image.Rectangle{Max: image.Pt(w, h)}
 	fillRect(gtx.Ops, r, th.Background)
+	pending := f.pending(v)
 	border := th.Divider
 	switch {
 	case f.err != nil:
 		border = th.Playhead
-	case v.filter != nil:
-		border = th.NodeStroke // a filter is in effect
+	case v.filter != nil && pending == "":
+		border = th.NodeStroke // the field shows the filter in effect
 	}
 	bw := gtx.Dp(1)
 	if f.err != nil || f.typing(gtx) {
@@ -180,6 +200,19 @@ func (f *filterBar) Layout(gtx layout.Context, th *Theme, v *View) layout.Dimens
 		l.Font.Weight = 700
 		off := op.Offset(image.Pt(w-mark-gtx.Dp(2), gtx.Dp(5))).Push(gtx.Ops)
 		l.Layout(gtx)
+		off.Pop()
+	}
+	if pending != "" {
+		// The hint: the text isn't in effect until Enter (D135), said in words, not colour alone.
+		l := material.Label(th.M, unit.Sp(12), pending)
+		l.Color = th.TextMuted
+		l.MaxLines = 1
+		m := op.Record(gtx.Ops)
+		d := l.Layout(gtx)
+		c := m.Stop()
+		mark = d.Size.X + gtx.Dp(4)
+		off := op.Offset(image.Pt(w-pad-d.Size.X, (h-d.Size.Y)/2)).Push(gtx.Ops)
+		c.Add(gtx.Ops)
 		off.Pop()
 	}
 	eg := gtx

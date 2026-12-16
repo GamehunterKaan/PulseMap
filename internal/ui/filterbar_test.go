@@ -324,3 +324,50 @@ func TestPaneTypingPausesShortcuts(t *testing.T) {
 		t.Fatal("a closed pane's field paused the shortcuts")
 	}
 }
+
+// Text typed but not applied says so (D135): a hint in the field and no applied border, until
+// Enter; an emptied field says Enter clears; an error or the filter in effect shows no hint.
+func TestFilterPending(t *testing.T) {
+	h := newHarness(t, DarkPalette, "../../testdata/small.pcap", image.Pt(1000, 640), 0.5)
+	f := &h.v.filterBar
+	check := func(want string) {
+		t.Helper()
+		if got := f.pending(h.v); got != want {
+			t.Fatalf("text %q, filter %v: hint %q, want %q", f.editor.Text(), h.v.filter, got, want)
+		}
+	}
+	check("")
+	h.press("F", key.ModShortcut)
+	h.typeFilter("udp")
+	check("Enter to apply") // the product owner's case: typed, not applied
+	h.press(key.NameEscape, 0)
+	check("Enter to apply") // still said with the caret gone
+	h.press("F", key.ModShortcut)
+	h.press(key.NameReturn, 0)
+	h.waitFilter()
+	check("")
+	f.setText("  udp ")
+	check("")
+	f.setText("udp and port 53")
+	check("Enter to apply")
+	f.setText("udp and")
+	check("") // an error says its own thing
+	f.setText("")
+	check("Enter to clear")
+	h.v.applyFilter()
+	check("")
+	if h.v.filter != nil {
+		t.Fatal("Enter on an empty field left a filter")
+	}
+}
+
+func TestRenderFilterPending(t *testing.T) {
+	for _, p := range palettes {
+		t.Run(p.Name, func(t *testing.T) {
+			h := newHarness(t, p, "../../testdata/small.pcap", image.Pt(1000, 640), 0.5)
+			h.v.filterBar.setText("udp")
+			h.frame()
+			checkRender(t, "filter_pending", p, h.screenshot())
+		})
+	}
+}
