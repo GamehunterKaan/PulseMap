@@ -427,6 +427,18 @@ func (v *View) FlowActivity(w Window) []FlowActivity {
 	return out
 }
 
+// Lanes counts convs' packets and bytes in n equal buckets of w, each way, exact (P4). It scans
+// w (spike S22: a whole 100M-packet index in about 2 s, 1 % of it in milliseconds); when ctx is
+// done it returns nil. Lanes come back in the order of convs; a conversation without packets in
+// w, repeated or unknown has all-zero buckets.
+func (v *View) Lanes(ctx context.Context, w Window, n int, convs []ConversationID) []Lane {
+	x := v.x
+	x.mu.RLock()
+	defer x.mu.RUnlock()
+	fs, _ := v.mask()
+	return x.lanes(ctx, w, max(n, 0), convs, fs)
+}
+
 // PulseSlices is what Pulses returns.
 type PulseSlices struct {
 	Pulses []Pulse

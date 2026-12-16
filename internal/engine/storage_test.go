@@ -409,9 +409,7 @@ func TestLanesAreExact(t *testing.T) {
 				}
 				return true
 			})
-			v.x.mu.RLock()
-			got := v.x.lanes(context.Background(), w, n, convs, v.pass.flows())
-			v.x.mu.RUnlock()
+			got := v.Lanes(context.Background(), w, n, convs)
 			var total int64
 			for i, l := range got {
 				if l.Conv != convs[i] {
@@ -435,9 +433,7 @@ func TestLanesAreExact(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	c.x.mu.RLock()
-	defer c.x.mu.RUnlock()
-	if got := c.x.lanes(ctx, span, 10, convs, nil); got != nil {
+	if got := c.Lanes(ctx, span, 10, convs); got != nil {
 		t.Fatal("a cancelled lanes query answered")
 	}
 }
