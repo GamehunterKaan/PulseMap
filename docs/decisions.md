@@ -620,3 +620,30 @@ moves off the caller (#10) before or with the filter bar. Cheaper Graph drawing 
 *The price:* M2 is large: five pieces of UI, the selection model across panes, and engine work for
 the filter bar and export. Large captures show more than 500 endpoints only through folding.
 
+**D87. M1 is done (2026-12-16).** Every acceptance box in #3 holds.
+*What M1 covered:* track A (#4): the engine's own pcap and pcapng readers (D30), flows (D31),
+chunked on-disk storage and the per-user index cache (D23, D32, D33, D66), table caps (D34), window
+queries, per-protocol totals and Pulses on a fixed grid (D35, D65), the filter language and
+filtered views (D67, D37, D38), the engine–UI contract recorded in SPEC §2.1 (D51, D61, D62), and
+`pmgen -network` (D76, D36); the M0 review's findings (#2). Track B (#5): docking with five drop
+zones (D40), the window-wide bar and Cancel (D41), the command list (D42), keyboard control and
+focus (D43, D69), layout and settings files (D17, D68), themes following Windows (D16, D73),
+Ctrl+O (D59), and the full Graph pane: pulse shapes and legend (D72, D74), the readable limit, no
+overlaps, dim edges, hubs, shaded subnets and window ranking (D44, D45, D77–D85; #8).
+*Where it was checked:* LOCAL: the gate on every push; each engine fuzz target 10 minutes
+(about 179M inputs, no failures); spikes S10–S13 and S15–S18. CI: Windows full gate with `-race`
+and the headless render checks in both themes, Linux engine gate, green through 7e63a73. HW: the
+product owner checked docking, layout files, themes, keyboard-only use, the bar, Cancel, the
+command list and Ctrl+O (67efed3), and the Graph on the large network-shaped capture after
+failing it once on looks and three rounds on its look (5784dda).
+*Reviews:* untrusted-input handling of the index files, cache and filter parser, by a separate
+reviewer: no panics; six cache and index defects (races with Clear, damaged records never rebuilt
+and silently wrong, crash leftovers, entries in use damaged, unbounded `meta`, wrapped totals) and
+three filter issues, all fixed with regression tests in #9, the last race by a cross-process lock
+(7e63a73) after CI caught it; the fuzzing gaps it found closed (11569d4). Provisional decisions
+D35, D44, D45, D37 and D38 reviewed by the product owner (D85, round M1-5). The test-plan audit
+found the weekly fuzz run missing; it ran at the close.
+*Left out, with where it went:* a filtered view's first query off the caller → #10 (M2); subnet
+folding → #7 (M2); cheaper Graph drawing past 500 endpoints → #6 (M3, D86); the upstream pcapgo
+report → gopacket/gopacket#187, corrected (D60).
+

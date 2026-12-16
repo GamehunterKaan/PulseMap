@@ -5,9 +5,8 @@ who talks to whom, when, how much, and what stands out. For network engineers, s
 and learners; a from-scratch remake of an earlier Python version. The Python version is preserved at the
 `python-final` tag (D50).
 
-**Status:** M0 done (D57); M1 (engine and docking) built and checked by hand, track A's issue
-closed; its closing (test-plan audit, untrusted-input review, provisional decisions, M2 planning,
-#3) is next, 2026-12-16. Update this paragraph when the status
+**Status:** M0 done (D57); M1 done (D87); M2 (the v1 panes) scoped (D86), its decisions ahead
+and track round next, 2026-12-16. Update this paragraph when the status
 changes.
 
 ## Read first
