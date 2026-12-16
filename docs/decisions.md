@@ -842,6 +842,6 @@ first/last seen in `FlowActivity` (D124), selection views and `Release`, `Lanes`
 locking, `Export` (D122), and cancellable `…Ctx` forms of the two activity queries, added beside
 the old ones because the UI's tests had moved on. Plain `Open` now reads the first 64 KiB before
 returning, for the capture's key; D62's "never blocks on the rest of the file" still holds.
-Directions return to `ConversationActivity` once track B's test sums them. *The price:* two
+Directions returned to `ConversationActivity` in 6b7e839, after track B's test summed them. *The price:* two
 names for each activity query.
 
