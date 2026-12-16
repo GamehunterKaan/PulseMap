@@ -836,6 +836,21 @@ evaluated they are exact, by scanning, then by block totals as chunks are passed
 flow cap (D38), panes show partial counts that grow; the filter bar shows the pass as it shows
 indexing.
 
+**D91. Export checks for a change during its pass by size and modification time (track A,
+provisional, 2026-12-16).** The untrusted-input review's finding 4 (#18). *Decision:* after the
+copy, `Export` stats the capture again and refuses the export ("changed while it was exported") if
+its size or modification time moved since the key check (a32e7da). *What it misses:* a write that keeps
+the size and leaves or restores the modification time, such as an in-place edit by a program that
+resets the time. This is D23's known limit, which also covers changes between opening and exporting
+past the first 64 KiB. *The stronger fix, not taken:* on Windows, open the capture for the pass
+without write sharing, so no other program can write it meanwhile. Its cost: the export is refused
+whenever another program holds the capture open for writing, including a capture dumpcap or
+Wireshark is still writing, which today exports fine up to what was indexed. It needs a
+Windows-only open through `syscall.CreateFile` (no cgo, D5) with a fallback elsewhere, and it
+still doesn't cover a change made before the pass. *The price:* in-place edits that keep size and
+time go unnoticed; such an edit needs someone who can already write the user's files (the
+review's attacker S).
+
 **D127. The E2 engine contract for M2 (main session, 2026-12-16).** Track A's proposal
 (`PulseMap-notes/M2-track-a-contract-proposal.md`), agreed by track C; track B didn't answer and
 nothing in it conflicted with B's code, so the main session gave the go. Landed: directions and
