@@ -16,6 +16,7 @@ import (
 	"gioui.org/op/clip"
 	"gioui.org/op/paint"
 	"gioui.org/unit"
+	"gioui.org/widget/material"
 
 	"github.com/GamehunterKaan/PulseMap/internal/engine"
 )
@@ -177,12 +178,35 @@ func (t *Timeline) histogram(gtx layout.Context, th *Theme) layout.Dimensions {
 	}
 	x := float32(t.s.playhead-win.Start) / float32(width) * float32(size.X)
 	drawBars(gtx, t.hist, size, th.Bars, withAlpha(th.NodeStroke, 200), x)
+	if note := t.emptyNote(); note != "" {
+		l := material.Label(th.M, unit.Sp(13), note)
+		l.Color, l.MaxLines = th.TextMuted, 1
+		layout.Center.Layout(gtx, l.Layout)
+	}
 
 	dp := gtx.Metric.PxPerDp
 	if x >= 0 && x <= float32(size.X) {
 		fillRect(gtx.Ops, image.Rect(int(x-dp), 0, int(x+dp), size.Y), th.Playhead)
 	}
 	return layout.Dimensions{Size: size}
+}
+
+// emptyNote says why the histogram is blank once the filter's pass is done: the filter matches
+// nothing in the capture, or nothing in the window. Empty while there are bars to see.
+func (t *Timeline) emptyNote() string {
+	for _, b := range t.hist {
+		if b.Packets > 0 {
+			return ""
+		}
+	}
+	n, ok := t.s.matched()
+	switch {
+	case !ok:
+		return ""
+	case n == 0:
+		return "No packets match " + t.s.filter.String()
+	}
+	return "No matching packets in the window"
 }
 
 // overviewStrip draws the whole capture's activity with the window as a bar, and moves and

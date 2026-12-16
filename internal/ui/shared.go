@@ -20,6 +20,11 @@ type shared struct {
 
 	filter *engine.Filter
 	fview  *engine.View // capture.Filter(filter), made once per filter; nil while unfiltered
+	match  struct {     // what matched() last counted
+		view    *engine.View
+		changes uint64
+		n       int64
+	}
 
 	win    engine.Window // the window, while zoomed
 	zoomed bool          // false: the window is the whole capture and grows with indexing (S4)
@@ -48,10 +53,30 @@ func (s *shared) setFilter(f *engine.Filter) {
 	if s.capture == nil {
 		return
 	}
+	if s.fview != nil {
+		s.fview.Release() // its pass stops: passes don't stack up
+	}
 	s.filter, s.fview = f, nil
 	if f != nil {
 		s.fview = s.capture.Filter(f)
 	}
+}
+
+// matched is how many packets of the whole capture the filter lets through; ok is false with no
+// filter, or until the capture is indexed and the filter's pass is done. Counted again only when
+// the view changes.
+func (s *shared) matched() (n int64, ok bool) {
+	v := s.fview
+	if v == nil || !v.Progress().Done || !s.capture.Progress().Done {
+		return 0, false
+	}
+	if s.match.view != v || s.match.changes != v.Changes() {
+		s.match.view, s.match.changes, s.match.n = v, v.Changes(), 0
+		for _, b := range v.Activity(s.capture.Span(), 1) {
+			s.match.n += b.Packets
+		}
+	}
+	return s.match.n, true
 }
 
 // window is the time range the panes show (SPEC §1): the whole capture, growing while it

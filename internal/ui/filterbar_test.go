@@ -2,6 +2,7 @@ package ui
 
 import (
 	"image"
+	"slices"
 	"testing"
 	"time"
 
@@ -221,5 +222,69 @@ func TestFilterToSelection(t *testing.T) {
 	h.typeFilter("u")
 	if h.v.filterBar.note != "" {
 		t.Error("the note outlived an edit")
+	}
+}
+
+// A filter that matches nothing says so in the Timeline and the bar, a window with no match says
+// that, and a replaced filter's view is released.
+func TestFilterEmptyResult(t *testing.T) {
+	h := newHarness(t, DarkPalette, "../../testdata/small.pcap", image.Pt(1000, 640), 0.5)
+	apply := func(expr string) *engine.View {
+		t.Helper()
+		h.v.filterBar.setText(expr)
+		h.v.applyFilter()
+		h.waitFilter()
+		return h.v.fview
+	}
+	tl := h.v.panes[PaneTimeline].(*Timeline)
+
+	// A host in the capture: bars, and its count in the bar.
+	host := h.v.capture.Endpoints()[h.v.totals().endpoints[0].Endpoint].Addr.String()
+	first := apply("host " + host)
+	n, ok := h.v.matched()
+	want := first.Activity(h.v.capture.Span(), 1)[0].Packets
+	if !ok || n != want || n == 0 || tl.emptyNote() != "" {
+		t.Fatalf("host %s: matched %d %v, want %d; note %q", host, n, ok, want, tl.emptyNote())
+	}
+
+	// A window where it has no packets.
+	span := h.v.capture.Span()
+	b := first.Activity(span, 2000)
+	gap := slices.Index(b, engine.Bucket{})
+	if gap < 0 {
+		t.Fatal("no gap in the host's activity")
+	}
+	step := (span.End - span.Start) / 2000
+	h.v.setWindow(engine.Window{Start: span.Start + time.Duration(gap)*step, End: span.Start + time.Duration(gap+1)*step})
+	h.frame()
+	if got := tl.emptyNote(); got != "No matching packets in the window" {
+		t.Errorf("an empty window: %q", got)
+	}
+	h.v.wholeCapture()
+
+	// Nothing matches: the Timeline says what, the bar says 0, the first filter's pass stopped.
+	apply("tcp and host 192.0.2.99")
+	h.frame()
+	if n, ok := h.v.matched(); !ok || n != 0 {
+		t.Errorf("no match: matched %d %v", n, ok)
+	}
+	if got := tl.emptyNote(); got != "No packets match tcp and host 192.0.2.99" {
+		t.Errorf("no match: %q", got)
+	}
+	if got := first.Activity(span, 1)[0].Packets; got != 0 {
+		t.Errorf("the replaced view still answers %d packets: not released", got)
+	}
+}
+
+func TestRenderFilterEmpty(t *testing.T) {
+	for _, p := range palettes {
+		t.Run(p.Name, func(t *testing.T) {
+			h := newHarness(t, p, "../../testdata/small.pcap", image.Pt(1000, 640), 0.5)
+			h.v.filterBar.setText("tcp and host 192.0.2.99")
+			h.v.applyFilter()
+			h.waitFilter()
+			h.frame()
+			checkRender(t, "filter_empty", p, h.screenshot())
+		})
 	}
 }

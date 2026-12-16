@@ -257,7 +257,10 @@ dir       = "src" | "dst"
   "Clear filter", clears it; Enter on the filter in effect does nothing. ↑ and ↓ recall this
   session's applied filters; nothing is saved. Another capture opens unfiltered, the field empty.
   Every pane's counts go through the filtered view; the bar shows "Filtering n%" while its pass
-  runs.
+  runs, then "n packets match" (in the warning colour at 0). When nothing in the capture matches,
+  the Timeline says "No packets match <filter>"; a window holding none of the matches says "No
+  matching packets in the window". A replaced or cleared filter's view is released, so its pass
+  stops.
 - **Filter to selection** (D89(5)): the command writes the selection into the field and applies
   it, matching exactly its packets: endpoints as `host` terms, a subnet whose every endpoint is
   selected as one `net` term; a conversation as `host A and host B`; a flow as each end's address
