@@ -307,7 +307,7 @@ func (v *View) Frame(gtx layout.Context) layout.Dimensions {
 	if !v.palette.open {
 		// Window-wide shortcuts; while the command list is open its search box takes the keys,
 		// and while the filter field has the caret it takes all but Ctrl chords and F6 (S6).
-		v.shortcuts(gtx, v.filterBar.typing(gtx))
+		v.shortcuts(gtx, v.typing(gtx))
 	}
 	v.advance(gtx.Now)
 	v.applyStart()

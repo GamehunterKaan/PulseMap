@@ -302,12 +302,13 @@ dir       = "src" | "dst"
     packets and frames, what wasn't indexed, table counts) and what is shown (the window's ends as
     offsets and clock times, the filter, the traffic). One endpoint: address, subnet, traffic and its
     ten busiest conversations; one conversation: both ends, traffic, protocols and its ten busiest
-    flows; one flow: protocol, ends and conversation, traffic. Several: how many, their traffic (a
+    flows; one flow: protocol, ends and conversation, traffic, each way, and its first
+    and last packet in the whole capture (D124). Several: how many, their traffic (a
     conversation between two selected endpoints counted once), how many have no packets in the
     window and filter, and the ten busiest. Listed ends, conversations and flows are items: a click
     or Enter selects one, Ctrl+click or Ctrl+Enter adds or removes it, ↑ ↓ move between them, Ctrl+C
-    copies the pane as text. Traffic per direction and first and last seen join when the engine
-    gives them (D124).
+    copies the pane as text. A conversation's traffic each way joins when the
+    engine gives it.
 - **Times** (D121(1)): the bar and the Timeline's axis show offsets since the first packet
   (m:ss.mmm, h:mm:ss past an hour); Details and hover text show the offset and the clock time in
   local time with its UTC offset ("0:12.345 · 14:02:23.801 +03:00"; a date where a moment stands
@@ -316,6 +317,8 @@ dir       = "src" | "dst"
   commands from its own file (the pane seam, D88); the window, filter, selection and one count of
   the window's flows, conversations and endpoints, made off the frame once the window has been
   still for 250 ms, are shared state every pane reads (D89, E2.3a). Escape clears the selection.
+  A pane's own text field pauses the window's shortcuts while it has the caret, as the filter
+  field does (only Ctrl chords and F6 work).
 - **Hand-off** (D6, D14): "Export selection as pcap"; "Open selection in Wireshark" when Wireshark
   is installed.
 - **Layout persistence** (D17, D68): `layout.json` and `settings.json`, versioned; a bad file gives

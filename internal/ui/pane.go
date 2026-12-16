@@ -26,6 +26,26 @@ type pane interface {
 	stop()
 }
 
+// typer is a pane with a text field of its own. While the field has the caret, the window's
+// shortcuts pause as they do for the filter field: only Ctrl chords and F6 still work. Keys the
+// field itself filters with key.Filter{Focus: …} (Escape, Enter) reach it first.
+type typer interface {
+	typing(gtx layout.Context) bool
+}
+
+// typing reports whether a text field has the caret: the filter field or an open pane's own.
+func (v *View) typing(gtx layout.Context) bool {
+	if v.filterBar.typing(gtx) {
+		return true
+	}
+	for _, k := range paneKinds {
+		if t, ok := v.panes[k].(typer); ok && v.dock.Open(k) && t.typing(gtx) {
+			return true
+		}
+	}
+	return false
+}
+
 var paneMakers = map[PaneKind]func(v *View) pane{}
 
 // registerPane makes kind k's panes with mk. Each pane file calls it from init.

@@ -82,10 +82,15 @@ func TestCommandShortcutsAreUnique(t *testing.T) {
 		}
 		for _, f := range c.keys {
 			k := shortcutText(f) + scope
-			if other, dup := seen[k]; dup {
+			if other, dup := seen[k]; dup && other != c.title { // Return and keypad Enter are one key
 				t.Errorf("%s is the key of both %q and %q", k, other, c.title)
 			}
 			seen[k] = c.title
+		}
+	}
+	for _, k := range []string{"PageDown (Flows)", "Ctrl+Home (Flows)", "Enter (Details)", "Ctrl+Enter (Details)", "Esc"} {
+		if seen[k] == "" {
+			t.Errorf("no command lists %s", k)
 		}
 	}
 	if seen["Ctrl+O"] != "Open capture…" || seen["Ctrl+Shift+P"] != "Show all commands" {

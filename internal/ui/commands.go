@@ -154,6 +154,19 @@ func shortcutText(f key.Filter) string {
 		b.WriteString("↓")
 	case "-":
 		b.WriteString("−")
+	// Words, not Gio's symbols (⇞ ⏎ ⌤…), which the Go fonts don't all draw.
+	case key.NamePageUp:
+		b.WriteString("PageUp")
+	case key.NamePageDown:
+		b.WriteString("PageDown")
+	case key.NameHome:
+		b.WriteString("Home")
+	case key.NameEnd:
+		b.WriteString("End")
+	case key.NameReturn, key.NameEnter:
+		b.WriteString("Enter")
+	case key.NameEscape:
+		b.WriteString("Esc")
 	default:
 		b.WriteString(string(f.Name))
 	}

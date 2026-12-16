@@ -288,3 +288,39 @@ func TestRenderFilterEmpty(t *testing.T) {
 		})
 	}
 }
+
+// typingPane is a pane whose own text field has the caret while on is set.
+type typingPane struct {
+	*Details
+	on bool
+}
+
+func (p *typingPane) typing(layout.Context) bool { return p.on }
+
+// A pane's own text field pauses the window's shortcuts while it has the caret, as the filter
+// field does, but only while the pane is open.
+func TestPaneTypingPausesShortcuts(t *testing.T) {
+	h := newHarness(t, DarkPalette, "../../testdata/small.pcap", image.Pt(1000, 640), 0.5)
+	tp := &typingPane{Details: h.v.panes[PaneDetails].(*Details), on: true}
+	h.v.panes[PaneDetails] = tp
+	h.v.dock.Show(PaneDetails)
+	h.frame()
+	h.press(key.NameSpace, 0)
+	if h.v.playing {
+		t.Fatal("Space played while a pane's field had the caret")
+	}
+	tp.on = false
+	h.frame() // a key goes by the last frame's filters
+	h.press(key.NameSpace, 0)
+	if !h.v.playing {
+		t.Fatal("Space didn't play once the field let go")
+	}
+	h.press(key.NameSpace, 0)
+	tp.on = true
+	h.v.dock.Close(PaneDetails)
+	h.frame()
+	h.press(key.NameSpace, 0)
+	if !h.v.playing {
+		t.Fatal("a closed pane's field paused the shortcuts")
+	}
+}
