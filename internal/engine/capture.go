@@ -125,6 +125,8 @@ type Capture struct {
 	closer io.Closer
 	entry  *entry // the cache entry being built, if any
 	once   sync.Once
+	path   string   // the capture file, for Export; "" if not opened from a file
+	key    [32]byte // the file's D23 key when opened, to refuse exporting a changed file
 }
 
 // View is a capture's queries: the capture's own, a filtered one from Capture.Filter, or a
@@ -171,9 +173,10 @@ func (v *View) mask() (flowSet, func(ci int) []protoTotals) {
 	return v.pass.flows(), v.pass.filtered
 }
 
-// Open checks that path is a pcap or pcapng file and starts indexing it in the background. It
-// reads only the file's magic and fixed header before returning (D62); anything wrong later in
-// the file ends as Stats().Damaged, an I/O failure as Progress().Err.
+// Open checks that path is a pcap or pcapng file and starts indexing it in the background. Before
+// returning it reads only the file's first 64 KiB, for its key (D23, D122(3)), and the magic and
+// fixed header (D62); anything wrong later in the file ends as Stats().Damaged, an I/O failure as
+// Progress().Err.
 func Open(path string) (*Capture, error) {
 	f, err := os.Open(path)
 	if err != nil {
@@ -184,11 +187,20 @@ func Open(path string) (*Capture, error) {
 		f.Close()
 		return nil, err
 	}
+	key, err := captureKey(f, path, info)
+	if err == nil {
+		_, err = f.Seek(0, io.SeekStart)
+	}
+	if err != nil {
+		f.Close()
+		return nil, err
+	}
 	c, err := open(f, f, info.Size())
 	if err != nil {
 		f.Close()
 		return nil, err
 	}
+	c.path, c.key = path, key
 	return c, nil
 }
 

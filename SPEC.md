@@ -111,8 +111,18 @@ caught, logged and shown in a dialog with the log path (D18).
   cut inside it counts as damaged. Timestamps are computed in 64 bits (pcap) or 128 bits (pcapng
   `if_tsresol`, `if_tsoffset`); a classic pcap's link type is its lower 16 bits. pcapng sections
   each carry their own byte order and interfaces; a block whose trailing length disagrees, or that
-  names an interface the section lacks, is skipped as damaged. `Open` reads only the magic and the
-  fixed header (D62); a pcapng with no interface block ends as damaged.
+  names an interface the section lacks, is skipped as damaged. Before returning, `Open` reads
+  only the first 64 KiB, for the capture's key (D23, kept for export), and the magic and the fixed
+  header (D62); a pcapng with no interface block ends as damaged.
+- **Export** (D122): `Export` waits until indexing has ended and the view's pass is done, marks
+  the frame numbers of the view's packets in the window (a scan, as below), checks the file's key
+  against the one taken at opening, then copies in one pass with the indexer's reader, so frames
+  number as D32's: pcap's header and records byte for byte; pcapng's section headers (length
+  rewritten to unknown), interface, name-resolution and decryption-secrets blocks, and the wanted
+  packet blocks; statistics, custom and damaged blocks dropped. It stops after the last wanted
+  frame, writes a temporary file in the destination's folder and renames it, and leaves nothing
+  behind on an error or cancel. It refuses the capture itself as destination (the same file, by
+  any name), an empty result and a changed capture, and reports whether secrets were copied.
 - **Flows** (D31): keyed by IP protocol number and the two endpoint:port pairs, ports 0 where the
   protocol has none (ICMP, later fragments); side A sent the first packet seen.
 
@@ -150,7 +160,9 @@ caught, logged and shown in a dialog with the log path (D18).
   byte totals per protocol: `Activity` adds the totals of blocks wholly inside one bucket and
   scans the rest; `ProtocolActivity` (D72's legend) does the same for one window.
   Whole-capture `ConversationActivity` and `FlowActivity` come from per-flow totals. Windowed
-  per-conversation and per-flow queries scan the records in the window: keyed per-block
+  per-conversation and per-flow queries, `Lanes` and export's frame marking scan the records in
+  the window, taking the index's read lock for one sealed chunk at a time so indexing and other
+  queries go on between chunks; flows that appear during a scan are left out of it. Keyed per-block
   summaries were measured at 0.9–1.0 entries per packet, no cheaper than the records. Spike S10
   on a 100M-packet index: `Activity(span, 400)` 8 ms cold, 2.4 ms warm (2M packets: 6 and 1 ms);
   windowed queries about 9M packets per second in the window.

@@ -6,11 +6,151 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
+	"path/filepath"
+	"sync/atomic"
+	"time"
 )
 
 // Export copies the packets PulseMap shows into a new capture file (D122): the source's own
 // format, records and blocks copied byte for byte, in one sequential pass with the indexer's own
 // reader, so frames are numbered as the index numbers them (D32).
+
+// ExportResult says what an export wrote.
+type ExportResult struct {
+	Packets int64 // packet records written
+	Secrets bool  // decryption-secrets blocks were copied: the file is as sensitive as the keys
+}
+
+// Export writes the packets of v (its filter and selection) in w to a new capture file at dst
+// (D122). It first waits, cancellable by ctx, until indexing has ended and v's Progress is Done,
+// so it never writes too few packets (D90). progress, if set, is called on Export's goroutine
+// every few thousand frames with the capture's bytes read and its size. It refuses dst being the
+// capture itself, an empty result and a capture file changed since it was opened; it writes a
+// temporary file in dst's folder and renames it to dst, leaving nothing behind on failure. Unlike
+// queries it returns an error: a write failure, a refusal, a released view or ctx's.
+func (c *Capture) Export(ctx context.Context, dst string, v *View, w Window, progress func(read, total int64)) (ExportResult, error) {
+	switch {
+	case c.path == "":
+		return ExportResult{}, errors.New("export: the capture was not opened from a file")
+	case v.x != c.x:
+		return ExportResult{}, errors.New("export: the view belongs to another capture")
+	}
+	if err := c.settle(ctx, v); err != nil {
+		return ExportResult{}, err
+	}
+	want, last, err := v.frames(ctx, w)
+	if err != nil {
+		return ExportResult{}, err
+	}
+	if last == 0 {
+		return ExportResult{}, errors.New("export: no packets to export")
+	}
+	src, err := os.Open(c.path)
+	if err != nil {
+		return ExportResult{}, err
+	}
+	defer src.Close()
+	info, err := src.Stat()
+	if err != nil {
+		return ExportResult{}, err
+	}
+	if sameFile(dst, info) {
+		return ExportResult{}, errors.New("export: the file to write is the capture itself")
+	}
+	key, err := captureKey(src, c.path, info)
+	if err == nil && key != c.key {
+		err = errors.New("export: the capture file has changed since it was opened")
+	}
+	if err == nil {
+		_, err = src.Seek(0, io.SeekStart)
+	}
+	if err != nil {
+		return ExportResult{}, err
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(dst), ".pulsemap-export-*")
+	if err != nil {
+		return ExportResult{}, err
+	}
+	var read atomic.Int64
+	report := func() {
+		if progress != nil {
+			progress(read.Load(), info.Size())
+		}
+	}
+	has := func(f uint64) bool { return f>>6 < uint64(len(want)) && want[f>>6]&(1<<(f&63)) != 0 }
+	packets, secrets, err := copyFrames(ctx, countingReader{src, &read}, tmp, has, last, report)
+	if e := tmp.Close(); err == nil {
+		err = e
+	}
+	if err == nil {
+		err = ctx.Err() // cancelled after the last frame: still not written
+	}
+	if err == nil {
+		err = os.Rename(tmp.Name(), dst)
+	}
+	if err != nil {
+		os.Remove(tmp.Name())
+		return ExportResult{}, err
+	}
+	report()
+	return ExportResult{Packets: packets, Secrets: secrets}, nil
+}
+
+// settle waits until indexing has ended and v's filter pass is done, or ctx is.
+func (c *Capture) settle(ctx context.Context, v *View) error {
+	select {
+	case <-c.done:
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	tick := time.NewTicker(20 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		switch {
+		case c.x.closed.Load():
+			return errors.New("export: the capture is closed")
+		case v.released():
+			return errors.New("export: the view was released")
+		case v.Progress().Done:
+			return nil
+		}
+		select {
+		case <-tick.C:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+}
+
+// frames marks the frame numbers of v's packets in w, one bit each, and returns the highest (0:
+// none). It scans with scanChunks, so indexing and queries go on meanwhile.
+func (v *View) frames(ctx context.Context, w Window) (want []uint64, last uint64, err error) {
+	x := v.x
+	x.mu.RLock()
+	fs, _ := v.mask()
+	nf := len(x.flows)
+	x.mu.RUnlock()
+	var read int
+	x.scanChunks(w, fs, nf, func(r record) bool {
+		if read++; read%blockLen == 0 && ctx.Err() != nil {
+			return false
+		}
+		for r.frame>>6 >= uint64(len(want)) {
+			want = append(want, 0)
+		}
+		want[r.frame>>6] |= 1 << (r.frame & 63)
+		last = max(last, r.frame)
+		return true
+	})
+	return want, last, ctx.Err()
+}
+
+// sameFile reports whether dst is the file info describes.
+func sameFile(dst string, info os.FileInfo) bool {
+	d, err := os.Stat(dst)
+	return err == nil && os.SameFile(d, info)
+}
 
 // exportCheckEvery is how many frames pass between checks of ctx and calls to progress.
 const exportCheckEvery = 4096

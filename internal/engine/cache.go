@@ -87,6 +87,7 @@ func (k *Cache) open(f *os.File, path string) (*Capture, error) {
 	}
 	final := filepath.Join(k.dir, hex.EncodeToString(key[:16]))
 	if c := k.reopen(final, key, f); c != nil {
+		c.path, c.key = path, key
 		return c, nil
 	}
 	unlock, err := k.lock()
@@ -116,7 +117,7 @@ func (k *Cache) open(f *os.File, path string) (*Capture, error) {
 		os.RemoveAll(tmp)
 		return nil, err
 	}
-	c.entry = e
+	c.entry, c.path, c.key = e, path, key
 	return c, nil
 }
 
