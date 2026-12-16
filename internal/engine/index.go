@@ -543,9 +543,9 @@ func (x *index) protocols(w Window, fs flowSet, filtered func(ci int) []protoTot
 
 // perFlow calls fn, under mu (read), with the traffic in w that fs matches of each of the first
 // nf flows, by flow and direction (the flow ID, the top bit set for packets sent by the flow's
-// B): from the totals under one hold of mu when w covers everything, else by scanChunks. Not
-// under mu.
-func (x *index) perFlow(w Window, fs flowSet, nf int, fn func(flowDir uint32, b Bucket)) {
+// B): from the totals under one hold of mu when w covers everything, else by scanChunks, which
+// stops within a block once ctx is done: perFlow then returns false. Not under mu.
+func (x *index) perFlow(ctx context.Context, w Window, fs flowSet, nf int, fn func(flowDir uint32, b Bucket)) bool {
 	x.mu.RLock()
 	if x.whole(w) {
 		defer x.mu.RUnlock()
@@ -556,13 +556,19 @@ func (x *index) perFlow(w Window, fs flowSet, nf int, fn func(flowDir uint32, b 
 				}
 			}
 		}
-		return
+		return true
 	}
 	x.mu.RUnlock()
+	read, cancelled := 0, false
 	x.scanChunks(w, fs, nf, func(r record) bool {
+		if read++; read%blockLen == 0 && ctx.Err() != nil {
+			cancelled = true
+			return false
+		}
 		fn(r.flow, Bucket{1, int64(r.size)})
 		return true
 	})
+	return !cancelled
 }
 
 // scanChunks is scan for long scans: it takes mu (read) for one sealed chunk at a time, so

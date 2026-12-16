@@ -389,16 +389,24 @@ func (v *View) ProtocolActivity(w Window) (out [ProtoICMP + 1]Bucket) {
 // smaller window is scanned, taking the index's lock one sealed chunk at a time, so indexing and
 // other queries go on meanwhile. Flows that appear during the scan are left out.
 func (v *View) ConversationActivity(w Window) []ConversationActivity {
+	return v.ConversationActivityCtx(context.Background(), w)
+}
+
+// ConversationActivityCtx is ConversationActivity that can be abandoned: once ctx is done a
+// windowed scan stops within a block and it returns nil. Over the whole span it ignores ctx.
+func (v *View) ConversationActivityCtx(ctx context.Context, w Window) []ConversationActivity {
 	x := v.x
 	x.mu.RLock()
 	fs, _ := v.mask()
 	nf, acc := len(x.flows), make([]Bucket, len(x.convs))
 	x.mu.RUnlock()
-	x.perFlow(w, fs, nf, func(fd uint32, b Bucket) { // under x.mu: the flows existed at the start
+	if !x.perFlow(ctx, w, fs, nf, func(fd uint32, b Bucket) { // under x.mu: the flows existed at the start
 		a := &acc[x.flows[fd&flowMask].Conv]
 		a.Packets += b.Packets
 		a.Bytes += b.Bytes
-	})
+	}) {
+		return nil
+	}
 	var out []ConversationActivity
 	for id, a := range acc {
 		if a.Packets > 0 {
@@ -412,16 +420,23 @@ func (v *View) ConversationActivity(w Window) []ConversationActivity {
 // the whole span it is answered from precomputed totals; a smaller window is scanned as
 // ConversationActivity's is.
 func (v *View) FlowActivity(w Window) []FlowActivity {
+	return v.FlowActivityCtx(context.Background(), w)
+}
+
+// FlowActivityCtx is FlowActivity that can be abandoned, as ConversationActivityCtx.
+func (v *View) FlowActivityCtx(ctx context.Context, w Window) []FlowActivity {
 	x := v.x
 	x.mu.RLock()
 	fs, _ := v.mask()
 	acc := make([][2]Bucket, len(x.flows)) // 0: sent by the flow's A
 	x.mu.RUnlock()
-	x.perFlow(w, fs, len(acc), func(fd uint32, b Bucket) {
+	if !x.perFlow(ctx, w, fs, len(acc), func(fd uint32, b Bucket) {
 		a := &acc[fd&flowMask][fd>>31]
 		a.Packets += b.Packets
 		a.Bytes += b.Bytes
-	})
+	}) {
+		return nil
+	}
 	x.mu.RLock()
 	defer x.mu.RUnlock()
 	var out []FlowActivity

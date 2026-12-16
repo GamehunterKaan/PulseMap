@@ -162,7 +162,8 @@ caught, logged and shown in a dialog with the log path (D18).
   Whole-capture `ConversationActivity` and `FlowActivity` come from per-flow totals. Windowed
   per-conversation and per-flow queries, `Lanes` and export's frame marking scan the records in
   the window, taking the index's read lock for one sealed chunk at a time so indexing and other
-  queries go on between chunks; flows that appear during a scan are left out of it. Keyed per-block
+  queries go on between chunks; flows that appear during a scan are left out of it. The `…Ctx`
+  forms of the activity queries stop within a block once their context is done. Keyed per-block
   summaries were measured at 0.9–1.0 entries per packet, no cheaper than the records. Spike S10
   on a 100M-packet index: `Activity(span, 400)` 8 ms cold, 2.4 ms warm (2M packets: 6 and 1 ms);
   windowed queries about 9M packets per second in the window.

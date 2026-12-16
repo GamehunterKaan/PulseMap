@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"math/rand/v2"
+	"slices"
 	"sort"
 	"testing"
 	"time"
@@ -435,5 +436,28 @@ func TestLanesAreExact(t *testing.T) {
 	cancel()
 	if got := c.Lanes(ctx, span, 10, convs); got != nil {
 		t.Fatal("a cancelled lanes query answered")
+	}
+}
+
+// A cancelled windowed activity query answers nil; the whole span, from totals, ignores ctx; an
+// uncancelled one answers as the plain query (E2 item 2).
+func TestActivityCtx(t *testing.T) {
+	b, _, _ := shuffledCapture(t, 2*chunkLen+999, 40*time.Millisecond)
+	c := openBytes(t, b)
+	span := c.Span()
+	win := Window{span.Start + 999, span.End - 54321}
+	cancelled, cancel := context.WithCancel(context.Background())
+	cancel()
+	bg := context.Background()
+	if c.FlowActivityCtx(cancelled, win) != nil || c.ConversationActivityCtx(cancelled, win) != nil {
+		t.Error("a cancelled windowed query answered")
+	}
+	for _, w := range []Window{span, win} {
+		if !slices.Equal(c.FlowActivityCtx(bg, w), c.FlowActivity(w)) || !slices.Equal(c.ConversationActivityCtx(bg, w), c.ConversationActivity(w)) {
+			t.Errorf("window %v: the ctx queries differ from the plain ones", w)
+		}
+	}
+	if len(c.FlowActivityCtx(cancelled, span)) == 0 || !slices.Equal(c.ConversationActivityCtx(cancelled, span), c.ConversationActivity(span)) {
+		t.Error("the whole span from totals didn't ignore ctx")
 	}
 }
