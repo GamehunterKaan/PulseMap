@@ -99,12 +99,29 @@ func (b *bar) Layout(gtx layout.Context, th *Theme, v *View) int {
 		button(&b.faster, "+", true),
 		gap,
 		text(clock, roleText),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			if !has {
+				return layout.Dimensions{}
+			}
+			return layout.Inset{Right: unit.Dp(14)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return v.filterBar.Layout(gtx, th, v)
+			})
+		}),
 		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 			l := material.Label(th.M, unit.Sp(13), status)
 			l.Color = th.role(role)
 			l.MaxLines = 1
 			return layout.W.Layout(gtx, l.Layout)
 		}),
+	}
+	if v.fview != nil && !v.fview.Progress().Done && !v.indexing() {
+		// The filter's pass over the index (D67): results are exact while it runs.
+		p := v.fview.Progress()
+		frac := float32(0)
+		if p.TotalBytes > 0 {
+			frac = float32(p.BytesRead) / float32(p.TotalBytes)
+		}
+		children = append(children, text(fmt.Sprintf("Filtering %d%%", int(frac*100)), roleMuted))
 	}
 	if v.indexing() {
 		p := v.capture.Progress()

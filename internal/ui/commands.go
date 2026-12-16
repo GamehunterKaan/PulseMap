@@ -42,6 +42,8 @@ func (v *View) buildCommands() []command {
 		{title: "Go to start", keys: []key.Filter{{Name: key.NameHome}}, run: func() { v.seek(v.capture.Span().Start) }, ok: hasCapture},
 		{title: "Go to end", keys: []key.Filter{{Name: key.NameEnd}}, run: func() { v.seek(v.capture.Span().End) }, ok: hasCapture},
 		{title: "Cancel indexing", run: v.cancelIndexing, ok: v.indexing},
+		{title: "Filter…", keys: []key.Filter{{Name: "F", Required: ctrl}}, run: v.filterBar.focusField, ok: hasCapture},
+		{title: "Clear filter", run: v.clearFilter, ok: func() bool { return v.filter != nil }},
 		// Escape also cancels a tab drag (dockui.go): the drag comes first.
 		{title: "Clear selection", keys: []key.Filter{{Name: key.NameEscape}}, run: v.clearSelection, ok: func() bool { return v.sel.count() > 0 && !v.dockUI.drag.pressed }},
 	}
@@ -77,14 +79,16 @@ func (v *View) buildCommands() []command {
 
 // shortcuts runs the command whose key was pressed. Only available commands listen, so a key a
 // command doesn't want now (an arrow outside the Timeline) is left for whoever else wants it.
-func (v *View) shortcuts(gtx layout.Context) {
+func (v *View) shortcuts(gtx layout.Context, typing bool) {
 	var filters []event.Filter
 	for _, c := range v.commands {
 		if !c.available() {
 			continue
 		}
 		for _, f := range c.keys {
-			filters = append(filters, f)
+			if !typing || whileTyping(f) {
+				filters = append(filters, f)
+			}
 		}
 	}
 	for {
@@ -101,6 +105,12 @@ func (v *View) shortcuts(gtx layout.Context) {
 			c.run()
 		}
 	}
+}
+
+// whileTyping says whether a shortcut still works while a text field has the caret: Ctrl chords
+// and F6 do; Escape is the field's own (S6).
+func whileTyping(f key.Filter) bool {
+	return f.Required.Contain(key.ModShortcut) || f.Name == key.NameF6
 }
 
 // commandFor finds the available command a key runs; one key may serve a command per pane.

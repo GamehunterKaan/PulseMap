@@ -235,8 +235,16 @@ dir       = "src" | "dst"
   stack at each leaf, five drop zones when a tab is dragged, inside the main window only, one pane
   of each kind. Gio has no docking widget; we build one (M1 track B).
 - **Window-wide bar** (D41): across the top: the command list and Open buttons, play, speed,
-  clock, capture status (or the last error), indexing progress and cancel. Cancel keeps what was
-  indexed.
+  clock, the filter field, capture status (or the last error), indexing or the filter's pass,
+  and cancel. Cancel keeps what was indexed.
+- **Filter field** (D120): Ctrl+F (the "Filter…" command) puts the caret in it; while it has the
+  caret it takes every key but Escape, F6 and Ctrl chords, and Escape or a press in a pane leaves
+  it. Each keystroke only parses: an error gives the field a warning border and a "!" mark,
+  underlines the token at fault and writes the message under the field, over the panes. Enter
+  applies a valid filter (the border then shows one is in effect); Enter on an empty field, or
+  "Clear filter", clears it. ↑ and ↓ recall this session's applied filters; nothing is saved.
+  Every pane's counts go through the filtered view; the bar shows "Filtering n%" while its pass
+  runs.
 - **Command list** (D42): Ctrl+Shift+P lists every available action with its shortcut; a button
   opens it. Typing filters by words in any order; ↑ ↓ choose, Enter runs, Escape or a click outside
   closes. Shortcuts are dispatched from the same table, and while the list is open its search box
@@ -340,7 +348,8 @@ dir       = "src" | "dst"
 - **Keyboard** (D69): one pane has focus, shown by a warm 2 dp ring; a press anywhere in a pane
   or on its tab focuses it. F6 / Shift+F6 move focus between visible panes in reading order;
   Ctrl+Tab / Ctrl+Shift+Tab switch tabs in the focused pane's stack. Window-wide: Space play or
-  pause, + and − speed, Home and End, Ctrl+O, Ctrl+Shift+P, Ctrl+W close the focused pane.
+  pause, + and − speed, Home and End, Ctrl+O, Ctrl+F the filter field, Ctrl+Shift+P, Ctrl+W close
+  the focused pane, Escape clear the selection.
   The arrows belong to the focused pane: in the Timeline ← and → step a twentieth of the capture;
   in the Graph the four arrows pan a tenth of the pane. While the Graph is open, Ctrl+= (or
   Ctrl++) and Ctrl+− zoom about the pane's centre and Ctrl+0 fits to view.

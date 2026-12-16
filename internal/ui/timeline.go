@@ -18,20 +18,21 @@ import (
 )
 
 func init() {
-	registerPane(PaneTimeline, func(v *View) pane { return &Timeline{p: &v.player} })
+	registerPane(PaneTimeline, func(v *View) pane { return &Timeline{s: &v.shared} })
 }
 
 // Timeline is the Timeline pane: activity over the whole capture and the playhead, which a
 // click or drag moves (SPEC §6). Playback controls are in the window-wide bar (D41).
 type Timeline struct {
-	p    *player
+	s    *shared
 	seek struct{} // pointer tag for the histogram
 
 	hist    []engine.Bucket
 	histKey struct {
-		span engine.Window
-		ip   int64
-		n    int
+		span    engine.Window
+		view    *engine.View
+		changes uint64
+		n       int
 	}
 }
 
@@ -39,19 +40,19 @@ func (t *Timeline) layout(gtx layout.Context, th *Theme) {
 	size := gtx.Constraints.Max
 	fillRect(gtx.Ops, image.Rectangle{Max: size}, th.Surface)
 	layout.UniformInset(unit.Dp(8)).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		return t.histogram(gtx, th, t.p)
+		return t.histogram(gtx, th, &t.s.player)
 	})
 }
 
-func (t *Timeline) reset() { *t = Timeline{p: t.p} }
+func (t *Timeline) reset() { *t = Timeline{s: t.s} }
 
 func (t *Timeline) stop() {}
 
 func (t *Timeline) commands() []command {
 	// The arrows seek while the Timeline has focus (D69).
 	return []command{
-		{title: "Step back (Timeline)", keys: []key.Filter{{Name: key.NameLeftArrow}}, run: func() { t.p.step(-1) }, focused: true},
-		{title: "Step forward (Timeline)", keys: []key.Filter{{Name: key.NameRightArrow}}, run: func() { t.p.step(+1) }, focused: true},
+		{title: "Step back (Timeline)", keys: []key.Filter{{Name: key.NameLeftArrow}}, run: func() { t.s.step(-1) }, focused: true},
+		{title: "Step forward (Timeline)", keys: []key.Filter{{Name: key.NameRightArrow}}, run: func() { t.s.step(+1) }, focused: true},
 	}
 }
 
@@ -85,12 +86,13 @@ func (t *Timeline) histogram(gtx layout.Context, th *Theme, v *player) layout.Di
 		}
 	}
 
-	// Activity bars, recomputed only when the index or the width changes.
+	// Activity bars, through the filter, recomputed only when the index, the filter or the
+	// width changes.
 	n := max(size.X/3, 1)
-	ip := c.Stats().IP
-	if t.histKey.span != span || t.histKey.ip != ip || t.histKey.n != n {
-		t.hist = c.Activity(span, n)
-		t.histKey.span, t.histKey.ip, t.histKey.n = span, ip, n
+	view := t.s.view()
+	if ch := view.Changes(); t.histKey.span != span || t.histKey.view != view || t.histKey.changes != ch || t.histKey.n != n {
+		t.hist = view.Activity(span, n)
+		t.histKey.span, t.histKey.view, t.histKey.changes, t.histKey.n = span, view, ch, n
 	}
 	var peak int64 = 1
 	for _, b := range t.hist {

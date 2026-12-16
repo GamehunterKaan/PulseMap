@@ -6,6 +6,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"gioui.org/io/key"
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/unit"
@@ -98,13 +99,14 @@ type View struct {
 	shared         // the capture, playback, filter, window, selection and window totals (shared.go)
 	message string // the last error, shown in the bar until the next capture opens
 
-	dock     *Dock
-	dockUI   dockUI
-	focus    PaneKind // the pane with keyboard focus (D69); see focused
-	bar      bar
-	commands []command
-	palette  palette
-	prefs    prefs
+	dock      *Dock
+	dockUI    dockUI
+	focus     PaneKind // the pane with keyboard focus (D69); see focused
+	bar       bar
+	filterBar filterBar
+	commands  []command
+	palette   palette
+	prefs     prefs
 
 	// Opening runs off the frame (D62); the result arrives here and wake redraws the window.
 	opened   chan openResult
@@ -294,8 +296,9 @@ func (v *View) setTheme(t string) {
 func (v *View) Frame(gtx layout.Context) layout.Dimensions {
 	v.receive()
 	if !v.palette.open {
-		// Window-wide shortcuts; while the command list is open its search box takes the keys.
-		v.shortcuts(gtx)
+		// Window-wide shortcuts; while the command list is open its search box takes the keys,
+		// and while the filter field has the caret it takes all but Ctrl chords and F6 (S6).
+		v.shortcuts(gtx, v.filterBar.typing(gtx))
 	}
 	v.advance(gtx.Now)
 	if at := v.refreshShared(gtx.Now); !at.IsZero() {
@@ -318,6 +321,7 @@ func (v *View) Frame(gtx layout.Context) layout.Dimensions {
 	off.Pop()
 	if v.dockUI.clicked != "" {
 		v.focus = v.dockUI.clicked
+		gtx.Execute(key.FocusCmd{})     // a press in a pane takes the caret out of the filter field
 		gtx.Execute(op.InvalidateCmd{}) // redraw the ring
 	}
 
