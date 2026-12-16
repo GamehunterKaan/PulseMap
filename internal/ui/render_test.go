@@ -147,19 +147,24 @@ func TestRenderDockDrag(t *testing.T) {
 	}
 }
 
-// TestRenderPlaceholderAndEmpty: a placeholder pane shown by a click on its tab, and the hint
+// TestRenderTabClickAndEmpty: a pane shown by a click on its tab, and the hint
 // when every pane is closed.
-func TestRenderPlaceholderAndEmpty(t *testing.T) {
+func TestRenderTabClickAndEmpty(t *testing.T) {
 	for _, p := range palettes {
 		t.Run(p.Name, func(t *testing.T) {
 			h := newHarness(t, p, "../../testdata/small.pcap", image.Pt(800, 500), 0.5)
+			for _, k := range paneKinds {
+				if h.v.panes[k] == nil {
+					t.Fatalf("%s isn't registered", k.Title())
+				}
+			}
 			matrix := tabCentre(t, h, PaneMatrix)
 			h.pointer(pointer.Press, matrix.X, matrix.Y)
 			h.pointer(pointer.Release, matrix.X, matrix.Y)
 			if got := h.v.dock.Root.visible(); got[0] != PaneMatrix {
 				t.Fatalf("visible %v", got)
 			}
-			checkRender(t, "dock_placeholder", p, h.screenshot())
+			checkRender(t, "dock_tab_click", p, h.screenshot())
 			for _, k := range paneKinds {
 				h.v.dock.Close(k)
 			}

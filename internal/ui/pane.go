@@ -9,8 +9,8 @@ import (
 //
 //	func init() { registerPane(PaneFlows, func(v *View) pane { return &Flows{s: &v.shared} }) }
 //
-// The View makes one of each registered kind when it is made and keeps it for its life; a kind
-// with nothing registered shows a placeholder.
+// The View makes one of each registered kind when it is made and keeps it for its life; every
+// kind is registered (TestRenderTabClickAndEmpty).
 
 // pane is one kind of pane in the window.
 type pane interface {
@@ -92,11 +92,7 @@ func (v *View) paneCommands() []command {
 	return cmds
 }
 
-// drawPane draws kind k's pane, or a placeholder for a kind no file has registered yet.
+// drawPane draws kind k's pane.
 func (v *View) drawPane(gtx layout.Context, k PaneKind) {
-	if p := v.panes[k]; p != nil {
-		p.layout(gtx, v.th)
-		return
-	}
-	hint(gtx, v.th, k.Title()+" arrives in M2") // a placeholder, so docking can be tried with all six (D40)
+	v.panes[k].layout(gtx, v.th)
 }
