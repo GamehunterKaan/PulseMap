@@ -3,6 +3,7 @@ package ui
 import (
 	"image"
 	"math"
+	"slices"
 	"testing"
 	"time"
 
@@ -315,10 +316,10 @@ func TestGraphRanksByWindow(t *testing.T) {
 	w := engine.Window{Start: span.Start, End: span.Start + (span.End-span.Start)/3}
 	t0 := time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC)
 	before := g.graphData
-	if !g.refresh(c, w, t0) || g.graphData != before {
+	if !g.refresh(c.View, w, t0) || g.graphData != before {
 		t.Fatal("a window just moved was ranked at once, want it to settle first")
 	}
-	if g.refresh(c, w, t0.Add(windowSettle)); g.graphData == before || g.win != w {
+	if g.refresh(c.View, w, t0.Add(windowSettle)); g.graphData == before || g.win != w {
 		t.Fatal("a settled window wasn't ranked")
 	}
 	want := make([]int64, len(g.eps))
@@ -361,5 +362,53 @@ func TestGraphDrawnSetStable(t *testing.T) {
 	h.scroll(f32.Pt(float32(r.Min.X+r.Max.X)/2, float32(r.Min.Y+r.Max.Y)/2), -5)
 	if g.graphData != before {
 		t.Fatal("the drawn set was counted again while playing or zooming")
+	}
+}
+
+// The Graph follows the filter: it draws only endpoints and conversations with matching
+// packets, counted through the filtered view, and clearing the filter draws them all again
+// (SPEC §6, D120).
+func TestGraphFollowsFilter(t *testing.T) {
+	h := newHarness(t, DarkPalette, "../../testdata/small.pcap", image.Pt(1000, 640), 0.5)
+	g := &h.v.graph
+	before := slices.Clone(g.drawn)
+	f, err := engine.ParseFilter("udp")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.v.setFilter(f)
+	h.waitFilter()
+	h.frame()
+	if g.view != h.v.fview {
+		t.Fatal("the Graph still counts the unfiltered view")
+	}
+	want := map[engine.EndpointID]int64{}
+	for _, a := range h.v.fview.ConversationActivity(h.v.fview.Span()) {
+		cv := g.convs[a.Conv]
+		want[cv.A] += a.Packets
+		if cv.B != cv.A {
+			want[cv.B] += a.Packets
+		}
+	}
+	if len(want) == 0 || len(want) == len(before) {
+		t.Fatalf("udp matches %d of %d endpoints: pick another filter", len(want), len(before))
+	}
+	if len(g.drawn)+g.hidden != len(want) {
+		t.Fatalf("drawn %d + hidden %d, want %d endpoints with udp packets", len(g.drawn), g.hidden, len(want))
+	}
+	for _, id := range g.drawn {
+		if want[engine.EndpointID(id)] == 0 || g.epPackets[id] != want[engine.EndpointID(id)] {
+			t.Fatalf("endpoint %d: %d packets drawn, %d with udp", id, g.epPackets[id], want[engine.EndpointID(id)])
+		}
+	}
+	for _, ci := range g.edges {
+		if g.convPacks[ci] == 0 {
+			t.Fatalf("conversation %d has no udp packets but is drawn", ci)
+		}
+	}
+	h.v.setFilter(nil)
+	h.frame()
+	if g.view != h.v.capture.View || !slices.Equal(g.drawn, before) {
+		t.Fatal("clearing the filter doesn't draw every endpoint again")
 	}
 }

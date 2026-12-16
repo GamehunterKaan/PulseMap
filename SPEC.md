@@ -344,6 +344,10 @@ dir       = "src" | "dst"
   6 dp is a drag and pans. Selected endpoints get a thicker ring and selected conversations a
   wider edge, in the warm accent; endpoints and edges carrying selected packets in the window
   get a lighter warm ring or edge (D89(3)).
+- **The Graph and the filter** (D120): the Graph counts, ranks, sizes and pulses through the
+  filtered view. Endpoints and conversations with no matching packets are not drawn; a new filter
+  is counted at once and the layout moves on from where it was; the legend counts only matching
+  packets. Clearing the filter draws everything again.
 - **Flows pane in M2** (D89(6), S21, D110): every flow with packets in the window and filter, from
   the shared count, in a table that draws only the rows in view. Columns: protocol, A, B
   (address:port, IPv6 in brackets, the address alone without ports), packets and bytes in the

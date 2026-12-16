@@ -23,7 +23,7 @@ func (p graphPane) layout(gtx layout.Context, th *Theme) {
 		hint(gtx, th, "No capture open. Open one with Ctrl+O.")
 		return
 	}
-	v.graph.Layout(gtx, th, v.capture, v.window(), v.playhead, v.travel())
+	v.graph.Layout(gtx, th, v.view(), v.window(), v.playhead, v.travel())
 }
 
 func (p graphPane) reset() {
