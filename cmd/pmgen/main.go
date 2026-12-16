@@ -30,6 +30,7 @@ func main() {
 	flag.Float64Var(&o.Malformed, "malformed", 0, "share of frames damaged on purpose")
 	flag.IntVar(&o.Flows, "flows", 0, "if > 0, IP packets belong to this many long-lived flows; else one source port per packet")
 	flag.BoolVar(&o.Network, "network", false, "network-shaped traffic: -hosts clients and servers in subnets, scans, noise; not with -flows")
+	flag.IntVar(&o.Snap, "snap", 0, "if > 0, capture each frame to at most this many bytes (its wire length is kept)")
 	writeManifest := flag.Bool("manifest", false, "also write <output>.json with the expected counts")
 	flag.Parse()
 	if *out == "" || o.Packets < 0 || o.Hosts < 2 || o.Rate <= 0 || o.Flows < 0 || (o.Network && (o.Hosts < 8 || o.Flows > 0)) {

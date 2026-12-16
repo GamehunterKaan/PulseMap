@@ -21,6 +21,7 @@ type options struct {
 	Malformed float64 // share of frames that are damaged on purpose
 	Flows     int     // if > 0, IP packets belong to this many long-lived flows (D31); else each gets a random source port
 	Network   bool    // network-shaped traffic among Hosts endpoints (D76); Flows is then unused
+	Snap      int     // if > 0, frames are captured to at most this many bytes, as a capture's snap length
 }
 
 // manifest is the truth about a generated capture; engine tests compare against it.
@@ -147,7 +148,11 @@ func generate(w packetWriter, o options) (manifest, error) {
 			m.LastNs = ts.UnixNano()
 		}
 		m.Frames++
-		if err := w.WritePacket(gopacket.CaptureInfo{Timestamp: ts, CaptureLength: len(frame), Length: len(frame), InterfaceIndex: 0}, frame); err != nil {
+		data := frame
+		if o.Snap > 0 && len(data) > o.Snap {
+			data = data[:o.Snap]
+		}
+		if err := w.WritePacket(gopacket.CaptureInfo{Timestamp: ts, CaptureLength: len(data), Length: len(frame), InterfaceIndex: 0}, data); err != nil {
 			return m, err
 		}
 	}

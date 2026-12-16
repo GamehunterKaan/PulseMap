@@ -213,11 +213,42 @@ func (l *forceLayout) setGraph(nodes []int32, edges [][2]int32) {
 		}
 		if changed {
 			c.temp = max(c.temp, heatChanged)
+			l.compact(c)
 		}
 		c.offset = ctr
 		l.shapeSmall(c)
 	}
 	l.pack()
+}
+
+// compact readies a changed component to settle as a fresh layout would. Its nodes, kept from a
+// different graph, may start too far apart for heatChanged's travel (about 17 units) to bring
+// together, and it would settle stretched: net-large under udp, laid out over the unfiltered
+// layout, settled about 2.5 times as wide as fresh, with long edges and tiny nodes. So a
+// component much wider than its nodes need is shrunk towards its centre, keeping its shape (a
+// fresh one's RMS radius is 0.3 to 0.75 of the root of its nodes' summed squared room, a ring's
+// 1.1), and it is warmed enough to travel its own reach.
+func (l *forceLayout) compact(c *component) {
+	var rms, room float64
+	for _, id := range c.nodes {
+		p := l.local[id]
+		rms += float64(p.X*p.X + p.Y*p.Y)
+		w := float64(max(l.sep, 1) * l.w(id)) // 1: the forces' own spacing
+		room += w * w
+	}
+	rms, room = math.Sqrt(rms/float64(len(c.nodes))), math.Sqrt(room)
+	if rms > 1.5*room { // a settled ring reaches about 1.1
+		k := float32(0.7 * room / rms)
+		for _, id := range c.nodes {
+			l.local[id] = l.local[id].Mul(k)
+		}
+	}
+	reach := float32(0)
+	for _, id := range c.nodes {
+		p := l.local[id]
+		reach = max(reach, p.X*p.X+p.Y*p.Y)
+	}
+	c.temp = max(c.temp, 0.03*float32(math.Sqrt(float64(reach)))) // travel ≈ temp/0.03
 }
 
 // shapeSmall fixes the layout of components the strip holds: one node at the centre, a pair

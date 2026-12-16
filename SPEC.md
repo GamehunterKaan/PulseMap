@@ -358,8 +358,9 @@ dir       = "src" | "dst"
     endpoints, by packets sent and received in the window, are laid out (D85; ranked off the frame
     once the window settles) (N, D44, spike S13: the GPU's ceiling). Of those, the pane
     shows as many, busiest first, as it has room for: one per 64 × 64 dp at the fitted view,
-    growing with the square of the zoom (D77, D81). A note in the top left counts the rest, "+k more
-    endpoints, not drawn". An edge is drawn when both its endpoints are.
+    growing with the square of the zoom (D77, D81). A note in the top left counts the rest with
+    packets in the view, "+k more endpoints, not drawn", or says "No packets match …" when the
+    filter matches none. An edge is drawn when both its endpoints are.
   - A node's share is the square root of its packets in the window over the busiest's, so area
     follows packets (D85).
     Its room in the layout is 1 + 2 × share edge lengths (3 for the busiest), and two nodes keep
@@ -407,7 +408,10 @@ dir       = "src" | "dst"
 - **The Graph and the filter** (D120): the Graph counts, ranks, sizes and pulses through the
   filtered view. Endpoints and conversations with no matching packets are not drawn; a new filter
   is counted at once and the layout moves on from where it was; the legend counts only matching
-  packets. Clearing the filter draws everything again.
+  packets. Clearing the filter draws everything again. A group the filter changes settles about
+  as compact as a fresh layout of it: if its kept positions spread it much wider than its nodes
+  need, it is shrunk towards its centre, keeping its shape, and warmed enough to travel its
+  reach (net-large under udp had settled 2.5 times as wide, with tiny nodes).
 - **Matrix pane** (D126(1)–(3), S25): the busiest endpoints in the window and filter (packets sent
   and received) that fit at 14 dp a cell, ordered by address so subnets form blocks (a subnet's
   border drawn), with "+k more endpoints, not shown". A row's cell is the packets that endpoint sent

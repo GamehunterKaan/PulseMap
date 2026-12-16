@@ -41,6 +41,11 @@ session the same afternoon.
   of CPU a page, about half of it shaping, and the new paths added GPU time. Glyphs from a
   per-character cache passed to `Shaper.Shape` halve the CPU; one cached path per character,
   placed per glyph, removes the CPU but costs 40–100 ms of GPU in thousands of fills (spike S21).
+- **A force layout's temperature caps how far a node can ever travel.** With displacement capped at
+  the temperature and cooling ×0.97 a step, a component restarted at 0.5 moves each node at most
+  about 17 units in all. Nodes kept from another graph (a filter, a grown capture) or seeded on a
+  spiral by ID start further apart than that and settle stretched, looking fine in tests on small
+  captures. Warm a component to its own reach, or shrink it first (Graph under udp, net-large).
 - **Thousands of small rectangles cost GPU every frame, even unchanged.** Lanes' bars, about 6,700
   rectangles in one `clip.Outline` path per colour, took a whole window from about 6 ms to 15–16 ms
   a frame (worst 21), with 1.6 ms of CPU: Gio rasterises the path again each frame. Drawn into an

@@ -333,3 +333,48 @@ func TestLayoutSubnetPull(t *testing.T) {
 		t.Fatalf("group centres %.2f spreads apart with the pull, %.2f without", with, without)
 	}
 }
+
+// A filter keeps a few nodes from far-apart components and joins them in a new one: their kept
+// positions are too far apart for a changed component's heat to gather, so setGraph shrinks it
+// to about a fresh layout's size (net-large under udp settled 2.5 times as wide).
+func TestLayoutRegathers(t *testing.T) {
+	const stars, leaves = 30, 150
+	var nodes []int32
+	var edges [][2]int32
+	hubs := make([]int32, stars)
+	for s := range stars {
+		hubs[s] = int32(len(nodes))
+		nodes = append(nodes, hubs[s])
+		for range leaves {
+			id := int32(len(nodes))
+			nodes = append(nodes, id)
+			edges = append(edges, [2]int32{hubs[s], id})
+		}
+	}
+	l := settle(t, nodes, edges)
+
+	// The filtered graph: each star's hub and its first leaf, all leaves joined to one new hub.
+	join := int32(len(nodes))
+	var kept []int32
+	var kedges [][2]int32
+	for _, h := range hubs {
+		kept = append(kept, h, h+1)
+		kedges = append(kedges, [2]int32{h, h + 1}, [2]int32{join, h + 1})
+	}
+	kept = append(kept, join)
+	l.setGraph(kept, kedges)
+	l.run(5000)
+	fresh := settle(t, kept, kedges)
+
+	extent := func(l *forceLayout) float32 {
+		var r float32
+		for _, id := range kept {
+			p := l.local[id]
+			r = max(r, float32(math.Hypot(float64(p.X), float64(p.Y))))
+		}
+		return r
+	}
+	if got, want := extent(l), extent(fresh); got > 1.5*want {
+		t.Errorf("after the filter the component reaches %.1f from its centre; laid out fresh, %.1f", got, want)
+	}
+}

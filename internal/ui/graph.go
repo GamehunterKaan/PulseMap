@@ -823,8 +823,13 @@ func (g *Graph) Layout(gtx layout.Context, th *Theme, v *engine.View, win engine
 
 	tip := g.hovered(gtx, th)
 	g.labels = append(g.labels[:0], g.drawLegend(gtx, th))
-	if more := len(g.eps) - g.shownN; more > 0 {
-		note := fmt.Sprintf("+%d more endpoints, not drawn", more)
+	note := ""
+	if n, ok := g.s.matched(); ok && n == 0 && g.s.filter != nil {
+		note = "No packets match " + g.s.filter.String()
+	} else if more := g.hidden + len(g.drawn) - g.shownN; more > 0 { // endpoints with packets in the view
+		note = fmt.Sprintf("+%d more endpoints, not drawn", more)
+	}
+	if note != "" {
 		g.labels = append(g.labels, box(gtx, th, image.Pt(gtx.Dp(8), gtx.Dp(8)), []string{note}, nil))
 	}
 	g.drawLabels(gtx, th)

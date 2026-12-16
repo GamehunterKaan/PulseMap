@@ -412,3 +412,31 @@ func TestGraphFollowsFilter(t *testing.T) {
 		t.Fatal("clearing the filter doesn't draw every endpoint again")
 	}
 }
+
+// Headless render check: a network-shaped capture (net-small: 622 endpoints) laid out, then
+// filtered to udp. The filtered layout starts from the unfiltered one's positions, as in the app,
+// and must settle as compact as a fresh one: readable nodes, no stretched components (S24's
+// net-large under udp). The note counts only endpoints with matching packets.
+func TestRenderGraphFiltered(t *testing.T) {
+	for _, p := range palettes {
+		t.Run(p.Name, func(t *testing.T) {
+			h := newHarness(t, p, "../../testdata/net-small.pcapng", image.Pt(1000, 640), 0.5)
+			h.press("F", key.ModShortcut)
+			h.typeFilter("udp")
+			h.press(key.NameReturn, 0)
+			h.waitFilter()
+			h.press(key.NameEscape, 0)
+			g := &h.v.graph
+			with := 0
+			for _, n := range g.epPackets {
+				if n > 0 {
+					with++
+				}
+			}
+			if with == len(g.eps) || with != g.hidden+len(g.drawn) {
+				t.Fatalf("%d endpoints of %d have udp packets; drawn %d and hidden %d", with, len(g.eps), len(g.drawn), g.hidden)
+			}
+			checkRender(t, "graph_filtered", p, h.screenshot())
+		})
+	}
+}

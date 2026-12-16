@@ -25,6 +25,30 @@ func TestRoundTrip(t *testing.T) {
 	}
 }
 
+// With a snap length the frames are cut, and the engine still counts each packet's wire bytes.
+func TestRoundTripSnap(t *testing.T) {
+	o := options{Packets: 3000, Hosts: 120, Seed: 9, Rate: 500, IPv6: 0.3, NonIP: 0.02, Network: true, Snap: 96}
+	roundTrip(t, o, ".pcapng")
+	path := filepath.Join(t.TempDir(), "gen.pcapng")
+	m, err := write(path, o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := engine.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	c.Wait()
+	var bytes int64
+	for _, b := range c.Filter(nil).Activity(c.Span(), 1) {
+		bytes += b.Bytes
+	}
+	if bytes != m.Bytes {
+		t.Errorf("bytes = %d, want %d", bytes, m.Bytes)
+	}
+}
+
 func roundTrip(t *testing.T, o options, ext string) {
 	{
 		t.Run(fmt.Sprintf("%s flows=%d network=%v", ext, o.Flows, o.Network), func(t *testing.T) {

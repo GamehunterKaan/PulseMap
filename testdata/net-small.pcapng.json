@@ -1,0 +1,15 @@
+{
+  "frames": 6000,
+  "ip": 5894,
+  "nonIP": 106,
+  "tcp": 3889,
+  "udp": 1653,
+  "icmp": 352,
+  "malformed": {},
+  "endpoints": 622,
+  "conversations": 2142,
+  "flows": 3383,
+  "bytes": 3848556,
+  "firstNs": 1767268800001893354,
+  "lastNs": 1767268810128152512
+}
