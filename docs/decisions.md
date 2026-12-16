@@ -845,3 +845,17 @@ returning, for the capture's key; D62's "never blocks on the rest of the file" s
 Directions returned to `ConversationActivity` in 6b7e839, after track B's test summed them. *The price:* two
 names for each activity query.
 
+**D140. Subnet folding (the product owner, 2026-12-16).**
+Round M2-6, after S24's rendered variants (`PulseMap-notes/s24`, 2073139). Settles #7.
+*Decision:* (1) the word is "subnet": the endpoints sharing a prefix, drawn as a shaded area when
+open and as one node named by its prefix and member count ("10.1.7.0/24 · 44") when folded.
+(2) Folding is adaptive, on byte boundaries (/8, /16, /24; IPv6 /32, /48, /64): everything starts
+folded and the busiest node unfolds a step at a time while all nodes fit D77's room, so zooming in
+unfolds the busiest first. Every endpoint with traffic in the view is always inside a drawn node,
+and "+k more" goes away. A folded node counts as one of D44's 500 and takes D77's room; its size
+is its members' packets (D85); an edge between two nodes sums their conversations; traffic inside
+a node is given on hover, not drawn; selecting a node selects its endpoints. A node that unfolds
+places its members around where it was without moving the rest (D84.4). The rule is a pure
+function in `internal/ui/fold.go` (track A); track C wires it into the Graph. No engine change.
+*The price:* the largest UI item in M2; a /8 node of public addresses is a truthful but weak name.
+
