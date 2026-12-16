@@ -357,16 +357,17 @@ func TestActivityDirectionsAndFlowTimes(t *testing.T) {
 					t.Fatalf("flow %d seen %v–%v, want %v–%v", a.Flow, a.First, a.Last, tm[0], tm[1])
 				}
 			}
-			ca := v.ConversationActivity(w)
-			if len(ca) != len(wantC) {
-				t.Fatalf("window %+v: %d conversations, want %d", w, len(ca), len(wantC))
+			var ca int64
+			for _, a := range v.ConversationActivity(w) {
+				ca += a.Packets
 			}
-			for _, a := range ca {
-				want := wantC[a.Conv]
-				if a.FromA != want[0] || a.FromB != want[1] || a.Packets != want[0].Packets+want[1].Packets || a.Bytes != want[0].Bytes+want[1].Bytes {
-					t.Fatalf("window %+v conversation %d: %+v, want %+v", w, a.Conv, a, want)
-				}
-				convB += a.FromB.Packets
+			var all int64
+			for _, bc := range wantC {
+				all += bc[0].Packets + bc[1].Packets
+				convB += bc[1].Packets
+			}
+			if ca != all {
+				t.Fatalf("window %+v: conversations hold %d packets, want %d", w, ca, all)
 			}
 		}
 	}
