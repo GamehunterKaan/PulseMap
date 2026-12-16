@@ -859,3 +859,14 @@ places its members around where it was without moving the rest (D84.4). The rule
 function in `internal/ui/fold.go` (track A); track C wires it into the Graph. No engine change.
 *The price:* the largest UI item in M2; a /8 node of public addresses is a truthful but weak name.
 
+**D109. No export or hand-off while indexing (track B, provisional, 2026-12-16).** An unzoomed window is the span indexed so far, so an export during indexing would cut off; the commands are absent and Details' "Open in Wireshark" says to wait. *The price:* nothing can be exported from a capture still indexing.
+
+**D130. Export's commands (track B, provisional, 2026-12-16).** "Export shown packets…" and "Export selected packets…", one available at a time; "Open in Wireshark" as a command and as Details' last line; "Cancel export".
+
+**D131. Export's result in the bar (track B, provisional, 2026-12-16).** The result shows in the bar for eight seconds in place of the capture's status.
+
+**D132. Hand-off files' names and deletion (track B, provisional, 2026-12-16).** Hand-off files are named `<capture>-<yyyymmdd-hhmmss>-<n>.<ext>`, so a new one never lands on a file Wireshark holds. At exit only files whose Wireshark has exited are deleted (Wireshark may not have opened the others yet); the next start deletes the rest it can. Refines D122(4).
+
+**D133. An export writes what was shown when it started (track B, provisional, 2026-12-16).** A filter or selection changed meanwhile doesn't change it; the old filter's view is released when it ends.
+
+**D134. Wireshark is found with syscall's registry calls (track B, provisional, 2026-12-16).** No new module (D13, D22).
