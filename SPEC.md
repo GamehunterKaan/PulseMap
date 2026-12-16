@@ -308,14 +308,13 @@ dir       = "src" | "dst"
     packets (D6). With nothing selected: the capture (file, size, first packet's clock time,
     packets and frames, what wasn't indexed, table counts) and what is shown (the window's ends as
     offsets and clock times, the filter, the traffic). One endpoint: address, subnet, traffic and its
-    ten busiest conversations; one conversation: both ends, traffic, protocols and its ten busiest
+    ten busiest conversations; one conversation: both ends, traffic and traffic each way, protocols and its ten busiest
     flows; one flow: protocol, ends and conversation, traffic, each way, and its first
     and last packet in the whole capture (D124). Several: how many, their traffic (a
     conversation between two selected endpoints counted once), how many have no packets in the
     window and filter, and the ten busiest. Listed ends, conversations and flows are items: a click
     or Enter selects one, Ctrl+click or Ctrl+Enter adds or removes it, ↑ ↓ move between them, Ctrl+C
-    copies the pane as text. A conversation's traffic each way joins when the
-    engine gives it.
+    copies the pane as text. An endpoint's first and last seen are later.
 - **Times** (D121(1)): the bar and the Timeline's axis show offsets since the first packet
   (m:ss.mmm, h:mm:ss past an hour); Details and hover text show the offset and the clock time in
   local time with its UTC offset ("0:12.345 · 14:02:23.801 +03:00"; a date where a moment stands

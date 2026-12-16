@@ -151,6 +151,10 @@ func TestDetailsEndpointAndDrillDown(t *testing.T) {
 	if l, _ := p.line("Protocols"); l.text == "" {
 		t.Error("no protocols")
 	}
+	ca, _ := tot.conv(engine.ConversationID(items[0].id))
+	if l, _ := p.line("B → A"); l.text != totals(ca.FromB.Packets, ca.FromB.Bytes) || ca.FromA.Packets+ca.FromB.Packets != ca.Packets {
+		t.Errorf("B → A %q", l.text)
+	}
 	for _, it := range p.items()[2:] {
 		if it.kind != selFlows || h.v.capture.Flows()[it.id].Conv != engine.ConversationID(items[0].id) {
 			t.Fatalf("busiest flows: %+v", p.items())

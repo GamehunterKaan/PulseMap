@@ -530,6 +530,10 @@ func (d *detailsDocBuilder) conversation(id engine.ConversationID) {
 	d.item("B", d.addr(c.B), selEndpoints, uint32(c.B))
 	a, ok := in.tot.conv(id)
 	d.shown(a.Packets, a.Bytes, ok)
+	if ok {
+		d.field("A → B", totals(a.FromA.Packets, a.FromA.Bytes))
+		d.field("B → A", totals(a.FromB.Packets, a.FromB.Bytes))
+	}
 	var r []ranked
 	var protos [4]bool
 	for _, f := range in.tot.flows {
