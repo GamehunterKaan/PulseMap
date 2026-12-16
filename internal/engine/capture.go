@@ -126,8 +126,8 @@ type Capture struct {
 // Queries never return errors: a failed read sets Progress().Err and the query returns what it
 // could read.
 type View struct {
-	x   *index
-	sel *selection // nil: unfiltered
+	x    *index
+	pass *filterPass // nil: unfiltered
 }
 
 // Open checks that path is a pcap or pcapng file and starts indexing it in the background. It
@@ -229,9 +229,9 @@ func (c *Capture) Filter(f *Filter) *View {
 	if f == nil {
 		return c.View
 	}
-	s := &selection{f: f}
+	s := &filterPass{f: f}
 	go s.run(c.x)
-	return &View{x: c.x, sel: s}
+	return &View{x: c.x, pass: s}
 }
 
 // Progress reports indexing; for a filtered view, its pass: BytesRead and TotalBytes are then
@@ -239,7 +239,7 @@ func (c *Capture) Filter(f *Filter) *View {
 // finished index.
 func (v *View) Progress() Progress {
 	p := v.x.Progress()
-	if s := v.sel; s != nil {
+	if s := v.pass; s != nil {
 		v.x.mu.RLock()
 		p.TotalBytes = v.x.fileEnd + int64(len(v.x.tail))*recordSize
 		v.x.mu.RUnlock()
@@ -298,7 +298,7 @@ func (v *View) Packets(w Window, fn func(Packet) bool) {
 	x := v.x
 	x.mu.RLock()
 	defer x.mu.RUnlock()
-	x.ordered(w, v.sel.of(x), func(r record) bool { return fn(x.packet(r)) })
+	x.ordered(w, v.pass.of(x), func(r record) bool { return fn(x.packet(r)) })
 }
 
 // Activity splits w into n equal buckets and counts the packets and bytes in each.
@@ -310,7 +310,7 @@ func (v *View) Activity(w Window, n int) []Bucket {
 	x := v.x
 	x.mu.RLock()
 	defer x.mu.RUnlock()
-	x.activity(w, v.sel.of(x), v.sel.filtered, out)
+	x.activity(w, v.pass.of(x), v.pass.filtered, out)
 	return out
 }
 
@@ -323,7 +323,7 @@ func (v *View) ProtocolActivity(w Window) (out [ProtoICMP + 1]Bucket) {
 	x := v.x
 	x.mu.RLock()
 	defer x.mu.RUnlock()
-	x.protocols(w, v.sel.of(x), v.sel.filtered, &out)
+	x.protocols(w, v.pass.of(x), v.pass.filtered, &out)
 	return out
 }
 
@@ -334,7 +334,7 @@ func (v *View) ConversationActivity(w Window) []ConversationActivity {
 	x.mu.RLock()
 	defer x.mu.RUnlock()
 	acc := make([]Bucket, len(x.convs))
-	x.perFlow(w, v.sel.of(x), func(f uint32, b Bucket) {
+	x.perFlow(w, v.pass.of(x), func(f uint32, b Bucket) {
 		a := &acc[x.flows[f].Conv]
 		a.Packets += b.Packets
 		a.Bytes += b.Bytes
@@ -355,7 +355,7 @@ func (v *View) FlowActivity(w Window) []FlowActivity {
 	x.mu.RLock()
 	defer x.mu.RUnlock()
 	acc := make([]Bucket, len(x.flows))
-	x.perFlow(w, v.sel.of(x), func(f uint32, b Bucket) {
+	x.perFlow(w, v.pass.of(x), func(f uint32, b Bucket) {
 		acc[f].Packets += b.Packets
 		acc[f].Bytes += b.Bytes
 	})
@@ -403,7 +403,7 @@ func (v *View) Pulses(width time.Duration, first, n int) PulseSlices {
 	if lo >= hi {
 		return none
 	}
-	return x.pulses(Window{time.Duration(satMul(lo, wd)), time.Duration(satMul(hi, wd))}, wd, v.sel.of(x))
+	return x.pulses(Window{time.Duration(satMul(lo, wd)), time.Duration(satMul(hi, wd))}, wd, v.pass.of(x))
 }
 
 // floorDiv is a/b rounded down, for b > 0: offsets before Start are negative.

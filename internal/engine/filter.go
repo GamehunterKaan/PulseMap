@@ -442,10 +442,10 @@ func (s flowSet) has(flowDir uint32) bool {
 	return s == nil || s[(flowDir&flowMask)<<1|flowDir>>31]
 }
 
-// selection is a filtered view's flow set, extended as flows appear, and its pass: one
+// filterPass is a filtered view's flow set, extended as flows appear, and its pass: one
 // background pass over the index builds the filter's per-block totals, so filtered activity costs
 // what unfiltered does (D67).
-type selection struct {
+type filterPass struct {
 	f        *Filter
 	mu       sync.Mutex
 	set      flowSet
@@ -455,7 +455,7 @@ type selection struct {
 }
 
 // filtered returns the pass's block totals of chunk ci, or nil if it hasn't got there.
-func (s *selection) filtered(ci int) []protoTotals {
+func (s *filterPass) filtered(ci int) []protoTotals {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if ci < len(s.blocks) {
@@ -466,19 +466,19 @@ func (s *selection) filtered(ci int) []protoTotals {
 
 // run is the pass: chunk by chunk as indexing seals them, until indexing has ended and every
 // chunk is passed, or the capture closes. Spike S12 measures its rate.
-func (s *selection) run(x *index) {
+func (s *filterPass) run(x *index) {
 	for !x.closed.Load() {
 		x.mu.RLock()
 		s.mu.Lock()
 		next := len(s.blocks)
 		s.mu.Unlock()
 		if next < len(x.chunks) {
-			sel := s.of(x)
+			fs := s.of(x)
 			c := &x.chunks[next]
 			bt := make([]protoTotals, len(c.blocks))
 			for bi := range c.blocks {
 				for _, r := range x.readBlock(next, bi) {
-					if sel.has(r.flow) {
+					if fs.has(r.flow) {
 						t := &bt[bi][x.flows[r.flow&flowMask].Proto]
 						t.Packets++
 						t.Bytes += int64(r.size)
@@ -506,7 +506,7 @@ func (s *selection) run(x *index) {
 
 // of returns the flow set covering every flow of x, evaluating the new ones; nil for an
 // unfiltered view. Under x.mu (read).
-func (s *selection) of(x *index) flowSet {
+func (s *filterPass) of(x *index) flowSet {
 	if s == nil {
 		return nil
 	}

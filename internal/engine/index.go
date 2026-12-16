@@ -347,19 +347,19 @@ func (x *index) readBlock(ci, bi int) []record {
 
 // scan calls fn for each record in w that f matches, chunk by chunk (not in time order), until
 // fn returns false. Under mu.
-func (x *index) scan(w Window, sel flowSet, fn func(record) bool) {
+func (x *index) scan(w Window, fs flowSet, fn func(record) bool) {
 	for ci := range x.chunks {
 		lo, hi := x.chunks[ci].overlap(w)
 		for bi := lo; bi < hi; bi++ {
 			for _, r := range x.readBlock(ci, bi) {
-				if r.off >= int64(w.Start) && r.off < int64(w.End) && sel.has(r.flow) && !fn(r) {
+				if r.off >= int64(w.Start) && r.off < int64(w.End) && fs.has(r.flow) && !fn(r) {
 					return
 				}
 			}
 		}
 	}
 	for _, r := range x.tail {
-		if r.off >= int64(w.Start) && r.off < int64(w.End) && sel.has(r.flow) && !fn(r) {
+		if r.off >= int64(w.Start) && r.off < int64(w.End) && fs.has(r.flow) && !fn(r) {
 			return
 		}
 	}
@@ -367,12 +367,12 @@ func (x *index) scan(w Window, sel flowSet, fn func(record) bool) {
 
 // ordered calls fn for each record in w that f matches in time order, merging the chunks that
 // overlap w (D33), until fn returns false. Under mu.
-func (x *index) ordered(w Window, sel flowSet, fn func(record) bool) {
+func (x *index) ordered(w Window, fs flowSet, fn func(record) bool) {
 	var h cursors
 	for ci := range x.chunks {
 		lo, hi := x.chunks[ci].overlap(w)
 		if lo < hi {
-			cu := &cursor{x: x, ci: ci, bi: lo, hi: hi, w: w, sel: sel}
+			cu := &cursor{x: x, ci: ci, bi: lo, hi: hi, w: w, fs: fs}
 			if cu.next() {
 				h = append(h, cu)
 			}
@@ -380,7 +380,7 @@ func (x *index) ordered(w Window, sel flowSet, fn func(record) bool) {
 	}
 	var tail []record
 	for _, r := range x.tail {
-		if r.off >= int64(w.Start) && r.off < int64(w.End) && sel.has(r.flow) {
+		if r.off >= int64(w.Start) && r.off < int64(w.End) && fs.has(r.flow) {
 			tail = append(tail, r)
 		}
 	}
@@ -407,7 +407,7 @@ func (x *index) ordered(w Window, sel flowSet, fn func(record) bool) {
 // cursor walks one chunk's records in w (or a sorted slice, when x is nil).
 type cursor struct {
 	x          *index
-	sel        flowSet
+	fs         flowSet
 	w          Window
 	ci, bi, hi int
 	recs       []record
@@ -432,7 +432,7 @@ func (cu *cursor) next() bool {
 			if r.off >= int64(cu.w.End) {
 				return false
 			}
-			if r.off >= int64(cu.w.Start) && cu.sel.has(r.flow) {
+			if r.off >= int64(cu.w.Start) && cu.fs.has(r.flow) {
 				cu.cur = r
 				return true
 			}
@@ -466,7 +466,7 @@ func (h *cursors) Pop() any {
 // activity adds the packets and bytes in w, split into len(out) buckets, to out: a block wholly
 // inside one bucket counts by its totals (D65), the rest record by record. Under mu.
 // filtered gives a filter pass's per-block totals of chunk ci, or nil where the pass hasn't been.
-func (x *index) activity(w Window, sel flowSet, filtered func(ci int) []protoTotals, out []Bucket) {
+func (x *index) activity(w Window, fs flowSet, filtered func(ci int) []protoTotals, out []Bucket) {
 	n := len(out)
 	add := func(r record) bool {
 		b := &out[slice(w, n, r.off)]
@@ -478,12 +478,12 @@ func (x *index) activity(w Window, sel flowSet, filtered func(ci int) []protoTot
 		c := &x.chunks[ci]
 		lo, hi := c.overlap(w)
 		var ft []protoTotals
-		if sel != nil {
+		if fs != nil {
 			ft = filtered(ci)
 		}
 		for bi := lo; bi < hi; bi++ {
 			bl := &c.blocks[bi]
-			if (sel == nil || ft != nil) && bl.first >= int64(w.Start) && bl.last < int64(w.End) {
+			if (fs == nil || ft != nil) && bl.first >= int64(w.Start) && bl.last < int64(w.End) {
 				if s := slice(w, n, bl.first); s == slice(w, n, bl.last) {
 					t := &bl.totals
 					if ft != nil {
@@ -496,14 +496,14 @@ func (x *index) activity(w Window, sel flowSet, filtered func(ci int) []protoTot
 				}
 			}
 			for _, r := range x.readBlock(ci, bi) {
-				if r.off >= int64(w.Start) && r.off < int64(w.End) && sel.has(r.flow) {
+				if r.off >= int64(w.Start) && r.off < int64(w.End) && fs.has(r.flow) {
 					add(r)
 				}
 			}
 		}
 	}
 	for _, r := range x.tail {
-		if r.off >= int64(w.Start) && r.off < int64(w.End) && sel.has(r.flow) {
+		if r.off >= int64(w.Start) && r.off < int64(w.End) && fs.has(r.flow) {
 			add(r)
 		}
 	}
@@ -511,9 +511,9 @@ func (x *index) activity(w Window, sel flowSet, filtered func(ci int) []protoTot
 
 // protocols adds the packets and bytes per protocol in w to out: a block wholly inside w counts by
 // its totals (D35), the edge blocks record by record. Under mu.
-func (x *index) protocols(w Window, sel flowSet, filtered func(ci int) []protoTotals, out *protoTotals) {
+func (x *index) protocols(w Window, fs flowSet, filtered func(ci int) []protoTotals, out *protoTotals) {
 	add := func(r record) {
-		if r.off >= int64(w.Start) && r.off < int64(w.End) && sel.has(r.flow) {
+		if r.off >= int64(w.Start) && r.off < int64(w.End) && fs.has(r.flow) {
 			t := &out[x.flows[r.flow&flowMask].Proto]
 			t.Packets++
 			t.Bytes += int64(r.size)
@@ -523,12 +523,12 @@ func (x *index) protocols(w Window, sel flowSet, filtered func(ci int) []protoTo
 		c := &x.chunks[ci]
 		lo, hi := c.overlap(w)
 		var ft []protoTotals
-		if sel != nil {
+		if fs != nil {
 			ft = filtered(ci)
 		}
 		for bi := lo; bi < hi; bi++ {
 			bl := &c.blocks[bi]
-			if (sel == nil || ft != nil) && bl.first >= int64(w.Start) && bl.last < int64(w.End) {
+			if (fs == nil || ft != nil) && bl.first >= int64(w.Start) && bl.last < int64(w.End) {
 				t := &bl.totals
 				if ft != nil {
 					t = &ft[bi]
@@ -551,18 +551,18 @@ func (x *index) protocols(w Window, sel flowSet, filtered func(ci int) []protoTo
 
 // perFlow calls fn with each flow's traffic in w that f matches, from the totals when w covers
 // everything. Under mu.
-func (x *index) perFlow(w Window, sel flowSet, fn func(flow uint32, b Bucket)) {
+func (x *index) perFlow(w Window, fs flowSet, fn func(flow uint32, b Bucket)) {
 	if x.whole(w) {
 		for id, t := range x.flowTotals {
 			for dir := range t {
-				if t[dir].Packets > 0 && sel.has(uint32(id)|uint32(dir)<<31) {
+				if t[dir].Packets > 0 && fs.has(uint32(id)|uint32(dir)<<31) {
 					fn(uint32(id), t[dir])
 				}
 			}
 		}
 		return
 	}
-	x.scan(w, sel, func(r record) bool {
+	x.scan(w, fs, func(r record) bool {
 		fn(r.flow&flowMask, Bucket{1, int64(r.size)})
 		return true
 	})
@@ -587,7 +587,7 @@ var pulseScratch sync.Pool
 // conversations seen in it (slot[conv] is its place + 1), flushed to the output whenever the slice
 // changes; overlapping chunks and the tail may repeat a slice, so the output is sorted and merged
 // at the end. Under mu.
-func (x *index) pulses(w Window, width int64, sel flowSet) PulseSlices {
+func (x *index) pulses(w Window, width int64, fs flowSet) PulseSlices {
 	// The ceiling: the records of the blocks to read, known before reading any (D35).
 	var records int64
 	for ci := range x.chunks {
@@ -638,7 +638,7 @@ func (x *index) pulses(w Window, width int64, sel flowSet) PulseSlices {
 		runs = append(runs, run{cur, from, len(out)})
 		list = list[:0]
 	}
-	x.sampled(w, width, every, sel, func(r record, weight int64) {
+	x.sampled(w, width, every, fs, func(r record, weight int64) {
 		if s := int(floorDiv(r.off, width)); s != cur {
 			flush()
 			cur = s
@@ -712,15 +712,15 @@ func (x *index) pulses(w Window, width int64, sel flowSet) PulseSlices {
 	return PulseSlices{Pulses: merged, Sample: int(every)}
 }
 
-// sampled calls fn for each record in w that sel matches, with the number of records it stands
+// sampled calls fn for each record in w that fs matches, with the number of records it stands
 // for. With every = 1 it reads every record at weight 1. Otherwise, chunk by chunk, of each run of
 // blocks lying wholly in one grid slice it reads one block in every, weighted by the blocks it
 // stands for; blocks crossing a slice's edge and the tail are read whole, so no slice with packets
 // comes back empty. w's edges are on the grid. Under mu.
-func (x *index) sampled(w Window, width, every int64, sel flowSet, fn func(r record, weight int64)) {
+func (x *index) sampled(w Window, width, every int64, fs flowSet, fn func(r record, weight int64)) {
 	read := func(recs []record, weight int64) {
 		for _, r := range recs {
-			if r.off >= int64(w.Start) && r.off < int64(w.End) && sel.has(r.flow) {
+			if r.off >= int64(w.Start) && r.off < int64(w.End) && fs.has(r.flow) {
 				fn(r, weight)
 			}
 		}

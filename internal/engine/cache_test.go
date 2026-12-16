@@ -296,10 +296,10 @@ func FuzzReadMeta(f *testing.F) {
 			}
 		}
 		x.file = &memBacking{b: recs}
-		sel := &selection{f: flt}
-		for _, v := range []*View{{x: x}, {x: x, sel: sel}} {
-			if v.sel != nil {
-				sel.run(x) // the filter's pass, here and now: the index is finished
+		fp := &filterPass{f: flt}
+		for _, v := range []*View{{x: x}, {x: x, pass: fp}} {
+			if v.pass != nil {
+				fp.run(x) // the filter's pass, here and now: the index is finished
 			}
 			span := v.Span()
 			v.Activity(span, 50)
