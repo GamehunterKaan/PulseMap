@@ -9,10 +9,6 @@ session the same afternoon.
 - **Spike before asking.** Every platform question in the interview was answered by a 5-minute
   measurement in `spikes/` (ignored by git), not by memory. Keep spikes there, never in shipped code.
 
-- **Tick an acceptance box on what the app does, not on a package's tests.** M1's cache box was
-  ticked on `TestCache*` while the app never called `OpenCache`; the Advisor caught it after M1 was
-  closed. For each box, find the call path from `cmd/pulsemap`, or a hand check that exercises it.
-
 ## Gotchas
 
 ### Gio (UI)
@@ -100,3 +96,8 @@ session the same afternoon.
   When a script edits files, open them with `newline=''`.
 - **The shell is not elevated**, and Npcap on this machine lets ordinary users capture (spike S1):
   a capture that works here may still fail for a user whose Npcap is admin-only.
+
+### Milestones
+- **Tick an acceptance box on what the app does, not on a package's tests.** M1's cache box was
+  ticked on `TestCache*` while the app never called `OpenCache`; the Advisor caught it after M1 was
+  closed. For each box, find the call path from `cmd/pulsemap`, or a hand check that exercises it.
