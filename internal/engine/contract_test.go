@@ -233,13 +233,14 @@ func TestQueriesWhileIndexing(t *testing.T) {
 		t.Fatal(err)
 	}
 	fv := c.Filter(f) // its pass runs alongside indexing and the queries
+	sv, fsv := c.Select(Selection{Endpoints: []EndpointID{0, 1}}), fv.Select(Selection{Conversations: []ConversationID{0}})
 	var wg sync.WaitGroup
 	for g := 0; g < 4; g++ {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
 			for !c.Progress().Done {
-				for _, v := range []*View{c.View, fv} {
+				for _, v := range []*View{c.View, fv, sv, fsv} {
 					span := v.Span()
 					_ = v.Endpoints()
 					_ = v.Flows()

@@ -11,6 +11,7 @@ import (
 	"net/netip"
 	"os"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -127,12 +128,48 @@ type Capture struct {
 	once   sync.Once
 }
 
-// View is a capture's queries: the capture's own, or a filtered one from Capture.Filter.
-// Queries never return errors: a failed read sets Progress().Err and the query returns what it
-// could read.
+// View is a capture's queries: the capture's own, a filtered one from Capture.Filter, or a
+// selection view from View.Select. Queries never return errors: a failed read sets
+// Progress().Err and the query returns what it could read.
 type View struct {
-	x    *index
-	pass *filterPass // nil: unfiltered
+	x      *index
+	pass   *filterPass // nil: unfiltered
+	sel    *selection  // nil: no selection
+	parent *View       // the view Select was called on
+	dead   atomic.Bool // released
+}
+
+// Release stops a filtered or selection view's background work; its window queries then answer
+// empty. Releasing a filtered view releases the selection views made from it too. Release on
+// the capture's own view does nothing: Capture.Close releases it.
+func (v *View) Release() {
+	if v.pass == nil && v.sel == nil {
+		return
+	}
+	v.dead.Store(true)
+	if v.sel == nil {
+		v.pass.stopped.Store(true)
+	}
+	v.x.changes.Add(1)
+}
+
+func (v *View) released() bool {
+	return v.dead.Load() || (v.parent != nil && v.parent.dead.Load())
+}
+
+// noTotals is the block totals of a view that has none: every block is scanned.
+func noTotals(int) []protoTotals { return nil }
+
+// mask is the flow set the view's queries mask by and the per-block totals they may use. Under
+// x.mu (read).
+func (v *View) mask() (flowSet, func(ci int) []protoTotals) {
+	switch {
+	case v.released():
+		return flowSet{}, noTotals
+	case v.sel != nil:
+		return v.sel.mask(v.x, v.pass.flows()), noTotals
+	}
+	return v.pass.flows(), v.pass.filtered
 }
 
 // Open checks that path is a pcap or pcapng file and starts indexing it in the background. It
@@ -304,7 +341,8 @@ func (v *View) Packets(w Window, fn func(Packet) bool) {
 	x := v.x
 	x.mu.RLock()
 	defer x.mu.RUnlock()
-	x.ordered(w, v.pass.flows(), func(r record) bool { return fn(x.packet(r)) })
+	fs, _ := v.mask()
+	x.ordered(w, fs, func(r record) bool { return fn(x.packet(r)) })
 }
 
 // Activity splits w into n equal buckets and counts the packets and bytes in each.
@@ -316,7 +354,8 @@ func (v *View) Activity(w Window, n int) []Bucket {
 	x := v.x
 	x.mu.RLock()
 	defer x.mu.RUnlock()
-	x.activity(w, v.pass.flows(), v.pass.filtered, out)
+	fs, ft := v.mask()
+	x.activity(w, fs, ft, out)
 	return out
 }
 
@@ -329,7 +368,8 @@ func (v *View) ProtocolActivity(w Window) (out [ProtoICMP + 1]Bucket) {
 	x := v.x
 	x.mu.RLock()
 	defer x.mu.RUnlock()
-	x.protocols(w, v.pass.flows(), v.pass.filtered, &out)
+	fs, ft := v.mask()
+	x.protocols(w, fs, ft, &out)
 	return out
 }
 
@@ -340,7 +380,8 @@ func (v *View) ConversationActivity(w Window) []ConversationActivity {
 	x.mu.RLock()
 	defer x.mu.RUnlock()
 	acc := make([][2]Bucket, len(x.convs)) // 0: sent by the conversation's A
-	x.perFlow(w, v.pass.flows(), func(fd uint32, b Bucket) {
+	fs, _ := v.mask()
+	x.perFlow(w, fs, func(fd uint32, b Bucket) {
 		fl := &x.flows[fd&flowMask]
 		sender := fl.A
 		if fd&fromB != 0 {
@@ -369,7 +410,8 @@ func (v *View) FlowActivity(w Window) []FlowActivity {
 	x.mu.RLock()
 	defer x.mu.RUnlock()
 	acc := make([][2]Bucket, len(x.flows)) // 0: sent by the flow's A
-	x.perFlow(w, v.pass.flows(), func(fd uint32, b Bucket) {
+	fs, _ := v.mask()
+	x.perFlow(w, fs, func(fd uint32, b Bucket) {
 		a := &acc[fd&flowMask][fd>>31]
 		a.Packets += b.Packets
 		a.Bytes += b.Bytes
@@ -420,7 +462,8 @@ func (v *View) Pulses(width time.Duration, first, n int) PulseSlices {
 	if lo >= hi {
 		return none
 	}
-	return x.pulses(Window{time.Duration(satMul(lo, wd)), time.Duration(satMul(hi, wd))}, wd, v.pass.flows())
+	fs, _ := v.mask()
+	return x.pulses(Window{time.Duration(satMul(lo, wd)), time.Duration(satMul(hi, wd))}, wd, fs)
 }
 
 // floorDiv is a/b rounded down, for b > 0: offsets before Start are negative.

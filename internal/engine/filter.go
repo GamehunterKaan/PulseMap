@@ -462,6 +462,7 @@ type filterPass struct {
 	blocks   [][]protoTotals // per chunk passed: the filter's totals per block
 	passed   atomic.Int64
 	finished atomic.Bool
+	stopped  atomic.Bool // its view was released
 }
 
 func newFilterPass(f *Filter) *filterPass { return &filterPass{f: f, set: flowSet{}} }
@@ -489,7 +490,7 @@ func (s *filterPass) filtered(ci int) []protoTotals {
 // run is the pass: it steps until it has caught up with a finished index or the capture
 // closes. Spike S12 measures its rate.
 func (s *filterPass) run(x *index) {
-	for !x.closed.Load() {
+	for !x.closed.Load() && !s.stopped.Load() {
 		switch s.step(x) {
 		case stepDone:
 			return

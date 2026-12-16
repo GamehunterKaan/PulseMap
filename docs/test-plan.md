@@ -109,6 +109,7 @@ Venue in bold is where the test *must* pass; others are optional confirmations.
 | Lanes: per conversation, direction and bucket, equal to a walk of every packet over windows of several sizes, unfiltered and filtered, chunks overlapping in time; repeated and unknown conversations get empty lanes; a cancelled query answers nil (`TestLanesAreExact`) | P4 | **LOCAL**; CI |
 | Lanes cost on 2M- and 100M-record indexes, whole span and 1 % (S22) | P4 | **LOCAL** (one-off, recorded) |
 | Flow and conversation activity each way equal a walk of every packet, whole span (totals) and a window (scan), filtered too; each flow's first and last packet are its own whatever the window (`TestActivityDirectionsAndFlowTimes`) | E2, D124 | **LOCAL**; CI |
+| Selection views: endpoints, conversations, flows and their union select the right packets, combined with a filter; a selection of a selection view selects from its view; their activity scans and equals a walk; Release empties a filtered or selection view, stops the pass and releases selection views of a released view, never the capture's own; selection views queried while indexing (race in CI) (`TestSelectionViews`, `TestSelectionViewActivityIsExact`, `TestRelease`, `TestQueriesWhileIndexing`) | E2, D89 | **LOCAL**; CI |
 
 ### M2 track B: the window and time
 
