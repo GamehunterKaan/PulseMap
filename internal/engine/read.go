@@ -86,6 +86,27 @@ func discard(r *bufio.Reader, n int64) error {
 	return nil
 }
 
+// copier receives the records an export keeps (D122): a reader given one copies the bytes of a
+// record marked keep, byte for byte, as it passes them, instead of skipping them.
+type copier struct {
+	w       *bufio.Writer
+	keep    bool // copy the record just read when it is passed
+	secrets bool // a decryption-secrets block was copied
+}
+
+// pass moves past the n bytes of the record just read: copied to out if it keeps them, else
+// skipped. A file ending inside them is damaged; a failed write is returned as it is.
+func pass(r *bufio.Reader, n int64, out *copier) error {
+	if out == nil || !out.keep {
+		return discard(r, n)
+	}
+	out.keep = false
+	if _, err := io.CopyN(out.w, r, n); err != nil {
+		return eofIsDamage(err)
+	}
+	return nil
+}
+
 // eofIsDamage turns an end of file inside a record into errDamaged and leaves I/O errors as they are.
 func eofIsDamage(err error) error {
 	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, bufio.ErrBufferFull) {
@@ -101,6 +122,7 @@ type pcapReader struct {
 	fracNs  uint64 // nanoseconds per unit of the sub-second field
 	link    int
 	pending int64 // bytes of the previous record still to skip
+	out     *copier
 }
 
 func newPcapReader(br *bufio.Reader) (*pcapReader, error) {
@@ -124,7 +146,7 @@ func newPcapReader(br *bufio.Reader) (*pcapReader, error) {
 }
 
 func (p *pcapReader) next() (frame, error) {
-	if err := discard(p.r, p.pending); err != nil {
+	if err := pass(p.r, p.pending, p.out); err != nil {
 		return frame{}, err
 	}
 	p.pending = 0
@@ -167,6 +189,7 @@ type ngReader struct {
 	pending int64
 	skips   int
 	started bool // a section header has been read
+	out     *copier
 }
 
 type ngIface struct {
@@ -183,7 +206,9 @@ const (
 	blockIDB = 1
 	blockPB  = 2 // obsolete Packet Block
 	blockSPB = 3
+	blockNRB = 4 // name resolution
 	blockEPB = 6
+	blockDSB = 0x0a // decryption secrets
 )
 
 func (n *ngReader) next() (frame, error) {
@@ -207,7 +232,7 @@ func (n *ngReader) next() (frame, error) {
 
 // block reads one block: a packet, nothing (a block that isn't a packet), or an error.
 func (n *ngReader) block() (*frame, error) {
-	if err := discard(n.r, n.pending); err != nil {
+	if err := pass(n.r, n.pending, n.out); err != nil {
 		return nil, err
 	}
 	n.pending = 0
@@ -249,6 +274,18 @@ func (n *ngReader) block() (*frame, error) {
 	if err != nil {
 		return nil, eofIsDamage(err)
 	}
+	if typ == blockSHB && n.out != nil {
+		// Copied even with a bad trailer, since it starts the section for the reader either way.
+		// An export holds fewer bytes than the section said: its length becomes unknown (all
+		// ones, the same in either byte order), written into the read buffer so the copy that
+		// follows carries it (D122).
+		if len(b) >= 24 {
+			for i := 16; i < 24; i++ {
+				b[i] = 0xff
+			}
+		}
+		n.out.keep = true
+	}
 	if whole && n.order.Uint32(b[length-4:]) != uint32(length) {
 		return nil, errSkippedBlock
 	}
@@ -259,7 +296,19 @@ func (n *ngReader) block() (*frame, error) {
 	bodyLen := length - 12 // the body's real length, even when only part of it was read
 	switch typ {
 	case blockIDB:
-		return nil, n.addInterface(body, whole)
+		err := n.addInterface(body, whole)
+		if n.out != nil && err == nil {
+			n.out.keep = true
+		}
+		return nil, err
+	case blockNRB:
+		if n.out != nil {
+			n.out.keep = true
+		}
+	case blockDSB:
+		if n.out != nil {
+			n.out.keep, n.out.secrets = true, true
+		}
 	case blockEPB, blockPB:
 		if len(body) < 20 {
 			return nil, errSkippedBlock
@@ -290,7 +339,7 @@ func (n *ngReader) block() (*frame, error) {
 		}
 		return &frame{data: body[4:min(int64(len(body)), 4+capLen, 4+maxHeader)], size: wire, link: n.ifaces[0].link}, nil
 	}
-	return nil, nil // section headers, statistics, names, custom blocks: nothing to index
+	return nil, nil // section headers, names, secrets, statistics, custom blocks: nothing to index
 }
 
 func (n *ngReader) addInterface(body []byte, whole bool) error {
