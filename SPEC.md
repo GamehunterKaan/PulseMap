@@ -387,8 +387,12 @@ dir       = "src" | "dst"
     the narrowest boundary its endpoints share, so every unfold splits a node; the busiest node,
     by packets sent and received in the window, unfolds first (D85; ranked off the frame once the
     window settles). At most 500 nodes are drawn (N, D44, spike S13: the GPU's ceiling), and the
-    pane shows as many as it has room for: one per 64 × 64 dp at the fitted view, growing with
-    the square of the zoom once the user has zoomed (D77, D81). A note in the top left says "No
+    pane has room for one per 64 × 64 dp on screen (D77, D81). At the fitted view the busiest
+    open first; once the user zooms or pans, the folding follows the view (D143): subnets with no
+    endpoint on screen fold, then the busiest with an endpoint on screen open while the nodes on
+    screen fit the room and at most 500 are drawn; zooming out folds the quietest on screen until
+    they fit. Folds stay nested: zooming in never folds a node in view, and a pan folds only what
+    left the view. "Fit to view" goes back to the fitted folding. A note in the top left says "No
     packets match …" when the filter matches none.
   - The folding for 500 nodes is the one laid out. A coarser folding draws each node at the
     centre of the laid-out nodes it holds, so zooming in unfolds a node in place, its parts
@@ -398,9 +402,9 @@ dir       = "src" | "dst"
     conversations within a node are not drawn.
   - Opening by hand (D142, provisional D113): a double-click on a folded node, or "Unfold
     (Graph)" with its endpoints selected, opens it whatever its traffic; it stays open through
-    zooms, filters and recounts while the count still folds it. Each node the user opened and
-    those above it are open; while more than 500 nodes would be drawn, the subnets the room opened
-    fold again, quietest first. A part that lies inside a laid-out node is drawn on a sunflower
+    zooms, pans, filters and recounts while the count still folds it, in view or not. Each node
+    the user opened and those above it are open; while more than 500 nodes would be drawn, the
+    other subnets fold again, quietest first. A part that lies inside a laid-out node is drawn on a sunflower
     spiral around the node it opened from, about one edge length apart, its busiest part where the
     node was, so nothing else moves. If the nodes the user opened alone need more than 500, the
     last opened shows its busiest parts that fit and one node for the rest, labelled

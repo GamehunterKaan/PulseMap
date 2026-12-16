@@ -15,7 +15,14 @@ import (
 	"gioui.org/op"
 	"gioui.org/unit"
 
+	"encoding/binary"
 	"github.com/GamehunterKaan/PulseMap/internal/engine"
+	"github.com/gopacket/gopacket"
+	"github.com/gopacket/gopacket/layers"
+	"github.com/gopacket/gopacket/pcapgo"
+	"math/rand/v2"
+	"os"
+	"path/filepath"
 )
 
 // gtx is a context for calling a pane's helpers directly, drawing into scratch ops.
@@ -147,8 +154,17 @@ func TestGraphHover(t *testing.T) {
 func checkFolding(t *testing.T, g *Graph) {
 	t.Helper()
 	c := g.cut
-	if room := c.key.room; len(g.opened) == 0 && len(c.nodes) > room && room >= len(c.data.order.roots) {
-		t.Fatalf("%d nodes for a room of %d", len(c.nodes), room)
+	on := len(c.nodes) // at the fitted view all are on screen; once zoomed only those count (D143)
+	if g.manual {
+		on = 0
+		for i := range int32(len(c.nodes)) {
+			if p := g.scr[i]; g.visible(i) && p.X >= 0 && p.Y >= 0 && p.X <= float32(g.size.X) && p.Y <= float32(g.size.Y) {
+				on++
+			}
+		}
+	}
+	if room := c.key.room; len(g.opened) == 0 && on > room && room >= len(c.data.order.roots) {
+		t.Fatalf("%d nodes on screen for a room of %d", on, room)
 	}
 	if len(c.nodes) > max(drawnMost, len(c.data.order.roots)) {
 		t.Fatalf("%d nodes, at most %d", len(c.nodes), drawnMost)
@@ -494,5 +510,170 @@ func TestRenderGraphFiltered(t *testing.T) {
 			checkFolding(t, &h.v.graph)
 			checkRender(t, "graph_filtered", p, h.screenshot())
 		})
+	}
+}
+
+// Wheel-zooming at a subnet unfolds it, down to its endpoints, however quiet it is: the room goes
+// to the nodes in view, and at most drawnMost are drawn (D140, D112; the product owner's hand
+// check on net-large, where a quiet /24 never opened).
+func TestGraphZoomUnfoldsWhereYouLook(t *testing.T) {
+	defer func(n int) { drawnMost = n }(drawnMost)
+	drawnMost = 300 // about the app's room to cap, 176 to 500: what nesting leaves to open
+	h := newHarness(t, DarkPalette, "../../testdata/net-small.pcapng", image.Pt(1000, 640), 0.5)
+	g := &h.v.graph
+	c := g.cut
+	node := int32(-1)
+	for i := range c.nodes {
+		if len(c.nodes[i].members) > 1 && g.visible(int32(i)) {
+			node = int32(i) // the quietest folded node at the fitted view
+		}
+	}
+	if node < 0 {
+		t.Fatal("nothing folded at the fitted view")
+	}
+	id := engine.EndpointID(c.nodes[node].members[0])
+	name := c.name[node]
+	r := graphRect(t, h)
+	for notch := 0; ; notch++ {
+		n := g.cut.nodeOf(id)
+		if len(g.cut.nodes[n].members) == 1 {
+			break
+		}
+		if notch == 30 {
+			t.Fatalf("30 notches at %s: its endpoint is still in %s", name, g.cut.name[n])
+		}
+		old, oldPos := g.cut, slices.Clone(g.pos)
+		h.scroll(g.scr[n].Add(f32.Pt(float32(r.Min.X), float32(r.Min.Y))), 1)
+		checkFolding(t, g)
+		if len(g.cut.nodes) > drawnMost {
+			t.Fatalf("%d nodes drawn, at most %d", len(g.cut.nodes), drawnMost)
+		}
+		for i, m := range g.cut.nodes {
+			o := old.nodeOf(engine.EndpointID(m.members[0]))
+			if len(old.nodes[o].members) == len(m.members) && g.pos[i] != oldPos[o] {
+				t.Fatalf("%s moved as the zoom unfolded others", g.cut.name[i])
+			}
+		}
+	}
+}
+
+// v6Capture writes a capture of one UDP packet from each of ids, interface IDs in
+// fd00:0:0:1::/64, to a server in 2001:db8::/32.
+func v6Capture(t *testing.T, ids []uint64) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "v6.pcap")
+	f, err := os.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	w := pcapgo.NewWriterNanos(f)
+	if err := w.WriteFileHeader(65535, layers.LinkTypeEthernet); err != nil {
+		t.Fatal(err)
+	}
+	frame := make([]byte, 14+40+8)
+	frame[12], frame[13] = 0x86, 0xdd
+	ip := frame[14:]
+	ip[0], ip[5], ip[6], ip[7] = 0x60, 8, 17, 64 // version, payload length, UDP, hop limit
+	copy(ip[8:], []byte{0xfd, 0, 0, 0, 0, 0, 0, 1})
+	copy(ip[24:], []byte{0x20, 0x01, 0x0d, 0xb8, 15: 1})
+	udp := ip[40:]
+	udp[0], udp[1], udp[2], udp[3], udp[5] = 0x13, 0x88, 0, 53, 8
+	t0 := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	for i, id := range ids {
+		binary.BigEndian.PutUint64(ip[16:24], id)
+		ci := gopacket.CaptureInfo{Timestamp: t0.Add(time.Duration(i) * time.Millisecond), CaptureLength: len(frame), Length: len(frame)}
+		if err := w.WritePacket(ci, frame); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return path
+}
+
+// A /64 with more than 500 active addresses opens a byte at a time down to any one address,
+// sequential interface IDs or random ones (D144, D142).
+func TestGraphOpensBigV6StepByStep(t *testing.T) {
+	rng := rand.New(rand.NewPCG(1, 2))
+	for _, c := range []struct {
+		name string
+		id   func(i int) uint64
+	}{{"sequential", func(i int) uint64 { return uint64(i + 1) }}, {"random", func(int) uint64 { return rng.Uint64() }}} {
+		t.Run(c.name, func(t *testing.T) {
+			ids := make([]uint64, 600)
+			for i := range ids {
+				ids[i] = c.id(i)
+			}
+			h := newHarness(t, DarkPalette, v6Capture(t, ids), image.Pt(1000, 640), 0.5)
+			g := &h.v.graph
+			target, found := engine.EndpointID(0), false
+			for _, ep := range g.eps { // the last client written
+				if ep.Addr.Is6() && binary.BigEndian.Uint64(ep.Addr.AsSlice()[8:]) == ids[len(ids)-1] {
+					target, found = ep.ID, true
+				}
+			}
+			if !found {
+				t.Fatal("no target endpoint")
+			}
+			for step := 0; ; step++ {
+				n := g.cut.nodeOf(target)
+				if len(g.cut.nodes[n].members) == 1 {
+					break
+				}
+				if step == 20 {
+					t.Fatalf("20 unfolds and %v is still in %s", g.eps[target].Addr, g.cut.name[n])
+				}
+				var sel []uint32
+				for _, id := range g.cut.nodes[n].members {
+					sel = append(sel, uint32(id))
+				}
+				h.v.selectOnly(selEndpoints, sel...)
+				before := g.cut.name[n]
+				h.run("Unfold (Graph)")
+				h.frame()
+				checkFolding(t, g)
+				if m := g.cut.nodeOf(target); len(g.cut.nodes[m].members) >= len(sel) {
+					t.Fatalf("Unfold didn't open %s", before)
+				}
+				if len(g.cut.restOf) > 0 && slices.ContainsFunc(g.cut.restOf, func(r int32) bool { return r >= 0 }) {
+					t.Fatalf("opening %s left a rest node: a step made too many", before)
+				}
+			}
+		})
+	}
+}
+
+// Zooming in after a pan folds no node that stays in view: folds nest (D143).
+func TestGraphZoomAfterPanNests(t *testing.T) {
+	defer func(n int) { drawnMost = n }(drawnMost)
+	drawnMost = 200 // so the cap binds and nodes fold
+	h := newHarness(t, DarkPalette, "../../testdata/net-small.pcapng", image.Pt(1000, 640), 0.5)
+	g := &h.v.graph
+	r := graphRect(t, h)
+	mid := f32.Pt(float32(r.Min.X+r.Max.X)/2, float32(r.Min.Y+r.Max.Y)/2)
+	onScreen := func(i int32) bool {
+		p := g.scr[i]
+		return g.visible(i) && p.X >= 0 && p.Y >= 0 && p.X <= float32(g.size.X) && p.Y <= float32(g.size.Y)
+	}
+	zoomIn := func(at f32.Point) {
+		t.Helper()
+		old := g.cut
+		var was []bool
+		for i := range int32(len(old.nodes)) {
+			was = append(was, onScreen(i))
+		}
+		h.scroll(at, 1)
+		checkFolding(t, g)
+		for i, n := range g.cut.nodes {
+			o := old.nodeOf(engine.EndpointID(n.members[0]))
+			if onScreen(int32(i)) && was[o] && len(n.members) > len(old.nodes[o].members) {
+				t.Fatalf("zooming in folded %s, in view, into %s", old.name[o], g.cut.name[i])
+			}
+		}
+	}
+	for _, pan := range []f32.Point{{}, {X: -300, Y: 120}, {X: 250, Y: -60}, {X: -120, Y: -200}, {X: 400}} {
+		h.drag(mid, mid.Add(pan), true)
+		for range 3 {
+			zoomIn(mid.Add(f32.Pt(-pan.X/3, -pan.Y/3)))
+		}
 	}
 }
