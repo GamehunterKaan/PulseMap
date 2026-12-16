@@ -7,7 +7,9 @@ import (
 	"strings"
 	"time"
 
+	"gioui.org/io/event"
 	"gioui.org/io/key"
+	"gioui.org/io/pointer"
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/op/clip"
@@ -24,13 +26,16 @@ import (
 // recall this session's earlier filters; Escape leaves the field. While it has the caret it takes
 // every key but Escape, F6 and Ctrl chords (S6).
 type filterBar struct {
-	editor  widget.Editor
-	focus   bool                // put the caret in the field on the next frame
-	err     *engine.FilterError // what is wrong with the text, if anything
-	parsed  string              // the text err is for
-	applied string              // the text of the filter in effect, as Enter applied it
-	history []string            // applied filters, oldest first, this session only
-	recall  int                 // index into history while ↑ ↓ recall; len(history) when not
+	editor   widget.Editor
+	hasCaret bool                // the field had the caret in the last frame
+	at       image.Point         // its lower left corner in the window, where Shift+F10 opens its menu
+	menuTag  struct{}            // a right-click in the field opens Cut, Copy and Paste (D141(4))
+	focus    bool                // put the caret in the field on the next frame
+	err      *engine.FilterError // what is wrong with the text, if anything
+	parsed   string              // the text err is for
+	applied  string              // the text of the filter in effect, as Enter applied it
+	history  []string            // applied filters, oldest first, this session only
+	recall   int                 // index into history while ↑ ↓ recall; len(history) when not
 
 	// Why "Filter to selection" couldn't write a filter, shown under the field for a while.
 	note      string
@@ -176,6 +181,16 @@ func (f *filterBar) Layout(gtx layout.Context, th *Theme, v *View) layout.Dimens
 	h := gtx.Dp(28)
 	r := image.Rectangle{Max: image.Pt(w, h)}
 	fillRect(gtx.Ops, r, th.Background)
+	f.hasCaret = f.typing(gtx)
+	for {
+		ev, ok := gtx.Event(pointer.Filter{Target: &f.menuTag, Kinds: pointer.Press})
+		if !ok {
+			break
+		}
+		if e, ok := ev.(pointer.Event); ok && e.Buttons.Contain(pointer.ButtonSecondary) {
+			v.openFieldMenu(v.pressAt)
+		}
+	}
 	pending := f.pending(v)
 	border := th.Divider
 	switch {
@@ -234,6 +249,12 @@ func (f *filterBar) Layout(gtx layout.Context, th *Theme, v *View) layout.Dimens
 	}
 	cl.Pop()
 	off.Pop()
+	// Over the editor, passing presses through to it: the right-click menu's.
+	area := clip.Rect(r).Push(gtx.Ops)
+	pass := pointer.PassOp{}.Push(gtx.Ops)
+	event.Op(gtx.Ops, &f.menuTag)
+	pass.Pop()
+	area.Pop()
 
 	msg := ""
 	switch {
@@ -296,6 +317,29 @@ func (v *View) filterToSelection() {
 	expr, err := selectionFilter(&v.sel, v.capture.Endpoints(), v.capture.Conversations(), v.capture.Flows())
 	if err != nil {
 		v.filterBar.note, v.filterBar.noteUntil = "Can't filter to the selection: "+err.Error(), time.Time{}
+		return
+	}
+	v.filterBar.setText(expr)
+	v.applyFilter()
+}
+
+// excludeFromFilter appends `and not …` for the selection to the filter in effect (D141(5)):
+// the filter applied, not text pending in the field (D135). The selection is written as
+// "Filter to selection" writes it, so exactly its packets leave; D38's 32 terms count the
+// filter's and the selection's together.
+func (v *View) excludeFromFilter() {
+	expr, err := selectionFilter(&v.sel, v.capture.Endpoints(), v.capture.Conversations(), v.capture.Flows())
+	if err == nil {
+		expr = "not (" + expr + ")"
+		if v.filter != nil {
+			expr = "(" + v.filter.String() + ") and " + expr
+		}
+		if _, perr := engine.ParseFilter(expr); perr != nil {
+			err = fmt.Errorf("with the filter it needs more than %d terms", maxSelectionTerms)
+		}
+	}
+	if err != nil {
+		v.filterBar.note, v.filterBar.noteUntil = "Can't exclude the selection: "+err.Error(), time.Time{}
 		return
 	}
 	v.filterBar.setText(expr)

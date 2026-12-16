@@ -25,6 +25,9 @@ type command struct {
 	ok    func() bool // nil: always available
 	// focused: a pane's command that listens only while its pane has focus (pane.go).
 	focused bool
+	// onSelection: it acts on the selection, so right-click menus list it when available (D141).
+	onSelection bool
+	pane        PaneKind // the pane whose command it is; "" for the window's
 }
 
 func (c *command) available() bool { return c.ok == nil || c.ok() }
@@ -45,7 +48,9 @@ func (v *View) buildCommands() []command {
 		{title: "Cancel opening", run: v.cancelOpening, ok: func() bool { return v.opening != "" }},
 		{title: "Filter…", keys: []key.Filter{{Name: "F", Required: ctrl}}, run: v.filterBar.focusField, ok: hasCapture},
 		{title: "Clear filter", run: v.clearFilter, ok: func() bool { return v.filter != nil }},
-		{title: "Filter to selection", run: v.filterToSelection, ok: func() bool { return v.capture != nil && v.sel.count() > 0 }},
+		{title: "Filter to selection", run: v.filterToSelection, ok: func() bool { return v.capture != nil && v.sel.count() > 0 }, onSelection: true},
+		{title: "Exclude from filter", run: v.excludeFromFilter, ok: func() bool { return v.capture != nil && v.sel.count() > 0 }, onSelection: true},
+		{title: "Open menu", keys: []key.Filter{{Name: key.NameF10, Required: key.ModShift}}, run: func() { v.openFocusedMenu(v.wasTyping) }, ok: hasCapture},
 		// Escape also cancels a tab drag (dockui.go): the drag comes first.
 		{title: "Clear selection", keys: []key.Filter{{Name: key.NameEscape}}, run: v.clearSelection, ok: func() bool { return v.sel.count() > 0 && !v.dockUI.drag.pressed }},
 	}
@@ -113,7 +118,7 @@ func (v *View) shortcuts(gtx layout.Context, typing bool) {
 // whileTyping says whether a shortcut still works while a text field has the caret: Ctrl chords
 // and F6 do; Escape is the field's own (S6).
 func whileTyping(f key.Filter) bool {
-	return f.Required.Contain(key.ModShortcut) || f.Name == key.NameF6
+	return f.Required.Contain(key.ModShortcut) || f.Name == key.NameF6 || f.Name == key.NameF10
 }
 
 // commandFor finds the available command a key runs; one key may serve a command per pane.

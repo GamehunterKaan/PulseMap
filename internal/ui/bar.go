@@ -56,8 +56,13 @@ func (b *bar) Layout(gtx layout.Context, th *Theme, v *View) int {
 	cl := clip.Rect(image.Rectangle{Max: bg.Constraints.Max}).Push(gtx.Ops)
 	defer cl.Pop()
 
+	// x is how far the row has come, so the filter field knows where it is in the window.
+	x := gtx.Dp(8)
+	track := func(w layout.Widget) layout.Widget {
+		return func(gtx layout.Context) layout.Dimensions { d := w(gtx); x += d.Size.X; return d }
+	}
 	button := func(c *widget.Clickable, label string, enabled bool) layout.FlexChild {
-		return layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+		return layout.Rigid(track(func(gtx layout.Context) layout.Dimensions {
 			if !enabled {
 				gtx = gtx.Disabled()
 			}
@@ -69,17 +74,17 @@ func (b *bar) Layout(gtx layout.Context, th *Theme, v *View) int {
 			btn.TextSize = unit.Sp(13)
 			btn.Inset = layout.Inset{Top: 4, Bottom: 4, Left: 10, Right: 10}
 			return layout.Inset{Right: unit.Dp(6)}.Layout(gtx, btn.Layout)
-		})
+		}))
 	}
 	text := func(s string, c colorRole) layout.FlexChild {
-		return layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+		return layout.Rigid(track(func(gtx layout.Context) layout.Dimensions {
 			l := material.Label(th.M, unit.Sp(13), s)
 			l.Color = th.role(c)
 			l.MaxLines = 1
 			return layout.Inset{Right: unit.Dp(14)}.Layout(gtx, l.Layout)
-		})
+		}))
 	}
-	gap := layout.Rigid(layout.Spacer{Width: unit.Dp(10)}.Layout)
+	gap := layout.Rigid(track(layout.Spacer{Width: unit.Dp(10)}.Layout))
 
 	has := v.capture != nil
 	playLabel := "Play"
@@ -106,6 +111,7 @@ func (b *bar) Layout(gtx layout.Context, th *Theme, v *View) int {
 			if !has {
 				return layout.Dimensions{}
 			}
+			v.filterBar.at = image.Pt(x, h)
 			return layout.Inset{Right: unit.Dp(14)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				return v.filterBar.Layout(gtx, th, v)
 			})

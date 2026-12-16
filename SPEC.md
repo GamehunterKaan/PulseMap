@@ -278,6 +278,22 @@ dir       = "src" | "dst"
   and port in both directions (8 terms; ICMP `host A and host B and icmp`). Past D38's 32 terms, or
   for a flow of another IP protocol or of later fragments, the filter is left alone and a note
   under the field says why for six seconds or until the field is edited.
+- **Exclude from filter** (D141(5)): appends `and not (…)` for the selection, written as Filter to
+  selection writes it, to the filter in effect, `(<filter>) and not (…)`; with no filter, `not (…)`.
+  It builds on the filter applied, not text pending in the field (D135). Past D38's 32 terms,
+  the filter's and the selection's together, the filter is left alone and the note says why.
+- **Right-click menus** (D141): a secondary press on an item opens a menu at the pointer, kept
+  inside the window. An item not wholly selected is selected first; one already selected keeps the
+  selection. The pane takes focus. The menu lists the pane's own commands that act on the
+  selection, then the window's (Filter to selection, Exclude from filter, Export selected
+  packets…, Open in Wireshark), each with its shortcut and each also in the command list, then
+  Copy, which puts the item's text on the clipboard: an endpoint's address, a conversation's two,
+  a flow's protocol and its ends with their ports. Shift+F10 ("Open menu") and the Menu key open
+  it for the focused pane's keyboard item, below its line; ↑ ↓ choose, Enter runs, Escape or a
+  press outside closes it, and the window's shortcuts wait while it is open. A pane joins by
+  naming the item at a point and its keyboard item (`menuer`, pane.go's seam). In the filter
+  field the menu is Cut, Copy and Paste, Cut and Copy only with text selected; Shift+F10 there
+  opens it under the field.
 - **Command list** (D42): Ctrl+Shift+P lists every available action with its shortcut; a button
   opens it. Typing filters by words in any order; ↑ ↓ choose, Enter runs, Escape or a click outside
   closes. Shortcuts are dispatched from the same table, and while the list is open its search box

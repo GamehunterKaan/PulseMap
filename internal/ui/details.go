@@ -90,6 +90,7 @@ type Details struct {
 	top    int // the first line shown
 	cursor int // the keyboard's item, a line index; −1 for none
 	shown  int // lines that fit, as last drawn
+	rowH   int // a line's height in pixels, as last drawn
 	clip   string
 }
 
@@ -98,6 +99,31 @@ func (p *Details) reset() {
 }
 
 func (p *Details) stop() {}
+
+// menuAt is the item on the line at p (D141).
+func (p *Details) menuAt(pt image.Point) (menuItem, bool) {
+	if p.rowH == 0 {
+		return menuItem{}, false
+	}
+	return p.menuLine(p.top + pt.Y/p.rowH)
+}
+
+// menuFocused is the keyboard's item, with the menu below its line.
+func (p *Details) menuFocused() (menuItem, image.Point, bool) {
+	if p.cursor < p.top || p.cursor >= p.top+p.shown {
+		return menuItem{}, image.Point{}, false
+	}
+	m, ok := p.menuLine(p.cursor)
+	return m, image.Pt(0, (p.cursor-p.top+1)*p.rowH), ok
+}
+
+func (p *Details) menuLine(i int) (menuItem, bool) {
+	if i < 0 || i >= len(p.doc.lines) || p.doc.lines[i].kind == selNone {
+		return menuItem{}, false
+	}
+	l := p.doc.lines[i]
+	return menuItem{kind: l.kind, ids: []uint32{l.id}, text: itemCopyText(p.s.capture, l.kind, l.id)}, true
+}
 
 func (p *Details) layout(gtx layout.Context, th *Theme) {
 	if p.s.capture == nil {
@@ -121,7 +147,7 @@ func (p *Details) layout(gtx layout.Context, th *Theme) {
 
 	size := gtx.Constraints.Max
 	rh := gtx.Dp(detailsRowH)
-	p.shown = max(size.Y/rh, 1)
+	p.shown, p.rowH = max(size.Y/rh, 1), rh
 	p.clamp()
 	fillRect(gtx.Ops, image.Rectangle{Max: size}, th.Background)
 	area := clip.Rect(image.Rectangle{Max: size}).Push(gtx.Ops)

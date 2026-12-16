@@ -922,6 +922,12 @@ fallback if the hand check finds that common.
 
 **D135. Filter text not yet applied says so (track B, provisional, 2026-12-16).** From the product owner's export hand check: `udp` sat in the field unapplied while Details said "Filter none", and the export was unfiltered. A text that parses but isn't the filter in effect shows "Enter to apply" (an emptied field "Enter to clear") muted inside the field, with the plain border instead of the applied one, caret or not. Enter still applies; nothing applies on its own. *The price:* the hint narrows the field while it shows.
 
+**D136. The menu's entries and Copy (track B, provisional, 2026-12-16).** Commands take no argument, so a menu acts on the selection: a command marked as acting on it is listed when available, the pane's own first (Unfold, Fold), then the window's (Filter to selection, Exclude from filter, Export selected packets…, Open in Wireshark). Copy is the one entry not in the command list: it copies the right-clicked item's text (an address, a conversation's two, a flow's protocol and ends), which the command list has no item to name; the panes' own Copy commands stay there. Shift+F10 is a command, "Open menu". *The price:* D141(2)'s "every entry is also in the command list" holds for all but Copy.
+
+**D137. Exclude from filter builds on the filter applied (track B, provisional, 2026-12-16).** It writes `(<filter in effect>) and not (<selection>)`, the selection as Filter to selection writes it, so exactly its packets leave; text pending in the field is ignored (D135). Past 32 terms together it leaves the filter and says "with the filter it needs more than 32 terms" (the engine doesn't count a filter's terms for us). *The price:* repeated exclusions nest parentheses and use up terms.
+
+**D138. The Menu key through a window subclass (track B, provisional, 2026-12-16).** Gio 0.10 drops VK_APPS, so PulseMap subclasses its window procedure and takes WM_CONTEXTMENU with lParam −1 (the keyboard's form), handing every other message to Gio unchanged; Shift+F10 arrives through Gio as F10 with Shift. *The price:* a Windows-only hook beside Gio, checked by hand, until Gio maps the key.
+
 **D141. Right-click menus (the product owner, 2026-12-16).**
 Round M2-7, asked for by the product owner ("add right click options to pretty much everything
 selectable"). *Decision:* (1) in M2, before it closes. (2) A menu lists the commands that apply

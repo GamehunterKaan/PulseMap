@@ -475,6 +475,14 @@ func TestExportStopsOffTheFrame(t *testing.T) {
 	if len(old.Endpoints()) == 0 {
 		t.Fatal("the old capture closed while the export still reads it")
 	}
+	// A third capture before the export has stopped: the second, which nothing reads, closes now.
+	second := h.v.capture
+	if err := h.v.Open("../../testdata/small.pcap"); err != nil {
+		t.Fatal(err)
+	}
+	if len(second.Endpoints()) != 0 || len(old.Endpoints()) == 0 {
+		t.Fatal("the second capture was kept, or the first closed under its export")
+	}
 	answer <- dst
 	h.waitExport()
 	if len(old.Endpoints()) != 0 {

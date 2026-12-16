@@ -76,6 +76,7 @@ func (v *View) paneCommands() []command {
 			continue
 		}
 		for _, c := range p.commands() {
+			c.pane = k
 			ok, focused := c.ok, c.focused
 			c.ok = func() bool {
 				if v.capture == nil {

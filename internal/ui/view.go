@@ -6,9 +6,12 @@ import (
 	"sync/atomic"
 	"time"
 
+	"gioui.org/io/event"
 	"gioui.org/io/key"
+	"gioui.org/io/pointer"
 	"gioui.org/layout"
 	"gioui.org/op"
+	"gioui.org/op/clip"
 	"gioui.org/unit"
 	"gioui.org/widget/material"
 
@@ -118,6 +121,16 @@ type View struct {
 	commands      []command
 	palette       palette
 	prefs         prefs
+
+	// Right-click menus (menu.go, D141).
+	menu         contextMenu
+	pointer      struct{}    // a tag over the whole window: where the last press was
+	pressAt      image.Point // the last secondary press, in the window
+	barH         int         // the bar's height in the last frame: the dock starts below it
+	wasTyping    bool        // a text field had the caret in the last frame
+	menuKey      atomic.Bool // the Menu key was pressed (app_windows.go)
+	toClipboard  *string     // text a menu entry copied, written on the next frame
+	pasteToField bool        // a menu's Paste, carried out on the next frame
 
 	// Opening runs off the frame (D62); the result arrives here and wake redraws the window.
 	opened   chan openResult
@@ -238,6 +251,7 @@ func (v *View) receive() {
 			v.atNote = "" // the note was about the first capture
 		}
 		v.player = player{capture: r.c, name: filepath.Base(r.path), path: r.path, playing: true, speedIdx: v.speedIdx}
+		v.menu.open = false // it was for the old capture's items
 		v.resetShared()
 		v.filterBar.setText("") // a new capture opens unfiltered
 		v.message = ""
@@ -351,10 +365,24 @@ func (v *View) Frame(gtx layout.Context) layout.Dimensions {
 			*n = notice{}
 		}
 	}
-	if !v.palette.open {
+	// Where the last secondary press was, in the window: a menu opens there.
+	for {
+		ev, ok := gtx.Event(pointer.Filter{Target: &v.pointer, Kinds: pointer.Press})
+		if !ok {
+			break
+		}
+		if e, ok := ev.(pointer.Event); ok && e.Buttons.Contain(pointer.ButtonSecondary) {
+			v.pressAt = e.Position.Round()
+		}
+	}
+	v.wasTyping = v.typing(gtx)
+	if !v.palette.open && !v.menu.open {
 		// Window-wide shortcuts; while the command list is open its search box takes the keys,
-		// and while the filter field has the caret it takes all but Ctrl chords and F6 (S6).
-		v.shortcuts(gtx, v.typing(gtx))
+		// and while the filter field has the caret it takes all but Ctrl chords, F6 and F10 (S6).
+		v.shortcuts(gtx, v.wasTyping)
+		if v.menuKey.Swap(false) {
+			v.openFocusedMenu(v.wasTyping)
+		}
 	}
 	v.advance(gtx.Now)
 	v.applyStart()
@@ -370,8 +398,11 @@ func (v *View) Frame(gtx layout.Context) layout.Dimensions {
 	}()
 	size := gtx.Constraints.Max
 	fillRect(gtx.Ops, image.Rectangle{Max: size}, v.th.Background)
+	root := clip.Rect(image.Rectangle{Max: size}).Push(gtx.Ops) // under everything: every press reaches it
+	event.Op(gtx.Ops, &v.pointer)
 
 	barH := v.bar.Layout(gtx, v.th, v)
+	v.barH = barH
 	off := op.Offset(image.Pt(0, barH)).Push(gtx.Ops)
 	dg := gtx
 	dg.Constraints = layout.Exact(image.Pt(size.X, max(size.Y-barH, 0)))
@@ -382,10 +413,23 @@ func (v *View) Frame(gtx layout.Context) layout.Dimensions {
 		gtx.Execute(key.FocusCmd{})     // a press in a pane takes the caret out of the filter field
 		gtx.Execute(op.InvalidateCmd{}) // redraw the ring
 	}
+	if a := v.dockUI.menuAsked; a.kind != "" && v.capture != nil && !v.palette.open {
+		if m, ok := v.panes[a.kind].(menuer); ok {
+			if item, ok := m.menuAt(a.local); ok {
+				v.openItemMenu(a.kind, item, v.pressAt)
+			}
+		}
+	}
+	root.Pop()
 
 	if v.palette.open {
 		v.palette.Layout(gtx, v.th, v)
 	}
+	if v.menu.open {
+		v.menu.Layout(gtx, v.th)
+		gtx.Execute(op.InvalidateCmd{}) // an entry run changes what the panes show
+	}
+	v.flushClipboard(gtx)
 	if v.playing || v.indexing() {
 		gtx.Execute(op.InvalidateCmd{})
 	}

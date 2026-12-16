@@ -101,8 +101,8 @@ func (v *View) exportable() bool {
 func (v *View) exportCommands() []command {
 	return []command{
 		{title: "Export shown packets…", run: func() { v.startExport(false) }, ok: func() bool { return v.exportable() && v.sel.count() == 0 }},
-		{title: "Export selected packets…", run: func() { v.startExport(false) }, ok: func() bool { return v.exportable() && v.sel.count() > 0 }},
-		{title: "Open in Wireshark", run: func() { v.startExport(true) }, ok: v.exportable},
+		{title: "Export selected packets…", run: func() { v.startExport(false) }, ok: func() bool { return v.exportable() && v.sel.count() > 0 }, onSelection: true},
+		{title: "Open in Wireshark", run: func() { v.startExport(true) }, ok: v.exportable, onSelection: true},
 		{title: "Cancel export", run: v.cancelExport, ok: func() bool { return v.export.running }},
 	}
 }
@@ -207,7 +207,7 @@ func (v *View) cancelExport() {
 // gives the export that capture to close when it has stopped, so the frame never waits on a read
 // (#18, 2b). It reports whether it did; if not, the caller closes the capture.
 func (v *View) retireCapture() bool {
-	if !v.export.running {
+	if !v.export.running || v.export.capture != v.capture { // it reads an earlier one, already retired
 		return false
 	}
 	v.export.cancel()

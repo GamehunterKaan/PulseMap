@@ -28,6 +28,11 @@ type dockUI struct {
 
 	focus   PaneKind // the focused pane, drawn with a ring
 	clicked PaneKind // a pane pressed this frame (its tab or its content), to take focus
+	// menuAsked is a secondary press in a pane's content this frame: the pane and where in it.
+	menuAsked struct {
+		kind  PaneKind
+		local image.Point
+	}
 
 	drag struct {
 		kind              PaneKind
@@ -65,6 +70,7 @@ type paneFunc func(gtx layout.Context, k PaneKind)
 // when the dock changed; u.clicked names a pane the pointer pressed.
 func (u *dockUI) Layout(gtx layout.Context, th *Theme, d *Dock, focus PaneKind, pane paneFunc) bool {
 	u.focus, u.clicked = focus, ""
+	u.menuAsked.kind = ""
 	size := gtx.Constraints.Max
 	u.hit, u.stacks = u.stacks, u.hit[:0]
 	u.panes, u.tabs = u.panes[:0], u.tabs[:0]
@@ -229,8 +235,11 @@ func (u *dockUI) stack(gtx layout.Context, th *Theme, d *Dock, n *dockNode, r im
 		if !ok {
 			break
 		}
-		if _, ok := ev.(pointer.Event); ok {
+		if e, ok := ev.(pointer.Event); ok {
 			u.clicked = k
+			if e.Buttons.Contain(pointer.ButtonSecondary) {
+				u.menuAsked.kind, u.menuAsked.local = k, e.Position.Round().Sub(content.Min)
+			}
 		}
 	}
 	if k == u.focus {

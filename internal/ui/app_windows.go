@@ -1,14 +1,67 @@
 package ui
 
 import (
+	"sync"
+	"syscall"
+
 	"gioui.org/app"
 	"gioui.org/io/event"
 )
 
 // platformEvent keeps the window handle, which owns the file dialog and has its title bar
-// drawn in the theme.
+// drawn in the theme, and watches it for the Menu key.
 func (v *View) platformEvent(e event.Event) {
 	if e, ok := e.(app.Win32ViewEvent); ok {
 		v.owner, v.titleBar = e.HWND, 0 // a new window handle needs its title bar set again
+		if e.HWND != 0 {
+			watchMenuKey(e.HWND, v)
+		}
 	}
+}
+
+// The Menu key (D141): Gio 0.10 drops VK_APPS, but Windows then sends the window
+// WM_CONTEXTMENU with lParam −1, the keyboard's form. A subclass of Gio's window procedure takes
+// that message and hands everything else to Gio unchanged.
+var (
+	user32             = syscall.NewLazyDLL("user32.dll")
+	procSetWindowLongW = user32.NewProc("SetWindowLongPtrW")
+	procCallWindowProc = user32.NewProc("CallWindowProcW")
+
+	menuKeyMu   sync.Mutex
+	menuKeyWnd  uintptr // the window subclassed
+	menuKeyPrev uintptr // Gio's window procedure
+	menuKeyView *View
+	menuKeyProc = syscall.NewCallback(menuKeyWndProc)
+)
+
+const (
+	gwlpWndProc    = ^uintptr(3) // GWLP_WNDPROC, −4
+	wmContextMenu  = 0x007B
+	keyboardLParam = 0xFFFFFFFF // MAKELPARAM(−1, −1)
+)
+
+func watchMenuKey(hwnd uintptr, v *View) {
+	menuKeyMu.Lock()
+	defer menuKeyMu.Unlock()
+	menuKeyView = v
+	if hwnd == menuKeyWnd {
+		return
+	}
+	prev, _, _ := procSetWindowLongW.Call(hwnd, gwlpWndProc, menuKeyProc)
+	if prev != 0 {
+		menuKeyWnd, menuKeyPrev = hwnd, prev
+	}
+}
+
+func menuKeyWndProc(hwnd, msg, wParam, lParam uintptr) uintptr {
+	menuKeyMu.Lock()
+	prev, v := menuKeyPrev, menuKeyView
+	menuKeyMu.Unlock()
+	if msg == wmContextMenu && uint32(lParam) == keyboardLParam && v != nil {
+		v.menuKey.Store(true)
+		v.redraw()
+		return 0
+	}
+	r, _, _ := procCallWindowProc.Call(prev, hwnd, msg, wParam, lParam)
+	return r
 }
