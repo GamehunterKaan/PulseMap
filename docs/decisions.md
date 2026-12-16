@@ -799,3 +799,9 @@ the same as two wheel notches. Ctrl+0 shows the whole capture.
 **D106. Ctrl+0 and "Fit to view" act on the focused pane (track B, provisional, 2026-12-16).** Extends D125(3) from zoom in and out to the
 whole-view command: "Show whole capture (Timeline)" and the Graph's "Fit to view" are each focus-scoped, so the keys never act on
 a pane that doesn't have focus.
+
+**D107. Details shows the window's traffic only, and no highlights (track B, provisional, 2026-12-16).** Details
+gives each item's traffic in the window and filter, not also its whole-capture totals (P2 asked
+for both; a second count of the whole capture would double the shared scan while zoomed). Its
+items aren't drawn in the selection's two strengths, since everything it lists is the selection
+or carries it; a click on an empty line in Details doesn't clear the selection.
