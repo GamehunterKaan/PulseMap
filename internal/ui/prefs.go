@@ -38,11 +38,22 @@ type windowState struct {
 
 // settingsFile is settings.json.
 type settingsFile struct {
-	Version int    `json:"version"`
-	Theme   string `json:"theme"` // "follow" (Windows), "dark" or "light" (D73)
+	Version    int    `json:"version"`
+	Theme      string `json:"theme"`      // "follow" (Windows), "dark" or "light" (D73)
+	LanesScale string `json:"lanesScale"` // "linear", "lane" or "log" (D126(4))
 }
 
-func defaultSettings() settingsFile { return settingsFile{Version: prefsVersion, Theme: "follow"} }
+func defaultSettings() settingsFile {
+	return settingsFile{Version: prefsVersion, Theme: "follow", LanesScale: "linear"}
+}
+
+// lanesScale reads an unknown or missing Lanes scale as linear.
+func lanesScale(s string) string {
+	if s == "lane" || s == "log" {
+		return s
+	}
+	return "linear"
+}
 
 // ConfigDir is where the layout and settings live: %APPDATA%\PulseMap (SPEC §9).
 func ConfigDir() (string, error) {
@@ -261,6 +272,7 @@ func loadSettings(dir string) settingsFile {
 	if s.Theme != "dark" && s.Theme != "light" {
 		s.Theme = "follow"
 	}
+	s.LanesScale = lanesScale(s.LanesScale)
 	return s
 }
 

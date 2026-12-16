@@ -112,8 +112,19 @@ func TestSettings(t *testing.T) {
 	if s := loadSettings(dir); s.Theme != "light" {
 		t.Fatal(s)
 	}
-	os.WriteFile(filepath.Join(dir, settingsName), []byte(`{"version":1,"theme":"purple"}`), 0o600)
-	if s := loadSettings(dir); s.Theme != "follow" {
+	os.WriteFile(filepath.Join(dir, settingsName), []byte(`{"version":1,"theme":"purple","lanesScale":"cubic"}`), 0o600)
+	if s := loadSettings(dir); s.Theme != "follow" || s.LanesScale != "linear" {
+		t.Fatal(s)
+	}
+	// Lanes' scale (D126(4)): saved at once, an older file without it reads linear.
+	lv := NewView(NewTheme(DarkPalette))
+	lv.UseConfigDir(dir)
+	lv.setLanesScale("log")
+	if s := loadSettings(dir); s.LanesScale != "log" {
+		t.Fatal(s)
+	}
+	os.WriteFile(filepath.Join(dir, settingsName), []byte(`{"version":1,"theme":"dark"}`), 0o600)
+	if s := loadSettings(dir); s.LanesScale != "linear" || s.Theme != "dark" {
 		t.Fatal(s)
 	}
 	// Reset layout leaves settings alone: it touches only the dock.

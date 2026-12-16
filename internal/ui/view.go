@@ -308,6 +308,12 @@ func (v *View) setTheme(t string) {
 	v.prefs.saveSettings()
 }
 
+// setLanesScale sets the Lanes pane's scale, "linear", "lane" or "log" (D126(4)), and saves it.
+func (v *View) setLanesScale(s string) {
+	v.prefs.settings.LanesScale = lanesScale(s)
+	v.prefs.saveSettings()
+}
+
 // Frame handles input, advances the playhead and draws the window.
 func (v *View) Frame(gtx layout.Context) layout.Dimensions {
 	v.receive()

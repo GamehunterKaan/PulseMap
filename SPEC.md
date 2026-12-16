@@ -509,7 +509,7 @@ dir       = "src" | "dst"
 | What | Where | Notes |
 |---|---|---|
 | Layout | `%APPDATA%\PulseMap\layout.json` | Kept on uninstall (D18). Versioned JSON (D68): the dock tree (splits with fractions, stacks with tab order and active tab), the closed panes, the window's size in dp and whether it is maximised. Written through a temporary file and a rename once a change has been still for 1 s, and at exit |
-| Settings | `%APPDATA%\PulseMap\settings.json` | Kept on uninstall. Versioned JSON: `theme` ("follow", "dark", "light"; D73). "Reset layout" never touches it |
+| Settings | `%APPDATA%\PulseMap\settings.json` | Kept on uninstall. Versioned JSON: `theme` ("follow", "dark", "light"; D73), `lanesScale` ("linear", "lane", "log"; D126(4); unknown or missing reads "linear"). "Reset layout" never touches it |
 | Index cache | `%LOCALAPPDATA%\PulseMap\index\` | 10 GB cap, clearable (D23). Every capture opens through it; a folder that can't be used means uncached opens, said in the bar (#11) |
 | Logs | `%LOCALAPPDATA%\PulseMap\logs\` | Rotated (D18) |
 
