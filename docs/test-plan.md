@@ -106,6 +106,8 @@ Venue in bold is where the test *must* pass; others are optional confirmations.
 | Each flow's first and last packet equals a walk of every packet in a capture whose chunks overlap in time, survives the meta file, and a time outside the span is refused (`TestFlowTimes`) | D124, D66 | **LOCAL**; CI |
 | Export's copying: every other frame of each test capture copied reads back as exactly those frames, every frame of a pcap copies to the same bytes; a pcapng's section headers copied with their length unknown (also with a bad trailer), interface, name and secrets blocks copied and reported, statistics, custom and damaged blocks dropped, frames numbered as the index numbers them, sections in both byte orders; a capture shorter than its index refused; cancel stops it (`TestCopyFramesRoundTrip`, `TestCopyFramesBlocks`, `TestCopyFramesRefusesShortCaptureAndStops`) | D122, D32 | **LOCAL**; CI |
 | Fuzz smoke: export's copy of any capture's odd frames reads back cleanly as exactly those frames (`FuzzCopyFrames`; short, in the gate) | D122, D25 | **LOCAL**; CI |
+| Lanes: per conversation, direction and bucket, equal to a walk of every packet over windows of several sizes, unfiltered and filtered, chunks overlapping in time; repeated and unknown conversations get empty lanes; a cancelled query answers nil (`TestLanesAreExact`) | P4 | **LOCAL**; CI |
+| Lanes cost on 2M- and 100M-record indexes, whole span and 1 % (S22) | P4 | **LOCAL** (one-off, recorded) |
 
 ### M2 track B: the window and time
 

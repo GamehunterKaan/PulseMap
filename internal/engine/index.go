@@ -759,3 +759,64 @@ func (x *index) sampled(w Window, width, every int64, fs flowSet, fn func(r reco
 	}
 	read(x.tail, 1)
 }
+
+// Lane is one conversation's traffic in n equal buckets of a window, each way (P4).
+type Lane struct {
+	Conv         ConversationID
+	FromA, FromB []Bucket // sent by the conversation's A (the lower endpoint ID), by its B
+}
+
+// lanes counts convs' packets and bytes that fs matches in n buckets of w, exact: every record
+// in w is read, since block totals don't say which conversation a packet belongs to. Lanes come
+// back in the order of convs; repeated or unknown conversations get empty lanes. It returns nil
+// once ctx is done. Under mu.
+func (x *index) lanes(ctx context.Context, w Window, n int, convs []ConversationID, fs flowSet) []Lane {
+	out := make([]Lane, len(convs))
+	slot := make([]int32, len(x.convs)) // lane + 1 per conversation; 0: not asked for
+	asked := false
+	for i, c := range convs {
+		out[i] = Lane{Conv: c, FromA: make([]Bucket, n), FromB: make([]Bucket, n)}
+		if int(c) < len(slot) && slot[c] == 0 {
+			slot[c], asked = int32(i+1), true
+		}
+	}
+	if n <= 0 || w.End <= w.Start || !asked {
+		return out
+	}
+	// Per flow, its lane + 1 shifted left once, the low bit set if the flow's A is its
+	// conversation's A; 0: not asked for. A record then needs no look at the flow table, whose
+	// random reads cost more than the scan itself (spike S22).
+	lane := make([]int32, len(x.flows))
+	for f, fl := range x.flows {
+		if l := slot[fl.Conv]; l != 0 {
+			lane[f] = l << 1
+			if fl.A == x.convs[fl.Conv].A {
+				lane[f] |= 1
+			}
+		}
+	}
+	var read int
+	cancelled := false
+	x.scan(w, fs, func(r record) bool {
+		if read++; read%blockLen == 0 && ctx.Err() != nil {
+			cancelled = true
+			return false
+		}
+		l := lane[r.flow&flowMask]
+		if l == 0 {
+			return true
+		}
+		bs := out[l>>1-1].FromB
+		if (l&1 == 1) == (r.flow&fromB == 0) { // sent by the conversation's A
+			bs = out[l>>1-1].FromA
+		}
+		b := &bs[slice(w, n, r.off)]
+		b.Packets++
+		b.Bytes += int64(r.size)
+		return true
+	})
+	if cancelled || ctx.Err() != nil {
+		return nil
+	}
+	return out
+}

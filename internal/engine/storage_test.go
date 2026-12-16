@@ -2,6 +2,7 @@ package engine
 
 import (
 	"bytes"
+	"context"
 	"math/rand/v2"
 	"sort"
 	"testing"
@@ -370,5 +371,73 @@ func TestFlowTimes(t *testing.T) {
 	x.flowTimes[0].first = int64(x.span.Start) - 1 // outside the span: a damaged entry
 	if _, err := readMeta(writeMeta(x, key), key, c.x.fileEnd); err == nil {
 		t.Fatal("a flow time outside the span was accepted")
+	}
+}
+
+// Lanes equal a walk of every packet, by conversation, direction and bucket, over windows of
+// several sizes, unfiltered and filtered, in a capture whose chunks overlap in time (P4).
+func TestLanesAreExact(t *testing.T) {
+	b, _, _ := shuffledCapture(t, 3*chunkLen+777, 40*time.Millisecond)
+	c := openBytes(t, b)
+	f, err := ParseFilter("udp or src host 192.0.2.3")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fv := c.Filter(f)
+	waitDone(t, fv)
+	convs := []ConversationID{}
+	for i := len(c.Conversations()) - 1; i >= 0; i -= 2 {
+		convs = append(convs, ConversationID(i))
+	}
+	convs = append(convs, convs[0], ConversationID(len(c.Conversations())+5)) // repeated, unknown
+	span := c.Span()
+	for _, v := range []*View{c.View, fv} {
+		for _, w := range []Window{span, {span.Start + 999, span.End - 54321}, {span.End / 2, span.End/2 + 5*time.Millisecond}} {
+			const n = 37
+			want := map[ConversationID]*Lane{}
+			for _, cv := range convs[:len(convs)-2] {
+				want[cv] = &Lane{Conv: cv, FromA: make([]Bucket, n), FromB: make([]Bucket, n)}
+			}
+			v.Packets(w, func(p Packet) bool {
+				if l := want[p.Conv]; l != nil {
+					bs := l.FromB
+					if p.AtoB {
+						bs = l.FromA
+					}
+					bs[slice(w, n, int64(p.Offset))].Packets++
+					bs[slice(w, n, int64(p.Offset))].Bytes += int64(p.Size)
+				}
+				return true
+			})
+			v.x.mu.RLock()
+			got := v.x.lanes(context.Background(), w, n, convs, v.pass.flows())
+			v.x.mu.RUnlock()
+			var total int64
+			for i, l := range got {
+				if l.Conv != convs[i] {
+					t.Fatalf("lane %d is conversation %d, want %d", i, l.Conv, convs[i])
+				}
+				exp := want[l.Conv]
+				if i >= len(convs)-2 { // the repeat and the unknown: empty
+					exp = &Lane{FromA: make([]Bucket, n), FromB: make([]Bucket, n)}
+				}
+				for k := range n {
+					if l.FromA[k] != exp.FromA[k] || l.FromB[k] != exp.FromB[k] {
+						t.Fatalf("window %+v lane %d bucket %d: %+v %+v, want %+v %+v", w, l.Conv, k, l.FromA[k], l.FromB[k], exp.FromA[k], exp.FromB[k])
+					}
+					total += l.FromA[k].Packets + l.FromB[k].Packets
+				}
+			}
+			if w == span && total == 0 {
+				t.Fatal("no packets in any lane")
+			}
+		}
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	c.x.mu.RLock()
+	defer c.x.mu.RUnlock()
+	if got := c.x.lanes(ctx, span, 10, convs, nil); got != nil {
+		t.Fatal("a cancelled lanes query answered")
 	}
 }
