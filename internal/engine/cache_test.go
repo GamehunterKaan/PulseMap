@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -272,21 +273,147 @@ func FuzzReadMeta(f *testing.F) {
 	c.x.file.ReadAt(recs, 0)
 	c.x.mu.RUnlock()
 	c.Close()
-	f.Add(meta[:len(meta)-32])
-	f.Fuzz(func(t *testing.T, body []byte) {
+	f.Add(meta[:len(meta)-32], recs)
+	flt, _ := ParseFilter("tcp or src net 10.0.0.0/8")
+	f.Fuzz(func(t *testing.T, body, recs []byte) {
 		sum := sha256.Sum256(body)
 		x, err := readMeta(append(body[:len(body):len(body)], sum[:]...), key, int64(len(recs)))
 		if err != nil {
 			return
 		}
 		x.file = &memBacking{b: recs}
-		v := &View{x: x}
-		span := v.Span()
-		v.Activity(span, 50)
-		v.ConversationActivity(Window{span.Start, span.End / 2})
-		v.Pulses(span.End/9+1, -1, 11)
-		v.Packets(span, func(p Packet) bool { return true })
+		sel := &selection{f: flt}
+		for _, v := range []*View{{x: x}, {x: x, sel: sel}} {
+			if v.sel != nil {
+				sel.run(x) // the filter's pass, here and now: the index is finished
+			}
+			span := v.Span()
+			v.Activity(span, 50)
+			v.ProtocolActivity(Window{span.Start, span.End / 2})
+			v.ConversationActivity(Window{span.Start, span.End / 2})
+			v.FlowActivity(span)
+			v.Pulses(max(1, (span.End-span.Start)/9), -1, 11)
+			v.Packets(span, func(p Packet) bool { return true })
+		}
 	})
+}
+
+// FuzzCacheOps runs a sequence of operations on a cache folder shared by two Caches (two
+// windows): opening and closing captures, Clear, eviction, a crash's leftovers and damaged files.
+// Whatever happens, a capture that reports no error answers as an uncached one, and the folder
+// always recovers: closing everything and opening again gives the right answers.
+func FuzzCacheOps(f *testing.F) {
+	f.Add([]byte{0, 1, 3, 0, 2, 6, 2, 0, 4, 5, 1, 7, 2, 2, 0})
+	f.Add([]byte{0, 2, 6, 0, 2, 0, 8, 3, 1})
+	dir := f.TempDir()
+	paths := []string{copyCaptureF(f, dir, "small.pcap", "a.pcap"), copyCaptureF(f, dir, "small.pcapng", "b.pcapng")}
+	var want []summary
+	for _, p := range paths {
+		c, err := Open(p)
+		if err != nil {
+			f.Fatal(err)
+		}
+		c.Wait()
+		want = append(want, summarise(c))
+		c.Close()
+	}
+	run := 0
+	f.Fuzz(func(t *testing.T, ops []byte) {
+		if len(ops) > 24 {
+			ops = ops[:24]
+		}
+		run++
+		folder := filepath.Join(dir, "index"+strconv.Itoa(run))
+		k1, _ := OpenCache(folder, 1<<30)
+		k2, _ := OpenCache(folder, 1<<30)
+		type open struct {
+			c *Capture
+			i int
+		}
+		var opened []open
+		check := func(o open) {
+			if got := summarise(o.c); o.c.Progress().Err == nil && !reflect.DeepEqual(got, want[o.i]) {
+				t.Fatalf("ops %v: capture %d answers wrongly without an error", ops, o.i)
+			}
+		}
+		closeAll := func() {
+			for _, o := range opened {
+				check(o)
+				o.c.Close()
+			}
+			opened = nil
+		}
+		defer closeAll()
+		for j, op := range ops {
+			i := j % 2
+			switch op % 9 {
+			case 0, 1:
+				k := []*Cache{k1, k2}[op%2]
+				c, err := k.Open(paths[i])
+				if err != nil {
+					t.Fatalf("ops %v: open: %v", ops, err)
+				}
+				c.Wait()
+				opened = append(opened, open{c, i})
+			case 2:
+				if len(opened) > 0 {
+					check(opened[0])
+					opened[0].c.Close()
+					opened = opened[1:]
+				}
+			case 3:
+				k2.Clear()
+			case 4:
+				k1.capBytes = 1
+				k1.evict("")
+				k1.capBytes = 1 << 30
+			case 5: // a crash's leftovers
+				for _, name := range []string{tmpPrefix + "00000000000000aa", delPrefix + "00000000000000bb"} {
+					p := filepath.Join(folder, name)
+					os.Mkdir(p, 0o700)
+					os.WriteFile(filepath.Join(p, recordsFn), make([]byte, 100), 0o600)
+					os.Chtimes(p, time.Now().Add(-2*tmpMaxAge), time.Now().Add(-2*tmpMaxAge))
+				}
+			case 6, 7: // damage a file of each entry: refused when open, which is fine
+				es, _ := os.ReadDir(folder)
+				for _, e := range es {
+					fn := filepath.Join(folder, e.Name(), []string{recordsFn, metaFn}[op%9-6])
+					if b, err := os.ReadFile(fn); err == nil && len(b) > 0 {
+						b[(j*7919)%len(b)] ^= 0x10
+						os.WriteFile(fn, b, 0o600)
+					}
+				}
+			case 8:
+				closeAll()
+			}
+		}
+		closeAll()
+		for i, p := range paths { // the folder recovers: at worst one open finds the damage
+			for try := range 2 {
+				c, err := k1.Open(p)
+				if err != nil {
+					t.Fatal(err)
+				}
+				c.Wait()
+				got, err := summarise(c), c.Progress().Err
+				c.Close()
+				if err == nil && reflect.DeepEqual(got, want[i]) {
+					break
+				}
+				if try == 1 {
+					t.Fatalf("ops %v: capture %d still wrong after reopening: %v", ops, i, err)
+				}
+			}
+		}
+	})
+}
+
+func copyCaptureF(f *testing.F, dir, src, name string) string {
+	p := filepath.Join(dir, name)
+	if err := os.WriteFile(p, mustReadF(f, "../../testdata/"+src), 0o600); err != nil {
+		f.Fatal(err)
+	}
+	return p
 }
 
 // Clear running all the time, from a second Cache on the folder as a second window would, never
