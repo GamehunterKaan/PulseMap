@@ -25,6 +25,10 @@ session the same afternoon.
 - **Unconnected groups drift apart under a fixed gravity**: IPv4 and IPv6 endpoints never share a
   conversation, and with gravity 0.1 they settled half a window apart. Gravity grows with
   √(endpoints) now.
+- **Don't use two `struct{}` fields as Gio event tags.** Zero-size fields can share an address,
+  so `&t.seek` and `&t.overview` were one tag: the overview's handler, which ran first, took every
+  press meant for the histogram, while the wheel (only in the histogram's filter) still worked.
+  Cost an hour in S27. Use a non-zero-size field (`byte`) or a typed tag, as the dock does.
 - **Gio's headless renderer works on Windows** (`gioui.org/gpu/headless`, exact pixels, spike S7):
   use it for render checks. It also works on GitHub's GPU-less Windows runners (SPEC Q-2, first CI run).
 - **Shapes, not pixels, set the Graph's GPU cost.** At 1000×640 px, every 1,000 nodes (two disc
