@@ -820,7 +820,7 @@ a square sized by packets on a log scale in one colour ramp, exact numbers on ho
 14 dp for readable labels. (4) Lanes' scale is the user's to change: one linear scale for all lanes
 by default, or a scale per lane, or one log scale for all lanes. The choice is made in the pane
 (a control on its caption line) and by command, and is kept in `settings.json` (the main session's
-reading of "allow user to change it, a by default"). A lane draws A→B above the midline and B→A
+reading of "allow user to change it, a by default", confirmed by the product owner). A lane draws A→B above the midline and B→A
 below, with ↑ ↓ packet counts; 500 lanes at most, scrolled.
 *The price:* the Matrix shows 27 of net-medium's 501 endpoints, and uses about 40 % of the main
 stack's width; under the default scale quiet lanes shrink to 1 px ticks; one more setting.
