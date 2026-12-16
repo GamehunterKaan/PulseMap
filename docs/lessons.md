@@ -9,6 +9,10 @@ session the same afternoon.
 - **Spike before asking.** Every platform question in the interview was answered by a 5-minute
   measurement in `spikes/` (ignored by git), not by memory. Keep spikes there, never in shipped code.
 
+- **Tick an acceptance box on what the app does, not on a package's tests.** M1's cache box was
+  ticked on `TestCache*` while the app never called `OpenCache`; the Advisor caught it after M1 was
+  closed. For each box, find the call path from `cmd/pulsemap`, or a hand check that exercises it.
+
 ## Gotchas
 
 ### Gio (UI)
