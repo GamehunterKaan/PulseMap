@@ -204,6 +204,7 @@ func TestFilteredView(t *testing.T) {
 		t.Fatal(err)
 	}
 	v := c.Filter(tcpTo80)
+	waitDone(t, v)
 	var frames []uint64
 	v.Packets(v.Span(), func(p Packet) bool { frames = append(frames, p.Frame); return true })
 	if len(frames) != 2 || frames[0] != 1 || frames[1] != 7 {
@@ -227,21 +228,30 @@ func TestQueriesWhileIndexing(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer c.Close()
+	f, err := ParseFilter("udp or src net 192.168.0.0/16")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fv := c.Filter(f) // its pass runs alongside indexing and the queries
 	var wg sync.WaitGroup
 	for g := 0; g < 4; g++ {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
 			for !c.Progress().Done {
-				span := c.Span()
-				_ = c.Endpoints()
-				_ = c.Flows()
-				_ = c.Activity(span, 50)
-				_ = c.ConversationActivity(span)
-				_ = c.FlowActivity(Window{span.Start, span.End / 2})
-				_ = c.Pulses(span.End/16+1, 0, 16)
-				c.Packets(span, func(Packet) bool { return true })
-				_ = c.Changes()
+				for _, v := range []*View{c.View, fv} {
+					span := v.Span()
+					_ = v.Endpoints()
+					_ = v.Flows()
+					_ = v.Activity(span, 50)
+					_ = v.ProtocolActivity(span)
+					_ = v.ConversationActivity(span)
+					_ = v.FlowActivity(Window{span.Start, span.End / 2})
+					_ = v.Pulses(span.End/16+1, 0, 16)
+					v.Packets(span, func(Packet) bool { return true })
+					_ = v.Changes()
+					_ = v.Progress()
+				}
 			}
 		}()
 	}

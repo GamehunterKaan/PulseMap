@@ -296,7 +296,7 @@ func FuzzReadMeta(f *testing.F) {
 			}
 		}
 		x.file = &memBacking{b: recs}
-		fp := &filterPass{f: flt}
+		fp := newFilterPass(flt)
 		for _, v := range []*View{{x: x}, {x: x, pass: fp}} {
 			if v.pass != nil {
 				fp.run(x) // the filter's pass, here and now: the index is finished

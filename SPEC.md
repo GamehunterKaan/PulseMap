@@ -213,13 +213,17 @@ dir       = "src" | "dst"
 - An error names the token at fault by its byte offsets (`FilterError`). Expressions are at most
   4,096 bytes, nest at most 64 deep and hold at most 32 terms (primitives; D38): a
   filter is evaluated twice per flow, and 32 terms cost about 0.42 µs, so about 2.5 s at the
-  3M-flow cap, against 30–85 ms for a filter of one or two terms. The first query on a new
-  filtered view waits for that evaluation (#10).
+  3M-flow cap, against 30–85 ms for a filter of one or two terms. That evaluation runs on the
+  view's pass, never on the caller (#10).
 - **Applying a filter** (D67): it sees a packet's addresses, ports and IP protocol, which are fixed
   per flow and direction, so against the index it is evaluated twice per flow, giving a flow set.
-  Every query of the filtered view masks by it. One background pass per filtered view builds the
-  filter's block totals, so its `Activity` is as cheap as unfiltered once passed; before that it
-  scans, and is exact either way. The view's `Progress` reports the pass. Spike S12: about 10M
+  Every query of the filtered view masks by it. One background pass per filtered view first
+  evaluates the flows, in steps and without the index's lock, so neither queries nor indexing
+  wait for it (#10); then it builds the filter's block totals, so its `Activity` is as cheap as
+  unfiltered once passed. A flow not yet evaluated matches nothing, so until the pass is done the
+  view's answers may undercount but never overcount; once every flow is evaluated they are exact,
+  by scanning before a chunk is passed and by block totals after. The view's `Progress` reports
+  the pass: `Done` when it has caught up with a finished index. Spike S12: about 10M
   records per second from disk, about 110M from the block cache. `Stats` is never filtered.
 
 ## 6. Panes and layout

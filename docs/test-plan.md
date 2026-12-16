@@ -96,3 +96,9 @@ Venue in bold is where the test *must* pass; others are optional confirmations.
 | By hand, keyboard only: open a capture, play, seek, rearrange and reset the layout without the mouse | D16, D43, D69 | **HW** |
 | By hand: open a large capture and let it finish indexing, quit, start again and reopen it: it opens at once; "Clear index cache", then reopen: it indexes again | D23, D24, #11 | **HW** |
 | By hand: the bar's buttons, Cancel while a large capture indexes, the command list with the mouse, Ctrl+O's dialog (owned by the window, cancel and open) | D41, D42, D59 | **HW** |
+
+### M2 track A: engine
+
+| Test | Proves | Venue |
+|---|---|---|
+| A filtered view's flow set off the caller: while the filter's evaluation is held, every query answers at once and indexing finishes; the view then answers as an unheld one. Three states: part of the set evaluated (undercounts, never over, not `Done`), the set complete with no chunk passed (exact by scanning), the pass done (exact by block totals). A filtered view queried while indexing (race in CI) (`TestFilterNeverBlocksQueriesOrIndexing`, `TestFilterPassStates`, `TestQueriesWhileIndexing`) | #10, D67 | **LOCAL**; **CI** (`-race`) |

@@ -433,25 +433,47 @@ func (f *Filter) matchKey(k *packetKey) bool {
 }
 
 // flowSet says, per flow and direction (flow<<1 | 1 if sent by the flow's B), whether a filter
-// matches its packets; a nil set matches everything. A filter needs only addresses, ports and
-// protocol, all fixed per flow and direction, so it is evaluated twice per flow, not per packet
-// (D67).
+// matches its packets; a nil set matches everything, and a flow past a non-nil set's end
+// matches nothing (not evaluated yet, #10). A filter needs only addresses, ports and protocol,
+// all fixed per flow and direction, so it is evaluated twice per flow, not per packet (D67).
 type flowSet []bool
 
 func (s flowSet) has(flowDir uint32) bool {
-	return s == nil || s[(flowDir&flowMask)<<1|flowDir>>31]
+	if s == nil {
+		return true
+	}
+	i := int(flowDir&flowMask)<<1 | int(flowDir>>31)
+	return i < len(s) && s[i]
 }
 
-// filterPass is a filtered view's flow set, extended as flows appear, and its pass: one
-// background pass over the index builds the filter's per-block totals, so filtered activity costs
-// what unfiltered does (D67).
+// flowStep is how many flows the pass evaluates between publishing them to queries.
+var flowStep = 1 << 14
+
+// filterPass is a filtered view's flow set and its pass, both built on the pass's own goroutine
+// so no query waits for them (#10). The pass evaluates the filter for new flows without holding
+// the index's lock, publishing them flowStep at a time; queries mask by the flows evaluated so
+// far, so until the set is complete they undercount and never overcount. Then, chunk by chunk as
+// indexing seals them, it builds the filter's per-block totals, so filtered activity costs what
+// unfiltered does (D67). s.mu is a leaf: x.mu is never taken while holding it.
 type filterPass struct {
 	f        *Filter
 	mu       sync.Mutex
-	set      flowSet
+	set      flowSet         // the flows evaluated so far; never nil
 	blocks   [][]protoTotals // per chunk passed: the filter's totals per block
 	passed   atomic.Int64
 	finished atomic.Bool
+}
+
+func newFilterPass(f *Filter) *filterPass { return &filterPass{f: f, set: flowSet{}} }
+
+// flows returns the flow set evaluated so far; nil for an unfiltered view. Cheap: no evaluation.
+func (s *filterPass) flows() flowSet {
+	if s == nil {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.set[:len(s.set):len(s.set)]
 }
 
 // filtered returns the pass's block totals of chunk ci, or nil if it hasn't got there.
@@ -464,64 +486,85 @@ func (s *filterPass) filtered(ci int) []protoTotals {
 	return nil
 }
 
-// run is the pass: chunk by chunk as indexing seals them, until indexing has ended and every
-// chunk is passed, or the capture closes. Spike S12 measures its rate.
+// run is the pass: it steps until it has caught up with a finished index or the capture
+// closes. Spike S12 measures its rate.
 func (s *filterPass) run(x *index) {
 	for !x.closed.Load() {
-		x.mu.RLock()
-		s.mu.Lock()
-		next := len(s.blocks)
-		s.mu.Unlock()
-		if next < len(x.chunks) {
-			fs := s.of(x)
-			c := &x.chunks[next]
-			bt := make([]protoTotals, len(c.blocks))
-			for bi := range c.blocks {
-				for _, r := range x.readBlock(next, bi) {
-					if fs.has(r.flow) {
-						t := &bt[bi][x.flows[r.flow&flowMask].Proto]
-						t.Packets++
-						t.Bytes += int64(r.size)
-					}
-				}
-			}
-			x.mu.RUnlock()
-			s.mu.Lock()
-			s.blocks = append(s.blocks, bt)
-			s.mu.Unlock()
-			s.passed.Add(int64(c.n))
-			x.changes.Add(1)
-			continue
-		}
-		finished := x.finished
-		x.mu.RUnlock()
-		if finished {
-			s.finished.Store(true)
-			x.changes.Add(1)
+		switch s.step(x) {
+		case stepDone:
 			return
+		case stepIdle:
+			time.Sleep(20 * time.Millisecond)
 		}
-		time.Sleep(20 * time.Millisecond)
 	}
 }
 
-// of returns the flow set covering every flow of x, evaluating the new ones; nil for an
-// unfiltered view. Under x.mu (read).
-func (s *filterPass) of(x *index) flowSet {
-	if s == nil {
-		return nil
+type stepResult int
+
+const (
+	stepMore stepResult = iota // did some work; step again
+	stepIdle                   // caught up with an index still being built
+	stepDone                   // caught up with a finished index, or the capture closed
+)
+
+// step evaluates the flows indexed so far, then passes the next chunk they cover.
+func (s *filterPass) step(x *index) stepResult {
+	// One snapshot of the tables, chunks and finished: every chunk in it holds only flows in it.
+	// Table entries never change once published, so the snapshot is read without the lock.
+	x.mu.RLock()
+	flows, eps, chunks, finished := x.flows[:len(x.flows):len(x.flows)], x.endpoints[:len(x.endpoints):len(x.endpoints)], len(x.chunks), x.finished
+	x.mu.RUnlock()
+	if x.closed.Load() {
+		return stepDone
 	}
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.set == nil {
-		s.set = flowSet{}
+	evaluated, next := len(s.set)/2, len(s.blocks)
+	s.mu.Unlock()
+	if evaluated < len(flows) { // only this goroutine appends to the set
+		add := make(flowSet, 0, 2*flowStep)
+		for _, fl := range flows[evaluated:min(evaluated+flowStep, len(flows))] {
+			k := packetKey{src: eps[fl.A].Addr, dst: eps[fl.B].Addr, sport: fl.APort, dport: fl.BPort, ipProto: fl.IPProto}
+			fromA := s.f.matchKey(&k)
+			k.src, k.dst, k.sport, k.dport = k.dst, k.src, k.dport, k.sport
+			add = append(add, fromA, s.f.matchKey(&k))
+		}
+		s.mu.Lock()
+		s.set = append(s.set, add...)
+		s.mu.Unlock()
+		x.changes.Add(1)
+		return stepMore
 	}
-	for i := len(s.set) / 2; i < len(x.flows); i++ {
-		fl := x.flows[i]
-		k := packetKey{src: x.endpoints[fl.A].Addr, dst: x.endpoints[fl.B].Addr, sport: fl.APort, dport: fl.BPort, ipProto: fl.IPProto}
-		fromA := s.f.matchKey(&k)
-		k.src, k.dst, k.sport, k.dport = k.dst, k.src, k.dport, k.sport
-		s.set = append(s.set, fromA, s.f.matchKey(&k))
+	if next < chunks { // the set covers every flow of the snapshot, so of this chunk
+		fs := s.flows()
+		x.mu.RLock()
+		if next >= len(x.chunks) { // released since the snapshot
+			x.mu.RUnlock()
+			return stepDone
+		}
+		c := &x.chunks[next]
+		bt := make([]protoTotals, len(c.blocks))
+		for bi := range c.blocks {
+			for _, r := range x.readBlock(next, bi) {
+				if fs.has(r.flow) {
+					t := &bt[bi][x.flows[r.flow&flowMask].Proto]
+					t.Packets++
+					t.Bytes += int64(r.size)
+				}
+			}
+		}
+		n := c.n
+		x.mu.RUnlock()
+		s.mu.Lock()
+		s.blocks = append(s.blocks, bt)
+		s.mu.Unlock()
+		s.passed.Add(int64(n))
+		x.changes.Add(1)
+		return stepMore
 	}
-	n := min(len(s.set), 2*len(x.flows))
-	return s.set[:n:n]
+	if finished {
+		s.finished.Store(true)
+		x.changes.Add(1)
+		return stepDone
+	}
+	return stepIdle
 }

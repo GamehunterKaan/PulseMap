@@ -134,7 +134,8 @@ func TestFilteredActivityAcrossChunks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	v := c.Filter(f)
+	v, p := steppedView(c, f)
+	evaluateAll(c, p)
 	span := v.Span()
 	want := func(w Window, n int) []Bucket {
 		out := make([]Bucket, n)
@@ -157,10 +158,8 @@ func TestFilteredActivityAcrossChunks(t *testing.T) {
 		}
 	}
 	check("before the pass")
-	for !v.Progress().Done {
-		time.Sleep(time.Millisecond)
-	}
-	if p := v.Progress(); p.BytesRead != p.TotalBytes {
+	p.run(c.x)
+	if p := v.Progress(); !p.Done || p.BytesRead != p.TotalBytes {
 		t.Fatalf("pass done at %+v", p)
 	}
 	check("after the pass")
@@ -182,7 +181,8 @@ func TestProtocolActivityIsExact(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	v := c.Filter(f)
+	v, p := steppedView(c, f)
+	evaluateAll(c, p)
 	check := func(when string, v *View) {
 		span := v.Span()
 		for _, w := range []Window{span, {span.Start + 999, span.End - 54321}, {span.End / 2, span.End/2 + 5*time.Millisecond}} {
@@ -204,9 +204,7 @@ func TestProtocolActivityIsExact(t *testing.T) {
 		}
 	}
 	check("before the pass", v)
-	for !v.Progress().Done {
-		time.Sleep(time.Millisecond)
-	}
+	p.run(c.x)
 	check("after the pass", v)
 }
 

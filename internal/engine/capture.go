@@ -224,12 +224,13 @@ func (c *Capture) Start() time.Time {
 // Filter returns a view whose queries count only the packets f matches. A nil f gives the
 // capture's own view. Each call starts the view's background pass (D67), which runs until it
 // has caught up with a finished index or the capture closes: call it once per filter, not per
-// frame.
+// frame. Filter and the view's queries never wait for the pass (#10): until the view's
+// Progress is Done they may undercount, never overcount.
 func (c *Capture) Filter(f *Filter) *View {
 	if f == nil {
 		return c.View
 	}
-	s := &filterPass{f: f}
+	s := newFilterPass(f)
 	go s.run(c.x)
 	return &View{x: c.x, pass: s}
 }
@@ -298,7 +299,7 @@ func (v *View) Packets(w Window, fn func(Packet) bool) {
 	x := v.x
 	x.mu.RLock()
 	defer x.mu.RUnlock()
-	x.ordered(w, v.pass.of(x), func(r record) bool { return fn(x.packet(r)) })
+	x.ordered(w, v.pass.flows(), func(r record) bool { return fn(x.packet(r)) })
 }
 
 // Activity splits w into n equal buckets and counts the packets and bytes in each.
@@ -310,7 +311,7 @@ func (v *View) Activity(w Window, n int) []Bucket {
 	x := v.x
 	x.mu.RLock()
 	defer x.mu.RUnlock()
-	x.activity(w, v.pass.of(x), v.pass.filtered, out)
+	x.activity(w, v.pass.flows(), v.pass.filtered, out)
 	return out
 }
 
@@ -323,7 +324,7 @@ func (v *View) ProtocolActivity(w Window) (out [ProtoICMP + 1]Bucket) {
 	x := v.x
 	x.mu.RLock()
 	defer x.mu.RUnlock()
-	x.protocols(w, v.pass.of(x), v.pass.filtered, &out)
+	x.protocols(w, v.pass.flows(), v.pass.filtered, &out)
 	return out
 }
 
@@ -334,7 +335,7 @@ func (v *View) ConversationActivity(w Window) []ConversationActivity {
 	x.mu.RLock()
 	defer x.mu.RUnlock()
 	acc := make([]Bucket, len(x.convs))
-	x.perFlow(w, v.pass.of(x), func(f uint32, b Bucket) {
+	x.perFlow(w, v.pass.flows(), func(f uint32, b Bucket) {
 		a := &acc[x.flows[f].Conv]
 		a.Packets += b.Packets
 		a.Bytes += b.Bytes
@@ -355,7 +356,7 @@ func (v *View) FlowActivity(w Window) []FlowActivity {
 	x.mu.RLock()
 	defer x.mu.RUnlock()
 	acc := make([]Bucket, len(x.flows))
-	x.perFlow(w, v.pass.of(x), func(f uint32, b Bucket) {
+	x.perFlow(w, v.pass.flows(), func(f uint32, b Bucket) {
 		acc[f].Packets += b.Packets
 		acc[f].Bytes += b.Bytes
 	})
@@ -403,7 +404,7 @@ func (v *View) Pulses(width time.Duration, first, n int) PulseSlices {
 	if lo >= hi {
 		return none
 	}
-	return x.pulses(Window{time.Duration(satMul(lo, wd)), time.Duration(satMul(hi, wd))}, wd, v.pass.of(x))
+	return x.pulses(Window{time.Duration(satMul(lo, wd)), time.Duration(satMul(hi, wd))}, wd, v.pass.flows())
 }
 
 // floorDiv is a/b rounded down, for b > 0: offsets before Start are negative.
