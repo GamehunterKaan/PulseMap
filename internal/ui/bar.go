@@ -122,16 +122,8 @@ func (b *bar) Layout(gtx layout.Context, th *Theme, v *View) int {
 			frac = float32(p.BytesRead) / float32(p.TotalBytes)
 		}
 		children = append(children, gap, text(fmt.Sprintf("Filtering %d%%", int(frac*100)), roleMuted))
-	} else if n, ok := v.matched(); ok {
-		role := roleMuted
-		if n == 0 {
-			role = roleWarning
-		}
-		unit := "packets match"
-		if n == 1 {
-			unit = "packet matches"
-		}
-		children = append(children, gap, text(fmt.Sprintf("%d %s", n, unit), role))
+	} else if n, ok := v.matched(); ok && n == 0 {
+		children = append(children, gap, text("0 packets match", roleWarning)) // the bar is full: only the surprise
 	}
 	if v.indexing() {
 		p := v.capture.Progress()

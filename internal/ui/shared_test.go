@@ -273,3 +273,22 @@ func TestEscapeClearsSelection(t *testing.T) {
 		t.Fatalf("Escape during a drag: layout %s, %d selected; want the drag cancelled and the selection kept", got, h.v.sel.count())
 	}
 }
+
+// A count that finishes after its filter was replaced is dropped: its view was released, so it
+// would show nothing.
+func TestSharedDropsStaleCount(t *testing.T) {
+	h := newHarness(t, DarkPalette, "../../testdata/small.pcap", image.Pt(800, 500), 0.5)
+	s := &h.v.shared
+	before := s.derived
+	f, err := engine.ParseFilter("udp")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.scan.running = true
+	s.scan.out <- &derived{totals: &windowTotals{filter: f}}
+	s.scan.still = false // no new count on the frame goroutine
+	s.refreshShared(time.Now())
+	if s.derived != before {
+		t.Fatal("a count for another filter replaced the shown one")
+	}
+}

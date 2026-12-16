@@ -316,7 +316,9 @@ func (s *shared) refreshShared(now time.Time) (again time.Time) {
 		select {
 		case d := <-s.scan.out:
 			s.scan.running = false
-			s.derived = d
+			if d.totals.filter == s.filter {
+				s.derived = d // a count for a replaced filter is dropped: its view was released
+			}
 		default:
 			return time.Time{}
 		}
