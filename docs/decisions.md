@@ -891,3 +891,24 @@ fallback if the hand check finds that common.
 **D134. Wireshark is found with syscall's registry calls (track B, provisional, 2026-12-16).** No new module (D13, D22).
 
 **D135. Filter text not yet applied says so (track B, provisional, 2026-12-16).** From the product owner's export hand check: `udp` sat in the field unapplied while Details said "Filter none", and the export was unfiltered. A text that parses but isn't the filter in effect shows "Enter to apply" (an emptied field "Enter to clear") muted inside the field, with the plain border instead of the applied one, caret or not. Enter still applies; nothing applies on its own. *The price:* the hint narrows the field while it shows.
+
+**D141. Right-click menus (the product owner, 2026-12-16).**
+Round M2-7, asked for by the product owner ("add right click options to pretty much everything
+selectable"). *Decision:* (1) in M2, before it closes. (2) A menu lists the commands that apply
+to the item under the pointer, plus Copy for its text (an address, a flow's 5-tuple, a row); every
+entry is also in the command list (D42). (3) Right-clicking an item that isn't selected selects it
+first, as Windows Explorer does. (4) Menus on everything selectable (Graph nodes, edges and subnet
+names; Matrix cells and labels; lanes; Flows rows; Details items), plus Cut, Copy and Paste in the
+filter field. (5) A new command, "Exclude from filter", appends `and not …` for the selection to
+the filter in effect, beside "Filter to selection" (D89(5), D108's term limit applies). Shift+F10
+and the Menu key open the menu for the focused item; Escape closes it; both themes. Track B builds
+the menu, its keyboard access, the filter field's menu and "Exclude from filter"; track C wires the
+panes. *The price:* M2 closes later; one more command and its term limit.
+
+**D142. A folded subnet can be opened by hand (the product owner, 2026-12-16).**
+Round M2-7, from the folding hand check: zooming unfolds only the busier subnets, and D44's
+500-node cap can leave quiet ones closed at any zoom. *Decision:* double-clicking a folded node, or
+"Unfold" on its right-click menu, opens it whatever its traffic; the quietest other nodes fold to
+stay within 500; "Fold" closes it again. Amends D140's "only the user's zoom changes folds".
+*The price:* folds now depend on the user's choices as well as the zoom.
+
