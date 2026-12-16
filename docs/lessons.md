@@ -93,6 +93,9 @@ session the same afternoon.
 - **Don't pipe the gate through `tail`**: the shell reports the pipe's exit code (0), so a
   gofmt failure looked like a pass. Write the output to a log, check the exit code, and look for
   the last line "gate: pass".
+- **Chain the push to the gate with `&&`, never `;`**: `pwsh scripts/gate.ps1; git push` pushed
+  after a failed gate and broke master's UI tests for one commit (track A, b56d380). Use
+  `pwsh scripts/gate.ps1 && git pull --rebase && git push`.
 
 ### Measuring
 - **A capture you just generated is in the OS file cache.** Spike S4's 0.38 s for 1.33 GB
