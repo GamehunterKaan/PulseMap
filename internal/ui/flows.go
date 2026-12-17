@@ -219,7 +219,7 @@ func (p *Flows) layout(gtx layout.Context, th *Theme) {
 
 	// Footer: how many, and whether a new order is coming.
 	fillRect(gtx.Ops, image.Rect(0, size.Y-footH, size.X, size.Y), th.Surface)
-	note := fmt.Sprintf("%d flows in the window", len(p.shown.order))
+	note := counted(len(p.shown.order), "flow", "flows") + " in the window"
 	if p.sorting {
 		note += " · sorting…"
 	}

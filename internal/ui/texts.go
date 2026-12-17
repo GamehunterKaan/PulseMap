@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"fmt"
 	"image"
 	"image/color"
 	"strings"
@@ -31,6 +32,14 @@ func logText(s, whole string, r, room image.Rectangle) {
 	}
 	o := textPane.Min
 	*textLog = append(*textLog, shownText{s, whole, r.Add(o), room.Add(o), textPane})
+}
+
+// counted is n and the word for it: "1 flow", "3 flows".
+func counted(n int, one, many string) string {
+	if n == 1 {
+		return "1 " + one
+	}
+	return fmt.Sprint(n, " ", many)
 }
 
 // shorten is s cut with "…" to measure at most w wide with width, or "" when only "…" would be

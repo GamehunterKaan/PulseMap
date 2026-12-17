@@ -724,7 +724,7 @@ func (p *Findings) footer(gtx layout.Context, th *Theme, st engine.FindingsState
 			ctx++
 		}
 	}
-	note := fmt.Sprintf("%d findings", len(p.shown))
+	note := counted(len(p.shown), "finding", "findings")
 	if len(p.shown) != len(p.rows.rows) {
 		note = fmt.Sprintf("%d of %d findings", len(p.shown), len(p.rows.rows))
 	}
