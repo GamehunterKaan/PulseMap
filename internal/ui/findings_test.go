@@ -1,8 +1,12 @@
 package ui
 
 import (
+	"encoding/binary"
 	"errors"
 	"image"
+	"net/netip"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -496,9 +500,23 @@ func TestFindingsRerunKeepsSelection(t *testing.T) {
 // Real detection and real wording on a capture with findings, through the pane's off-frame
 // wording: every finding gets a row with its words.
 func TestFindingsRealDetection(t *testing.T) {
+	_, p := detected(t, "../../testdata/net-small.pcapng")
+	if len(p.rows.rows) == 0 || len(p.shown) != len(p.rows.rows) {
+		t.Fatalf("%d rows, %d shown", len(p.rows.rows), len(p.shown))
+	}
+	for _, r := range p.rows.rows {
+		if r.title == "" || r.subject == "" || r.summary == "" {
+			t.Errorf("unworded row %+v", r)
+		}
+	}
+}
+
+// detected opens path with real detection and wording, and frames until the pane shows the list.
+func detected(t *testing.T, path string) (*harness, *Findings) {
+	t.Helper()
 	v := NewView(NewTheme(DarkPalette))
 	t.Cleanup(v.Close)
-	if err := v.Open("../../testdata/net-small.pcapng"); err != nil {
+	if err := v.Open(path); err != nil {
 		t.Fatal(err)
 	}
 	h := &harness{t: t, v: v, size: image.Pt(1280, 800)}
@@ -508,19 +526,85 @@ func TestFindingsRealDetection(t *testing.T) {
 		h.frame()
 		list, _, st := v.capture.Findings()
 		if st.Phase == engine.FindingsDone && p.rows != nil && sameList(p.rows.list, list) {
-			break
+			return h, p
 		}
 		if st.Phase == engine.FindingsFailed || time.Now().After(deadline) {
 			t.Fatalf("phase %v (%v), rows %v", st.Phase, st.Err, p.rows != nil)
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	if len(p.rows.rows) == 0 || len(p.shown) != len(p.rows.rows) {
-		t.Fatalf("%d rows, %d shown", len(p.rows.rows), len(p.shown))
+}
+
+// arpOnly writes a capture of ARP alone: 10.0.1.20 changing MAC halfway and 10.0.2.5 asking for
+// a /24 in 10 s, so detection's MAC findings have no IP endpoint for a subject.
+func arpOnly(t *testing.T) string {
+	var b []byte
+	le := binary.LittleEndian
+	b = le.AppendUint32(b, 0xa1b2c3d4)
+	b = le.AppendUint16(le.AppendUint16(b, 2), 4)
+	b = le.AppendUint32(le.AppendUint32(append(b, make([]byte, 8)...), 65535), 1)
+	arp := func(at time.Duration, op, m byte, spa, tpa netip.Addr) {
+		mac := []byte{2, 0, 0, 0, 0, m}
+		d := append(append([]byte{0xff, 0xff, 0xff, 0xff, 0xff, 0xff}, mac...), 0x08, 0x06, 0, 1, 0x08, 0, 6, 4, 0, op)
+		s4, t4 := spa.As4(), tpa.As4()
+		d = append(append(append(append(d, mac...), s4[:]...), make([]byte, 6)...), t4[:]...)
+		b = le.AppendUint32(le.AppendUint32(b, uint32(1_700_000_000+at/time.Second)), uint32(at%time.Second/time.Microsecond))
+		b = append(le.AppendUint32(le.AppendUint32(b, uint32(len(d))), uint32(len(d))), d...)
 	}
-	for _, r := range p.rows.rows {
-		if r.title == "" || r.subject == "" || r.summary == "" {
-			t.Errorf("unworded row %+v", r)
+	host, gw := netip.MustParseAddr("10.0.1.20"), netip.MustParseAddr("10.0.1.1")
+	for s := time.Duration(0); s <= 200*time.Second; s += 10 * time.Second {
+		m := byte(1)
+		if s > 100*time.Second {
+			m = 2
 		}
+		arp(s, 2, m, host, gw)
+	}
+	for i := range 254 {
+		arp(20*time.Second+time.Duration(i)*39*time.Millisecond, 1, 0x25, netip.MustParseAddr("10.0.2.5"), netip.AddrFrom4([4]byte{10, 0, 2, byte(i + 1)}))
+	}
+	path := filepath.Join(t.TempDir(), "arp.pcap")
+	if err := os.WriteFile(path, b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+// A finding with no subject (MAC findings in an ARP-only capture) is worded by its address,
+// lit while picked though it selects nothing, ringed nowhere, and copied whole.
+func TestFindingsWithoutSubject(t *testing.T) {
+	h, p := detected(t, arpOnly(t))
+	g := &h.v.graph
+	n := 0
+	for r := range p.shown {
+		row := p.row(r)
+		f := row.f
+		if len(f.Subject.Endpoints)+len(f.Subject.Conversations)+len(f.Subject.Flows) > 0 {
+			continue
+		}
+		n++
+		if row.subject == "" || row.summary == "" {
+			t.Fatalf("%s unworded: %+v", row.title, row)
+		}
+		p.pick(r, true)
+		h.frame()
+		if h.v.sel.n != 0 || p.strength(r) != selected || p.s.selectedFinding() == nil {
+			t.Fatalf("%s picked: %d selected, row %v", row.title, h.v.sel.n, p.strength(r))
+		}
+		if len(g.ringGrades()) != 0 {
+			t.Fatalf("%s picked: a ring with no subject", row.title)
+		}
+		if !strings.Contains(row.text(), row.subject) {
+			t.Fatalf("copy %q lacks %q", row.text(), row.subject)
+		}
+	}
+	if n == 0 {
+		t.Fatalf("no finding without a subject among %d", len(p.shown))
+	}
+	t.Logf("%d of %d findings without a subject", n, len(p.shown))
+	h.v.focus = PaneFindings
+	h.press(key.Name("F"), key.ModCtrl|key.ModShift)
+	h.typeInto(&p.search, "10.0.1.0/24")
+	if len(p.shown) != 1 || p.row(0).f.Kind != kindOf(t, "mac.change") {
+		t.Fatalf("a subnet search finds %d, want the MAC change of 10.0.1.20", len(p.shown))
 	}
 }

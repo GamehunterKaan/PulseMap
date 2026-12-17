@@ -422,14 +422,17 @@ dir       = "src" | "dst"
   stopped. A list shows two lines a finding: a three-step strength meter in the findings' colour
   (coral red #ff6b6b dark, crimson #c8283c light), or an "i" for a context finding; the kind, its
   subject and its start; then the summary, cut with "…" where the pane is too narrow. Above it a
-  search field (every word must match: a subnet such as 10.0.0.0/24 by the subject's addresses,
-  any other word anywhere in the finding's words), a strength menu (any, medium and up, high), a
+  search field (every word must match: a subnet such as 10.0.0.0/24 by the subject's addresses
+  and a MAC finding's addresses, which may have no endpoint; any other word anywhere in the
+  finding's words), a strength menu (any, medium and up, high), a
   kind checklist of the kinds found (stays open while ticking), "In window" (a span meets the
   window) and "Matching filter" (packets in the filter; context findings stay); the controls wrap
   in a narrow pane. The footer counts what shows ("5 of 7 findings · 1 context", "n more not
   kept", "updating…" during a rerun, D197(1)) and holds the sort menu: strength (context last,
   then by start), time, kind. A click or Enter picks a finding: it selects its subject and moves
-  the playhead to its start; the row stays lit while that selection holds. A right-click picks it
+  the playhead to its start; the row stays lit while that selection holds (a finding with no
+  subject, such as a MAC finding for an address with no IP traffic, selects nothing and stays lit
+  until another selection). A right-click picks it
   without moving the playhead and opens the menu with Copy; Ctrl+C copies the cursor's finding
   (kind · subject · time, then the summary). ↑ ↓ PageUp PageDown Ctrl+Home Ctrl+End move the
   cursor. Elsewhere (D192(2), D198(4)): the Graph rings each finding's subject (its endpoints, or

@@ -98,7 +98,7 @@ type findingRow struct {
 	f                             *engine.Finding
 	title, subject, summary, when string
 	search                        string       // every word it can be found by, lower-case
-	addrs                         []netip.Addr // its subject's addresses, for a subnet search
+	addrs                         []netip.Addr // its subject's and MAC rows' addresses, for a subnet search
 }
 
 // findingRows is a list's words, made once per list.
@@ -278,6 +278,13 @@ func wordFinding(f *engine.Finding, c *engine.Capture, eps []engine.Endpoint, co
 		if int(id) < len(flows) {
 			add(flows[id].A)
 			add(flows[id].B)
+		}
+	}
+	if t := c.MACs(); t != nil { // a MAC finding's address, which may have no endpoint
+		for _, i := range f.MACEntries {
+			if int(i) < len(t.Entries) && !slices.Contains(r.addrs, t.Entries[i].Addr) {
+				r.addrs = append(r.addrs, t.Entries[i].Addr)
+			}
 		}
 	}
 	var b strings.Builder
