@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -103,13 +104,14 @@ func TestExportBoundsFrameNumbers(t *testing.T) {
 	}
 }
 
-// 4. A capture written to during the pass, keeping its size, is refused.
+// 4. A capture written to during the pass, keeping its size, is refused: on Windows no other
+// program can open it for writing meanwhile (D147(4)); elsewhere the size-and-time check sees it.
 func TestExportRefusesChangeDuringPass(t *testing.T) {
 	dir := t.TempDir()
 	b := nPcap(40000, 0)
 	c := openFile(t, dir, "a.pcap", b)
 	path := filepath.Join(dir, "a.pcap")
-	once := false
+	once, refused := false, false
 	_, err := c.Export(context.Background(), filepath.Join(dir, "out.pcap"), c.View, everything, func(read, total int64) {
 		if once {
 			return
@@ -118,14 +120,19 @@ func TestExportRefusesChangeDuringPass(t *testing.T) {
 		time.Sleep(20 * time.Millisecond) // past the file system's time resolution
 		f, err := os.OpenFile(path, os.O_RDWR, 0)
 		if err != nil {
-			t.Errorf("rewrite: %v", err)
+			refused = true
 			return
 		}
 		rec := int64(16 + len(udpFrame))
 		f.WriteAt([]byte("AAAA"), 24+30000*rec+rec-4) // the last payload bytes of frame 30,001
 		f.Close()
 	})
-	if err == nil || !strings.Contains(err.Error(), "changed while") {
+	switch {
+	case runtime.GOOS == "windows" && !refused:
+		t.Fatal("another program could open the capture for writing during the pass")
+	case refused && err != nil:
+		t.Fatalf("no write got in, yet: %v", err)
+	case !refused && (err == nil || !strings.Contains(err.Error(), "changed while")):
 		t.Fatalf("err %v", err)
 	}
 }

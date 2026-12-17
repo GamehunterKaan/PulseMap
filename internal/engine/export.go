@@ -40,7 +40,7 @@ func (c *Capture) Export(ctx context.Context, dst string, v *View, w Window, pro
 	if err := c.settle(ctx, v); err != nil {
 		return ExportResult{}, err
 	}
-	src, err := os.Open(c.path)
+	src, err := openForExport(c.path)
 	if err != nil {
 		return ExportResult{}, err
 	}
@@ -86,7 +86,8 @@ func (c *Capture) Export(ctx context.Context, dst string, v *View, w Window, pro
 	}
 	has := func(f uint64) bool { return f>>6 < uint64(len(want)) && want[f>>6]&(1<<(f&63)) != 0 }
 	packets, secrets, err := copyFrames(ctx, countingReader{ctxReader{ctx, src}, &read}, tmp, has, last, report)
-	// Best effort: a write that keeps the size and leaves the modification time is not seen.
+	// On Windows no other program can write the capture during the pass (openForExport); elsewhere
+	// this is the check, best effort: a write that keeps the size and the time is not seen.
 	if now, e := src.Stat(); e == nil && (now.Size() != info.Size() || !now.ModTime().Equal(info.ModTime())) {
 		err = errors.New("export: the capture file changed while it was exported")
 	}
@@ -132,6 +133,10 @@ func (c *Capture) settle(ctx context.Context, v *View) error {
 		}
 	}
 }
+
+// ErrCaptureInUse is Export's refusal, on Windows, while another program holds the capture open
+// for writing (D147(4)).
+var ErrCaptureInUse = errors.New("export: another program has the capture open for writing; close it and try again")
 
 var errIndexDamaged = errors.New("export: the index is damaged; reopen the capture")
 
