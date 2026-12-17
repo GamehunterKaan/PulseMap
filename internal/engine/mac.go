@@ -266,6 +266,42 @@ func (v *View) MACs() *MACTable {
 	return v.x.macs
 }
 
+// macFramesIn returns those of frames the MAC table lists with a time in w, a time outside the
+// span counting at its nearest edge (D197(2)).
+func (x *index) macFramesIn(frames []uint64, w Window) []uint64 {
+	if len(frames) == 0 {
+		return nil
+	}
+	asked := make(map[uint64]bool, len(frames))
+	for _, f := range frames {
+		asked[f] = true
+	}
+	var out []uint64
+	x.mu.RLock()
+	defer x.mu.RUnlock()
+	if x.macs == nil || x.span.End <= x.span.Start {
+		return nil
+	}
+	look := func(fs []MACFrame) {
+		for _, f := range fs {
+			at := min(max(f.At, x.span.Start), x.span.End-1)
+			if asked[f.Frame] && at >= w.Start && at < w.End {
+				asked[f.Frame] = false // once
+				out = append(out, f.Frame)
+			}
+		}
+	}
+	for _, e := range x.macs.Entries {
+		for _, b := range e.Bindings {
+			look(b.Frames)
+		}
+	}
+	for _, s := range x.macs.Senders {
+		look(s.Frames)
+	}
+	return out
+}
+
 // The MAC table in meta.
 const (
 	macEntryMeta   = 2 + 17 + 4 + 4 + 1  // VLAN, address, endpoint, MoreMACs, bindings

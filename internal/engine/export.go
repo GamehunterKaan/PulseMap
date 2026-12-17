@@ -29,6 +29,11 @@ type ExportOptions struct {
 	Progress func(read, total int64)
 	// WithoutSecrets leaves out pcapng decryption-secrets blocks (D147(5)); Secrets is then false.
 	WithoutSecrets bool
+	// Frames are frame numbers to copy besides the view's packets: a MAC finding's ARP and
+	// neighbour discovery frames (D191(1)). Only those the MAC table lists with a time in the
+	// window are copied, a time outside Span() counting at its nearest edge (D197(2)). They count
+	// in ExportResult.Packets.
+	Frames []uint64
 }
 
 // Export writes the packets of v (its filter and selection) in w to a new capture file at dst
@@ -78,6 +83,13 @@ func (c *Capture) Export(ctx context.Context, dst string, v *View, w Window, opt
 	}
 	if err != nil {
 		return ExportResult{}, err
+	}
+	for _, f := range c.x.macFramesIn(opt.Frames, w) { // meta bounds them by the file's size, as above
+		for f>>6 >= uint64(len(want)) {
+			want = append(want, 0)
+		}
+		want[f>>6] |= 1 << (f & 63)
+		last = max(last, f)
 	}
 	if last == 0 {
 		return ExportResult{}, errors.New("export: no packets to export")

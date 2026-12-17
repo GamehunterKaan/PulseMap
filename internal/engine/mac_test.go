@@ -2,8 +2,12 @@ package engine
 
 import (
 	"bytes"
+	"context"
 	"encoding/binary"
+	"fmt"
 	"net/netip"
+	"os"
+	"path/filepath"
 	"reflect"
 	"testing"
 	"time"
@@ -379,4 +383,54 @@ func FuzzReadMACs(f *testing.F) {
 			t.Fatal("read, but encodes to other bytes")
 		}
 	})
+}
+
+// TestExportMACFrames: a MAC finding's frames are exported with the view's packets, those the
+// table times inside the window only, a time before the span counting at its start (D191(1),
+// D197(2)); a view with no packets exports them alone.
+func TestExportMACFrames(t *testing.T) {
+	dir := t.TempDir()
+	in := macCapture(t)
+	c := openFile(t, dir, "mac.pcap", in)
+	inFrames, _ := readFrames(in)
+	none, err := ParseFilter("tcp")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tcp := c.Filter(none)
+	span := c.Span()
+	for i, tc := range []struct {
+		name   string
+		v      *View
+		w      Window
+		frames []uint64
+		want   []int // frame numbers written
+	}{
+		{"whole span", c.View, span, []uint64{1, 2, 4, 3, 99}, []int{1, 2, 3, 4, 8, 9, 10}},
+		{"a later window", c.View, Window{2 * time.Second, span.End}, []uint64{1, 4, 9}, []int{8, 9, 10}},
+		{"frames alone", tcp, span, []uint64{5}, []int{5}},
+		{"nothing", tcp, span, nil, nil},
+	} {
+		dst := filepath.Join(dir, fmt.Sprintf("out%d.pcap", i))
+		res, err := c.Export(context.Background(), dst, tc.v, tc.w, ExportOptions{Frames: tc.frames})
+		if tc.want == nil {
+			if err == nil {
+				t.Errorf("%s: exported %d packets", tc.name, res.Packets)
+			}
+			continue
+		}
+		if err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		b, _ := os.ReadFile(dst)
+		got, _ := readFrames(b)
+		if res.Packets != int64(len(tc.want)) || len(got) != len(tc.want) {
+			t.Fatalf("%s: %d packets, %d read back, want %v", tc.name, res.Packets, len(got), tc.want)
+		}
+		for j, n := range tc.want {
+			if !bytes.Equal(got[j].data, inFrames[n-1].data) {
+				t.Errorf("%s: written frame %d isn't frame %d", tc.name, j+1, n)
+			}
+		}
+	}
 }
