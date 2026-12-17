@@ -1,6 +1,7 @@
 package detect
 
 import (
+	"cmp"
 	"context"
 	"slices"
 	"time"
@@ -45,6 +46,35 @@ func (r *run) add(f finding) {
 	if r.perKind[f.kind]++; r.perKind[f.kind] > pending {
 		r.compact(f.kind)
 	}
+}
+
+// drop counts n findings of kind left out before they reached add.
+func (r *run) drop(kind string, n int) {
+	if n <= 0 {
+		return
+	}
+	if r.dropped == nil {
+		r.perKind, r.dropped, r.floor = map[string]int{}, map[string]int{}, map[string]finding{}
+	}
+	r.dropped[kind] += n
+}
+
+// heaviest keeps of each kind in fs the maxPerKind findings finish would keep and counts the rest
+// as dropped, so a list built before add stays bounded too.
+func (r *run) heaviest(fs []finding) []finding {
+	slices.SortStableFunc(fs, func(a, b finding) int { return cmp.Or(cmp.Compare(byName[a.kind], byName[b.kind]), rank(a, b)) })
+	out := fs[:0]
+	for i := 0; i < len(fs); {
+		j := i
+		for j < len(fs) && fs[j].kind == fs[i].kind {
+			j++
+		}
+		n := min(j-i, maxPerKind)
+		out = append(out, fs[i:i+n]...)
+		r.drop(fs[i].kind, j-i-n)
+		i = j
+	}
+	return out
 }
 
 // compact keeps the heaviest maxPerKind findings of kind in out, as finish would, and counts the

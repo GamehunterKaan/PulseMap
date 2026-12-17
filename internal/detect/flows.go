@@ -86,7 +86,7 @@ func (r *run) fan() {
 	opened := make([]uint8, len(in.convs)) // bit 0: the conversation's A opened an answered flow; bit 1: its B
 	for i := range in.flows {
 		f := engine.FlowID(i)
-		if !in.answered(f) {
+		if !in.answered(f) || in.fragments(f) {
 			continue
 		}
 		c := in.flows[i].Conv
@@ -136,7 +136,7 @@ func (r *run) fanKind(kind string, peers []int64, side func(engine.FlowID) engin
 	}
 	for i := range in.flows {
 		f := engine.FlowID(i)
-		if ms, ok := flagged[side(f)]; ok && in.answered(f) {
+		if ms, ok := flagged[side(f)]; ok && in.answered(f) && !in.fragments(f) {
 			flagged[side(f)] = append(ms, f)
 		}
 	}
@@ -469,7 +469,7 @@ func (r *run) oneWay() bool {
 	in := r.in
 	var n, none int64
 	for i := range in.flows {
-		if in.flows[i].Proto == engine.ProtoTCP && in.packets(engine.FlowID(i)) >= 3 {
+		if in.flows[i].Proto == engine.ProtoTCP && in.packets(engine.FlowID(i)) >= 3 && !in.fragments(engine.FlowID(i)) {
 			n++
 			if in.back(engine.FlowID(i)).Packets == 0 {
 				none++

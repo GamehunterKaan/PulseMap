@@ -129,14 +129,14 @@ The UI uses only these exported names of package `internal/detect`. As landed (8
 | `Detectors() []Detector`; `Detector{Name, Title, Help, On, Thresholds}`, `Threshold{Key, Label, Unit, Default, Min, Max, Step, Integer}` | Every kind in the engine's order (D192), for the settings pane: its kept name, title, one-line help, whether it is on by default, and its adjustable numbers. Every default is provisional until tuned on real captures (D148(9)). Shared, read-only. |
 | `KindTitle(k)`, `FamilyTitle(family)` | A kind's title ("Port scan") and a family's ("Scans"). |
 | `Describe(f, c) Description{Subject, Summary}` | A finding in words: the subject ("10.99.1.1", "10.99.1.1 → 10.0.0.10" with the side that opened its flows first, "host:port → host:port" for a flow, a protocol, or "the capture") and a summary in numbers ("reached 100 ports in 5s, 95 % unanswered or refused; most pairs here reach 1"). Counts that saturate in the engine read as a lower bound ("65,535 or more"); a fallback to a fixed threshold and a step down for a one-way capture are said. |
-| `HealthReliable(c) bool` | Whether `c`'s TCP health counts can be trusted: `Backwards` under 1 % of IP packets and `Repeats` under 30 % of TCP packets (the `context.out-of-order` and `context.repeats` defaults, D180(6)). The Flows pane flags its health columns when false; true until indexing has ended. Health findings are left out when false. |
+| `HealthReliable(c) bool` | Whether `c`'s TCP health counts can be trusted: `Backwards` under 1 % of IP packets and `Repeats` under 10 % of TCP packets (the `context.out-of-order` and `context.repeats` defaults, D180(6), D182(2)). The Flows pane flags its health columns when false; true until indexing has ended. Health findings are left out when false. |
 | `Version` | The detector set's version, part of the findings key: a change to a detector's logic, a default or an evidence key's meaning bumps it so cached findings are recomputed, not misread. |
 
 How the detectors decide (D148(2), D180): a flow's opener is the side that alone sent a SYN; with
 no SYN and data both ways, the side off a well-known port; else the first sender (D31). A TCP
 probe answered by RST alone is refused and counts as unanswered. Each kind keeps its heaviest
 1,000 findings (grade, then weight), 10,000 in all, the rest counted as omitted; while a pass runs
-a kind holds at most 4,000 (D25). The shared record scan reads `ScanPackets` in batches; ICMP
+a kind holds at most 4,000, and the record scan's counts become findings only for the heaviest 1,000 of a kind (D25, D182). Flows of later fragments only are no connections (D182(1)). The shared record scan reads `ScanPackets` in batches; ICMP
 messages are counted per endpoint in a window counted in half-window slices, so a burst within
 the window is always seen and one up to 1.5 times as long may be (D181). If the scan fails (a
 damaged index, the capture closed) its kinds find nothing. Not yet landed: `mac.*` (on `MACs`),

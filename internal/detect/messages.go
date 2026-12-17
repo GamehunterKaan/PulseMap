@@ -1,6 +1,8 @@
 package detect
 
 import (
+	"cmp"
+	"slices"
 	"time"
 
 	"github.com/GamehunterKaan/PulseMap/internal/engine"
@@ -11,14 +13,18 @@ import (
 
 // winCounter finds, per endpoint, the most events within a window of length w. It counts in
 // slices of w/2 and sums the last three, so it sees every burst of w and may join one up to 1.5 w
-// long: no per-event state, a fixed 24 bytes an endpoint, made on first use.
+// long: no per-event state, a fixed 32 bytes an endpoint, made on first use. Slice numbers are 64
+// bits: a capture may span centuries (D30).
 type winCounter struct {
 	start, half time.Duration
 	n           int
 	st          []winState
 }
 
-type winState struct{ last, cur, p1, p2, peak, peakAt int32 }
+type winState struct {
+	last, peakAt      int64
+	cur, p1, p2, peak int32
+}
 
 func newWinCounter(start, w time.Duration, n int) *winCounter {
 	return &winCounter{start: start, half: max(w/2, time.Millisecond), n: n}
@@ -28,7 +34,7 @@ func (c *winCounter) add(id engine.EndpointID, at time.Duration) {
 	if c.st == nil {
 		c.st = make([]winState, c.n)
 	}
-	k := int32((at - c.start) / c.half)
+	k := int64((at - c.start) / c.half)
 	s := &c.st[id]
 	switch k - s.last {
 	case 0:
@@ -47,7 +53,7 @@ func (c *winCounter) add(id engine.EndpointID, at time.Duration) {
 }
 
 // window is the three slices ending at slice k.
-func (c *winCounter) window(k int32) engine.Window {
+func (c *winCounter) window(k int64) engine.Window {
 	return engine.Window{Start: c.start + time.Duration(k-2)*c.half, End: c.start + time.Duration(k+1)*c.half}
 }
 
@@ -56,13 +62,21 @@ type messages struct {
 	burst, unreachFrom, unreachTo, exceededFrom, exceededTo *winCounter
 	redirects, frags, fragBytes                             []int64 // per endpoint, made on first use
 	n                                                       int
+	noPorts                                                 []uint64 // a bit per flow: UDP without ports, a later fragment's
 }
 
 func newMessages(r *run) *messages {
 	in, s := r.in, r.s
 	n := len(in.endpoints)
 	w := func(kind string) time.Duration { return secs(s.get(kind, "seconds")) }
+	noPorts := make([]uint64, (len(in.flows)+63)/64)
+	for i := range in.flows {
+		if fl := &in.flows[i]; fl.Proto == engine.ProtoUDP && fl.APort == 0 && fl.BPort == 0 {
+			noPorts[i/64] |= 1 << (i % 64)
+		}
+	}
 	return &messages{
+		noPorts:      noPorts,
 		burst:        newWinCounter(in.span.Start, w("icmp-msg.burst"), n),
 		unreachFrom:  newWinCounter(in.span.Start, w("icmp-msg.unreachable"), n),
 		unreachTo:    newWinCounter(in.span.Start, w("icmp-msg.unreachable"), n),
@@ -89,7 +103,7 @@ func (m *messages) add(in *input, p *engine.Packet, src, dst engine.EndpointID) 
 		}
 		return
 	case engine.ProtoUDP:
-		if fl := &in.flows[p.Flow]; fl.APort == 0 && fl.BPort == 0 {
+		if m.noPorts[p.Flow/64]&(1<<(p.Flow%64)) != 0 {
 			m.fragment(src, p)
 		}
 		return
@@ -126,33 +140,28 @@ type sent struct {
 	from bool
 }
 
+// cand is a count over its threshold, before it becomes a finding.
+type cand struct {
+	kind string
+	id   int
+	v    int64
+	at   int64 // the peak's slice, for the windowed kinds
+	c    *winCounter
+	need float64
+	from bool
+}
+
 // findings turns the counts into findings, each with the ICMP flows (or fragments' flows) of its
-// endpoint that carried such messages that way.
+// endpoint that carried such messages that way. Only the heaviest maxPerKind of a kind become
+// findings, so a crafted capture can't make one an endpoint (D25).
 func (m *messages) findings(r *run) {
 	in, s := r.in, r.s
-	var out []*finding
-	flagged := map[engine.EndpointID][]sent{} // keyed by the flagged endpoints only
-	flag := func(id engine.EndpointID, f finding, from bool) {
-		out = append(out, &f)
-		flagged[id] = append(flagged[id], sent{&f, from})
-	}
+	var cands []cand
 	windowed := func(kind string, c *winCounter, need float64, from bool) {
-		if c.st == nil {
-			return
-		}
 		for id, st := range c.st {
-			if float64(st.peak) < need {
-				continue
+			if float64(st.peak) >= need {
+				cands = append(cands, cand{kind, id, int64(st.peak), st.peakAt, c, need, from})
 			}
-			w := c.window(st.peakAt)
-			w.Start = max(w.Start, in.span.Start)
-			side := int64(1)
-			if from {
-				side = 0
-			}
-			flag(engine.EndpointID(id), finding{kind: kind, grade: gradeBy(float64(st.peak), need), subject: endpointSel(id),
-				spans: []engine.Window{w}, weight: int64(st.peak),
-				nums: []num{{nCount, int64(st.peak)}, {nWindow, int64(w.End - w.Start)}, {nSide, side}}}, from)
 		}
 	}
 	windowed("icmp-msg.burst", m.burst, s.get("icmp-msg.burst", "rate")*s.get("icmp-msg.burst", "seconds"), true)
@@ -160,21 +169,51 @@ func (m *messages) findings(r *run) {
 	windowed("icmp-msg.unreachable", m.unreachTo, s.get("icmp-msg.unreachable", "messages"), false)
 	windowed("icmp-msg.time-exceeded", m.exceededFrom, s.get("icmp-msg.time-exceeded", "messages"), true)
 	windowed("icmp-msg.time-exceeded", m.exceededTo, s.get("icmp-msg.time-exceeded", "messages"), false)
-	if need := s.get("icmp-msg.redirect", "messages"); m.redirects != nil {
-		for id, n := range m.redirects {
-			if float64(n) >= need {
-				flag(engine.EndpointID(id), finding{kind: "icmp-msg.redirect", grade: gradeBy(float64(n), need), subject: endpointSel(id),
-					spans: []engine.Window{in.span}, weight: n, nums: []num{{nCount, n}, {nSide, 0}}}, true)
-			}
+	need := s.get("icmp-msg.redirect", "messages")
+	for id, n := range m.redirects {
+		if float64(n) >= need {
+			cands = append(cands, cand{kind: "icmp-msg.redirect", id: id, v: n, need: need, from: true})
 		}
 	}
-	if need, small := s.get("header.fragments", "fragments"), s.get("header.fragments", "size"); m.frags != nil {
-		for id, n := range m.frags {
-			if float64(n) >= need && float64(m.fragBytes[id]) < small*float64(n) {
-				flag(engine.EndpointID(id), finding{kind: "header.fragments", grade: gradeBy(float64(n), need), subject: endpointSel(id),
-					spans: []engine.Window{in.span}, weight: n, nums: []num{{nCount, n}, {nBytes, m.fragBytes[id] / n}}}, true)
-			}
+	need, small := s.get("header.fragments", "fragments"), s.get("header.fragments", "size")
+	for id, n := range m.frags {
+		if float64(n) >= need && float64(m.fragBytes[id]) < small*float64(n) {
+			cands = append(cands, cand{kind: "header.fragments", id: id, v: n, need: need, from: true})
 		}
+	}
+	slices.SortStableFunc(cands, func(a, b cand) int {
+		return cmp.Or(cmp.Compare(byName[a.kind], byName[b.kind]), cmp.Compare(b.v, a.v), cmp.Compare(a.id, b.id))
+	})
+	var out []*finding
+	flagged := map[engine.EndpointID][]sent{} // keyed by the flagged endpoints only, at most maxPerKind a kind
+	for i := 0; i < len(cands); {
+		j := i
+		for j < len(cands) && cands[j].kind == cands[i].kind {
+			j++
+		}
+		keep := min(j-i, maxPerKind)
+		r.drop(cands[i].kind, j-i-keep)
+		for _, c := range cands[i : i+keep] {
+			f := finding{kind: c.kind, grade: gradeBy(float64(c.v), c.need), subject: endpointSel(c.id), spans: []engine.Window{in.span}, weight: c.v}
+			switch {
+			case c.c != nil:
+				w := c.c.window(c.at)
+				w.Start = max(w.Start, in.span.Start)
+				side := int64(1)
+				if c.from {
+					side = 0
+				}
+				f.spans = []engine.Window{w}
+				f.nums = []num{{nCount, c.v}, {nWindow, int64(w.End - w.Start)}, {nSide, side}}
+			case c.kind == "header.fragments":
+				f.nums = []num{{nCount, c.v}, {nBytes, m.fragBytes[c.id] / c.v}}
+			default:
+				f.nums = []num{{nCount, c.v}, {nSide, 0}}
+			}
+			out = append(out, &f)
+			flagged[engine.EndpointID(c.id)] = append(flagged[engine.EndpointID(c.id)], sent{&f, c.from})
+		}
+		i = j
 	}
 	if len(out) == 0 {
 		return

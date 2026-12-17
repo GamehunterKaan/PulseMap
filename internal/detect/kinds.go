@@ -139,8 +139,8 @@ var detectors = []Detector{
 		share("share", "One-way flows at least", 90)}},
 	{"context.out-of-order", "Out of order", "Timestamps running backwards: rates and TCP health may be off.", true, []Threshold{
 		share("share", "Packets at least", 1)}},
-	{"context.repeats", "Packets captured twice", "Packets repeated exactly: the capture likely holds every packet twice, so TCP health is not shown.", true, []Threshold{
-		share("share", "TCP packets at least", 30)}},
+	{"context.repeats", "Packets captured twice", "Data segments repeated exactly, IP identification included: the capture likely holds every packet twice, so TCP health is not shown.", true, []Threshold{
+		share("share", "TCP packets at least", 10)}},
 
 	{"watch", "Watch rule", "Traffic matching one of your watch rules.", true, nil},
 }

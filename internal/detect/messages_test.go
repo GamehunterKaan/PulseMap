@@ -1,6 +1,8 @@
 package detect
 
 import (
+	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -100,6 +102,73 @@ func TestDescribeMessages(t *testing.T) {
 		d := describer{f: engine.Finding{Kind: k, Numbers: c.nums}}
 		if got := d.summary(); got != c.want {
 			t.Errorf("%s: %q, want %q", c.kind, got, c.want)
+		}
+	}
+}
+
+// A server sending fragmented UDP to 40 clients in a minute: the later fragments' flows have no
+// ports and no answers, and are no sweep.
+func TestFragmentFlowsAreNoScan(t *testing.T) {
+	b := newBuilder()
+	background(b, 500*time.Second)
+	for i := range 40 {
+		f := b.flow(engine.ProtoUDP, "10.0.0.60", 0, host("10.50", i), 0, 10*time.Second+time.Duration(i)*time.Second, 5, 0)
+		b.seen(f, engine.SeenFragment|engine.SeenLaterFragment, 0)
+	}
+	in := b.done()
+	fs := detectAll(t, in)
+	for _, k := range []string{"scan.sweep", "scan.slow", "scan.udp", "outlier.fan-out"} {
+		check(t, in, fs, k, map[string]bool{"10.0.0.60": false})
+	}
+}
+
+// A capture spanning a century: the window counter's slices don't wrap.
+func TestWinCounterFarAhead(t *testing.T) {
+	c := newWinCounter(0, time.Second, 1)
+	at := 100 * 365 * 24 * time.Hour
+	for i := range 200 {
+		c.add(0, at+time.Duration(i)*time.Millisecond)
+	}
+	w := c.window(c.st[0].peakAt)
+	if c.st[0].peak != 200 || w.End <= w.Start || w.Start > at || w.End < at {
+		t.Fatalf("peak %d in %v, want 200 around %v", c.st[0].peak, w, at)
+	}
+}
+
+// A scan that fails partway finds nothing from the record scan, and the rest of the pass goes on.
+func TestRecordScanFails(t *testing.T) {
+	b := newBuilder()
+	background(b, 500*time.Second)
+	f := b.flow(engine.ProtoTCP, "10.0.1.1", 50000, "10.0.0.2", 80, 0, 0, 0)
+	b.pkts(f, 0, time.Second, 10)
+	b.pkts(f, 200*time.Second, time.Second, 10) // a 199 s gap
+	in := b.scanReady()
+	in.scan = func(ctx context.Context, fn func([]engine.Packet) bool) error {
+		fn(b.recs[:5])
+		return errors.New("damaged block")
+	}
+	fs := detectAll(t, in)
+	if len(ofKind(in, fs, "context.gap")) != 0 {
+		t.Error("a gap found from a failed scan")
+	}
+}
+
+// Thousands of endpoints over a threshold: only the heaviest become findings, before add.
+func TestManyRedirectSources(t *testing.T) {
+	b := newBuilder()
+	for i := range 3000 {
+		f := b.flow(engine.ProtoICMP, host("10.60", i), 0, "10.0.0.1", 0, 0, 0, 0)
+		b.typed(f, time.Duration(i)*time.Millisecond, time.Second, 5+i%7, 5, true, 70, engine.SeenRedirect)
+	}
+	in := b.scanReady()
+	fs, om := detect(in, resolve(Config{}))
+	got := ofKind(in, fs, "icmp-msg.redirect")
+	if len(got) != maxPerKind || om["icmp-msg.redirect"] != 3000-maxPerKind {
+		t.Fatalf("kept %d, omitted %d; want %d and %d", len(got), om["icmp-msg.redirect"], maxPerKind, 3000-maxPerKind)
+	}
+	for _, f := range got {
+		if f.weight < 9 { // 5–11 redirects, about 428 sources each: the heaviest 1,000 are 9 and up
+			t.Fatalf("kept a source with %d redirects over heavier ones", f.weight)
 		}
 	}
 }

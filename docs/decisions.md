@@ -1202,6 +1202,19 @@ header byte, or a UDP packet on a flow without ports. (5) If the scan fails, its
 nothing rather than counts over part of the capture. *The price:* (2) the window shown is 1.5
 times the threshold's; (4) a flood of full-size fragments is not found.
 
+**D182. Fragments' flows, repeats, and bounds before a finding (track D, 2026-12-17).**
+Provisional (advisor). *Decision:* (1) TCP and UDP flows of later fragments only (no ports, the
+later-fragment bit) are not connections: scans, repeated connections, beaconing, fan-out and the
+one-way test leave them out. (2) `context.repeats` defaults to 10 % of TCP packets, not 30 %
+(amends D180(6)): since D150 a repeat is a data segment equal to the one before it, IP
+identification included, so a capture holding every packet twice gives a quarter to a half of
+its TCP packets as repeats, and an ordinary one almost none. (3) The record scan's message and
+spike counts become findings only for the heaviest 1,000 of a kind, the rest counted as omitted,
+before any finding is built (D25). (4) The window counter's slice numbers are 64-bit: a capture's
+timestamps may span centuries (D30). *The price:* (1) amplification and port-53 volume don't
+count the bytes of later fragments; (2) a doubled capture of almost nothing but bare ACKs may
+stay under 10 %.
+
 **D190. M3's file ownership and the findings cache (main session, 2026-12-17).**
 From the advisor's M3 decisions ahead (PulseMap-notes\advisor-m3-decisions-ahead.md, section 0),
 refining D149. *Decision:* (1) Track C owns all of `internal/ui` in M3, the shared files included

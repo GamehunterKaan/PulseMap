@@ -140,23 +140,33 @@ func (r *run) records() {
 		r.spikes("spike.protocol", proto[pr], pr, width, bucket)
 	}
 	var peaks []finding
-	epAt, convAt := make([]int32, len(in.endpoints)), make([]int32, len(in.convs)) // the peak finding per ID, or -1
 	for e := range in.endpoints {
-		epAt[e] = -1
 		kind, p := "spike.endpoint", eps
 		if group[e] {
 			kind, p = "spike.broadcast", dsts
 		}
 		if f, ok := r.peakOf(kind, p, e, engine.Selection{Endpoints: []engine.EndpointID{engine.EndpointID(e)}}, width, bucket); ok {
-			epAt[e] = int32(len(peaks))
 			peaks = append(peaks, f)
 		}
 	}
 	for c := range in.convs {
-		convAt[c] = -1
 		if f, ok := r.peakOf("spike.conversation", convs, c, engine.Selection{Conversations: []engine.ConversationID{engine.ConversationID(c)}}, width, bucket); ok {
-			convAt[c] = int32(len(peaks))
 			peaks = append(peaks, f)
+		}
+	}
+	peaks = r.heaviest(peaks)
+	epAt, convAt := make([]int32, len(in.endpoints)), make([]int32, len(in.convs)) // the peak finding per ID, or -1
+	for i := range epAt {
+		epAt[i] = -1
+	}
+	for i := range convAt {
+		convAt[i] = -1
+	}
+	for i, f := range peaks {
+		if len(f.subject.Endpoints) > 0 {
+			epAt[f.subject.Endpoints[0]] = int32(i)
+		} else {
+			convAt[f.subject.Conversations[0]] = int32(i)
 		}
 	}
 	// One pass over the flows gives each peak the flows active in its bucket.

@@ -88,6 +88,15 @@ func (in *input) refused(f engine.FlowID) bool {
 	return b&engine.SeenRST != 0 && b&(engine.SeenSYNACK|engine.SeenData) == 0
 }
 
+// fragments reports whether f is a TCP or UDP flow of later fragments: no ports, as the engine
+// gives packets without a transport header (D181).
+func (in *input) fragments(f engine.FlowID) bool {
+	fl := &in.flows[f]
+	d := &in.facts[f].Dir
+	return (fl.Proto == engine.ProtoTCP || fl.Proto == engine.ProtoUDP) && fl.APort == 0 && fl.BPort == 0 &&
+		(d[0].Seen|d[1].Seen)&engine.SeenLaterFragment != 0
+}
+
 // answered reports whether the side f reached sent anything back other than a refusal.
 func (in *input) answered(f engine.FlowID) bool { return in.back(f).Packets > 0 && !in.refused(f) }
 
@@ -98,10 +107,11 @@ func (in *input) packets(f engine.FlowID) int64 {
 func (in *input) bytes(f engine.FlowID) int64 { return in.totals[f][0].Bytes + in.totals[f][1].Bytes }
 
 // flowsWhere returns the IDs of the flows keep accepts, in ID order.
+// Flows of later fragments only are never connections, so they are left out.
 func (in *input) flowsWhere(keep func(engine.Flow) bool) []engine.FlowID {
 	var ids []engine.FlowID
 	for i := range in.flows {
-		if keep(in.flows[i]) {
+		if keep(in.flows[i]) && !in.fragments(engine.FlowID(i)) {
 			ids = append(ids, engine.FlowID(i))
 		}
 	}
