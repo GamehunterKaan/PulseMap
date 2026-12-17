@@ -472,6 +472,37 @@ func TestExportMACFrames(t *testing.T) {
 	}
 }
 
+// TestExportARPOnly: a capture of ARP alone has no span, yet a MAC finding's frames export from
+// it, whatever the window (an ARP spoofing lab's capture).
+func TestExportARPOnly(t *testing.T) {
+	dir := t.TempDir()
+	in := pcapOf(t,
+		timed{0, eth(0x0806, arpBody(1, 1, 1, 2))},
+		timed{100 * time.Millisecond, eth(0x0806, arpBody(2, 2, 2, 1))},
+		timed{time.Second, eth(0x0806, arpBody(2, 3, 2, 1))},
+	)
+	c := openFile(t, dir, "arp.pcap", in)
+	if span := c.Span(); span.End > span.Start {
+		t.Fatalf("span %v", span)
+	}
+	if mt := c.MACs(); mt == nil || len(mt.Entries) == 0 {
+		t.Fatal("no MAC table")
+	}
+	inFrames, _ := readFrames(in)
+	for i, w := range []Window{c.Span(), {}, {0, time.Hour}} {
+		dst := filepath.Join(dir, fmt.Sprintf("out%d.pcap", i))
+		res, err := c.Export(context.Background(), dst, c.View, w, ExportOptions{Frames: []uint64{1, 3, 99}})
+		if err != nil {
+			t.Fatalf("window %v: %v", w, err)
+		}
+		b, _ := os.ReadFile(dst)
+		got, _ := readFrames(b)
+		if res.Packets != 2 || len(got) != 2 || !bytes.Equal(got[0].data, inFrames[0].data) || !bytes.Equal(got[1].data, inFrames[2].data) {
+			t.Fatalf("window %v: %d packets, %d read back, want frames 1 and 3", w, res.Packets, len(got))
+		}
+	}
+}
+
 // TestMACTableBound: the table at every cap, every row full, encodes within macTableBound, which
 // the meta bound counts on (a larger meta is refused unread, D66).
 func TestMACTableBound(t *testing.T) {

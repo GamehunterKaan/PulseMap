@@ -91,3 +91,31 @@ func macFamily(b *builder) {
 	b.routerAdv(220*s, r1)
 	b.wantNot(Expect{Kind: "icmp-msg.router-adv", Subject: eps(r1), Why: "one router"})
 }
+
+// arpOnlyFamily: a capture of ARP alone, as an ARP spoofing lab records it (no IP packet, so no
+// span): clients asking for each other, and the gateway claimed by its MAC and by :66 alternately
+// every 2 s for 30 s; the near miss is a client's 3 announcements at start-up. Its first packet is
+// ARP, at 0.
+func arpOnlyFamily(b *builder) {
+	s := time.Second
+	for i := range 20 {
+		at := time.Duration(i) * 3 * s
+		a, c := client(i%5), client(5+i%5)
+		b.arp(at, 0, 1, mac(a), a, c)
+		b.arp(at+10*time.Millisecond, 0, 2, mac(c), c, a)
+	}
+	gw := host4(0, 0, 1)
+	for i := range 15 {
+		m := mac(gw)
+		if i%2 == 1 {
+			m = macAt(0x66)
+		}
+		b.arp(10*s+time.Duration(i)*2*s, 0, 2, m, gw, client(1))
+	}
+	b.want(Expect{Kind: "mac.two-macs", Subject: Subject{Addresses: []string{gw.String()}}, From: dur(10 * s), To: dur(38 * s)})
+	g := client(41)
+	for i := range 3 {
+		b.arp(5*s+time.Duration(i)*s, 0, 1, macAt(0x78), g, g)
+	}
+	b.wantNot(Expect{Kind: "mac.gratuitous", Subject: Subject{Addresses: []string{g.String()}}, Why: "3 at start-up"})
+}

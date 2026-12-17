@@ -287,7 +287,8 @@ func (v *View) MACs() *MACTable {
 }
 
 // macFramesIn returns those of frames the MAC table lists with a time in w, a time outside the
-// span counting at its nearest edge (D197(2)).
+// span counting at its nearest edge (D197(2)). A capture with no IP packet has no span to place
+// them in: there every frame listed counts, whatever w.
 func (x *index) macFramesIn(frames []uint64, w Window) []uint64 {
 	if len(frames) == 0 {
 		return nil
@@ -299,13 +300,14 @@ func (x *index) macFramesIn(frames []uint64, w Window) []uint64 {
 	var out []uint64
 	x.mu.RLock()
 	defer x.mu.RUnlock()
-	if x.macs == nil || x.span.End <= x.span.Start {
+	if x.macs == nil {
 		return nil
 	}
+	noSpan := x.span.End <= x.span.Start
 	look := func(fs []MACFrame) {
 		for _, f := range fs {
 			at := min(max(f.At, x.span.Start), x.span.End-1)
-			if asked[f.Frame] && at >= w.Start && at < w.End {
+			if asked[f.Frame] && (noSpan || at >= w.Start && at < w.End) {
 				asked[f.Frame] = false // once
 				out = append(out, f.Frame)
 			}

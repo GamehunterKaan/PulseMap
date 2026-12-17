@@ -83,6 +83,7 @@ var families = map[string]func(b *builder){
 	"health":             healthFamily,
 	"spike":              spikeFamily,
 	"mac":                macFamily,
+	"mac.arp-only":       arpOnlyFamily,
 
 	"context.gap":               gapFamily,
 	"context.one-way":           oneWayFamily,
