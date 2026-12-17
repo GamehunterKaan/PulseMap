@@ -344,17 +344,19 @@ func walkFindings(t *testing.T, path string) {
 	h.typeText("sort findings by strength")
 	h.press(key.NameReturn, 0)
 
-	// 9. Keys and menus: ↓ ↓ Enter picks the third row; Ctrl+C copies it; a right-click picks a
-	// row without moving the playhead and its menu copies it.
+	// 9. Keys and menus: ↓ ↓ Enter picks the third row (the last, with fewer); Ctrl+C copies it; a
+	// right-click picks a row without moving the playhead and its menu copies it.
 	h.click(findingAt(t, h, p, p.t.top), 0) // a visible row: the pane has the keys
 	h.press(key.NameHome, key.ModShortcut)
-	h.press(key.NameDownArrow, 0)
-	h.press(key.NameDownArrow, 0)
+	n := min(2, len(p.shown)-1)
+	for range n {
+		h.press(key.NameDownArrow, 0)
+	}
 	h.press(key.NameReturn, 0)
-	third := p.row(2)
+	third := p.row(n)
 	if v.selectedFinding() != third.f || v.playhead != third.f.Spans[0].Start && !third.f.Kind.Context() {
-		t.Fatalf("↓ ↓ Enter: selected %p, row 2 is %s (%p); cursor %d top %d; playhead %v",
-			v.selectedFinding(), third.title, third.f, p.t.cursor, p.t.top, v.playhead)
+		t.Fatalf("↓×%d Enter: selected %p, row %d is %s (%p); cursor %d top %d; playhead %v",
+			n, v.selectedFinding(), n, third.title, third.f, p.t.cursor, p.t.top, v.playhead)
 	}
 	h.press("C", key.ModShortcut)
 	if _, got, _ := h.r.WriteClipboard(); string(got) != third.text() {
