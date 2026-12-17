@@ -33,6 +33,14 @@ type shared struct {
 
 	sel selection
 
+	// The finding the Findings pane selected (D148(5)), in the list served when it was picked;
+	// the Timeline tints its span. It stays selected while the selection is the one picking it
+	// made (selGen).
+	finding struct {
+		f      *engine.Finding
+		selGen uint64
+	}
+
 	// The latest finished count (nil before the first), and the one running.
 	derived *derived
 	scan    scanner
@@ -211,6 +219,40 @@ func (s *shared) clearSelection() {
 		s.sel.kind, s.sel.ids, s.sel.n = selNone, s.sel.ids[:0], 0
 		s.sel.gen++
 	}
+}
+
+// selectedFinding is the finding picked in the Findings pane while the selection is still its
+// subject, or nil.
+func (s *shared) selectedFinding() *engine.Finding {
+	if s.finding.selGen != s.sel.gen {
+		return nil
+	}
+	return s.finding.f
+}
+
+// selectFinding selects f's subject and remembers f as the selected finding; a finding with no
+// subject (a watch rule's) clears the selection.
+func (s *shared) selectFinding(f *engine.Finding) {
+	sub := f.Subject
+	switch {
+	case len(sub.Endpoints) > 0:
+		s.selectOnly(selEndpoints, ids32(sub.Endpoints)...)
+	case len(sub.Conversations) > 0:
+		s.selectOnly(selConversations, ids32(sub.Conversations)...)
+	case len(sub.Flows) > 0:
+		s.selectOnly(selFlows, ids32(sub.Flows)...)
+	default:
+		s.clearSelection()
+	}
+	s.finding.f, s.finding.selGen = f, s.sel.gen
+}
+
+func ids32[T ~uint32](ids []T) []uint32 {
+	out := make([]uint32, len(ids))
+	for i, id := range ids {
+		out[i] = uint32(id)
+	}
+	return out
 }
 
 // strength is how strongly a pane highlights an item (D89(3)).
@@ -399,6 +441,7 @@ func (s *shared) resetShared() {
 	}
 	s.filter, s.fview, s.zoomed, s.derived = nil, nil, false, nil
 	s.sel = selection{gen: s.sel.gen + 1}
+	s.finding.f = nil
 	s.scan = scanner{out: make(chan *derived, 1), still: s.scan.still}
 }
 

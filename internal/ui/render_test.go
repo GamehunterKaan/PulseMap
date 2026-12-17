@@ -37,6 +37,7 @@ func newHarness(t *testing.T, p Palette, capture string, size image.Point, frac 
 	h := &harness{t: t, v: NewView(NewTheme(p)), size: size}
 	h.v.scan.still = true  // the shared counts are made on the frame goroutine, at once
 	h.v.dock = twoStacks() // M1's layout, which the tests and references were written for
+	h.v.noDetect = true    // findings only from a test's stand-in, so pictures don't follow detect's tuning
 	t.Cleanup(h.v.Close)
 	if capture != "" {
 		if err := h.v.Open(capture); err != nil {

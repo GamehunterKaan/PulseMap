@@ -119,6 +119,16 @@ func (v *View) openItemMenu(k PaneKind, item menuItem, at image.Point) {
 	v.menu.show(at, entries)
 }
 
+// paneMenu opens a menu of entries at the point at in pane k (a pane's own drop-down menus).
+func (v *View) paneMenu(k PaneKind, at image.Point, entries []menuEntry) {
+	for _, r := range v.dockUI.panes {
+		if r.kind == k {
+			v.menu.show(r.r.Min.Add(at).Add(image.Pt(0, v.barH)), entries)
+			return
+		}
+	}
+}
+
 // openFocusedMenu opens the menu for what has the keyboard (Shift+F10, the Menu key): the filter
 // field when it has the caret, else the focused pane's item.
 func (v *View) openFocusedMenu(typing bool) {

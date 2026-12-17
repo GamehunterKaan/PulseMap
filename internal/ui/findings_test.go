@@ -1,0 +1,342 @@
+package ui
+
+import (
+	"errors"
+	"image"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"gioui.org/f32"
+	"gioui.org/io/key"
+
+	"github.com/GamehunterKaan/PulseMap/internal/detect"
+	"github.com/GamehunterKaan/PulseMap/internal/engine"
+)
+
+func kindOf(t testing.TB, name string) engine.FindingKind {
+	t.Helper()
+	k, ok := engine.KindByName(name)
+	if !ok {
+		t.Fatalf("no kind %q", name)
+	}
+	return k
+}
+
+// standIn serves fs on c as detection would, failing the test if the engine refuses the set (a
+// refused set would otherwise look like an empty pane).
+func standIn(t testing.TB, c *engine.Capture, fs []engine.Finding) {
+	t.Helper()
+	nk := len(engine.Kinds()) + 1
+	words := (len(c.Flows()) + 63) / 64
+	kf := make([]engine.FlowBits, nk)
+	for _, f := range fs {
+		for _, id := range f.Flows {
+			if kf[f.Kind] == nil {
+				kf[f.Kind] = make(engine.FlowBits, words)
+			}
+			kf[f.Kind].Set(id)
+		}
+	}
+	c.ExpectFindings()
+	if err := c.SetFindings(engine.FindingSet{Findings: fs, KindFlows: kf, Omitted: make([]uint32, nk)}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// standInFindings is a list on small.pcap: seven findings of six families, one of them context,
+// over endpoints, conversations and flows the capture has.
+func standInFindings(t testing.TB, c *engine.Capture) []engine.Finding {
+	span := c.Span()
+	at := func(a, b float64) []engine.Window {
+		d := span.End - span.Start
+		return []engine.Window{{Start: span.Start + time.Duration(a*float64(d)), End: span.Start + time.Duration(b*float64(d))}}
+	}
+	flowsOf := func(e engine.EndpointID) []engine.FlowID {
+		var ids []engine.FlowID
+		for i, f := range c.Flows() {
+			if f.A == e || f.B == e {
+				ids = append(ids, engine.FlowID(i))
+			}
+		}
+		return ids
+	}
+	conv := func(i engine.ConversationID) []engine.FlowID {
+		cv := c.Conversations()[i]
+		var ids []engine.FlowID
+		for j, f := range c.Flows() {
+			if (f.A == cv.A && f.B == cv.B) || (f.A == cv.B && f.B == cv.A) {
+				ids = append(ids, engine.FlowID(j))
+			}
+		}
+		return ids
+	}
+	return []engine.Finding{
+		{Kind: kindOf(t, "scan.port"), Grade: engine.GradeHigh, Subject: engine.Selection{Endpoints: []engine.EndpointID{1}}, Flows: flowsOf(1), Spans: at(0.30, 0.42)},
+		{Kind: kindOf(t, "conn.half-open"), Grade: engine.GradeLow, Subject: engine.Selection{Conversations: []engine.ConversationID{3}}, Flows: conv(3), Spans: at(0.55, 0.60)},
+		{Kind: kindOf(t, "pattern.long-lived"), Grade: engine.GradeMedium, Subject: engine.Selection{Flows: []engine.FlowID{0}}, Flows: []engine.FlowID{0}, Spans: at(0.05, 0.95)},
+		{Kind: kindOf(t, "outlier.fan-out"), Grade: engine.GradeMedium, Subject: engine.Selection{Endpoints: []engine.EndpointID{4}}, Flows: flowsOf(4), Spans: at(0.10, 0.25)},
+		{Kind: kindOf(t, "beacon.connection"), Grade: engine.GradeHigh, Subject: engine.Selection{Conversations: []engine.ConversationID{0}}, Flows: conv(0), Spans: at(0.70, 0.90)},
+		{Kind: kindOf(t, "header.odd-address"), Grade: engine.GradeLow, Subject: engine.Selection{Endpoints: []engine.EndpointID{6}}, Flows: flowsOf(6), Spans: at(0.15, 0.16)},
+		{Kind: kindOf(t, "context.one-way"), Grade: engine.GradeLow, Spans: []engine.Window{span}},
+	}
+}
+
+// standInWords words findings without detect, so render references don't follow its wording.
+func standInWords(t testing.TB) {
+	old := describeFinding
+	describeFinding = func(f engine.Finding, c *engine.Capture) detect.Description {
+		eps := c.Endpoints()
+		var subject string
+		switch s := f.Subject; {
+		case len(s.Endpoints) > 0:
+			subject = eps[s.Endpoints[0]].Addr.String()
+		case len(s.Conversations) > 0:
+			cv := c.Conversations()[s.Conversations[0]]
+			subject = eps[cv.A].Addr.String() + " ↔ " + eps[cv.B].Addr.String()
+		case len(s.Flows) > 0:
+			fl := c.Flows()[s.Flows[0]]
+			subject = addrPort(eps[fl.A].Addr.String(), fl.APort) + " → " + addrPort(eps[fl.B].Addr.String(), fl.BPort)
+		default:
+			subject = "whole capture"
+		}
+		return detect.Description{Subject: subject, Summary: map[string]string{
+			"scan.port":          "reached 41 ports on 3 hosts in 0.3 s, 92 % unanswered; most hosts here reach 3",
+			"conn.half-open":     "12 connections opened and never completed",
+			"pattern.long-lived": "open for 2.4 s of the capture's 2.5 s",
+			"outlier.fan-out":    "talked to 9 hosts; the capture's median is 2",
+			"beacon.connection":  "connected every 0.20 s ± 2 %, 9 times",
+			"header.odd-address": "sends from a documentation address",
+			"context.one-way":    "68 % of flows have no packets back: scans and failures read weaker",
+		}[f.Kind.String()]}
+	}
+	t.Cleanup(func() { describeFinding = old })
+}
+
+// findingsHarness opens small.pcap in the default layout, with the stand-in list served.
+func findingsHarness(t *testing.T, p Palette, size image.Point) (*harness, *Findings) {
+	h := newHarness(t, p, "../../testdata/small.pcap", size, 0.5)
+	h.v.dock = newDock()
+	standInWords(t)
+	standIn(t, h.v.capture, standInFindings(t, h.v.capture))
+	h.frame()
+	h.frame()
+	return h, h.v.panes[PaneFindings].(*Findings)
+}
+
+// findingsRect is the Findings pane's rectangle in the window.
+func findingsRect(t *testing.T, h *harness) image.Rectangle {
+	t.Helper()
+	for _, r := range h.v.dockUI.panes {
+		if r.kind == PaneFindings {
+			return r.r.Add(image.Pt(0, h.v.barH))
+		}
+	}
+	t.Fatal("no Findings pane")
+	return image.Rectangle{}
+}
+
+// findingAt is a point on row r of the Findings pane.
+func findingAt(t *testing.T, h *harness, p *Findings, r int) f32.Point {
+	fr := findingsRect(t, h)
+	return f32.Pt(float32(fr.Min.X+60), float32(fr.Min.Y+p.bodyTop+(r-p.t.top)*int(findingRowH)+10))
+}
+
+func shownTitles(p *Findings) []string {
+	var out []string
+	for r := range p.shown {
+		out = append(out, p.row(r).title)
+	}
+	return out
+}
+
+func TestFindingsStateWords(t *testing.T) {
+	done := engine.Progress{Done: true}
+	cases := []struct {
+		st        engine.FindingsState
+		pr        engine.Progress
+		described bool
+		a, b      string
+		bar       float64
+	}{
+		{engine.FindingsState{Phase: engine.FindingsNone}, done, true, "Detection hasn't run on this capture.", "", -1},
+		{engine.FindingsState{Phase: engine.FindingsExpected}, engine.Progress{BytesRead: 62, TotalBytes: 100}, false,
+			"Waiting for indexing to end (62 %).", "Findings come once the whole capture is read.", -1},
+		{engine.FindingsState{Phase: engine.FindingsExpected}, done, false, "Detecting…", "", -1},
+		{engine.FindingsState{Phase: engine.FindingsRunning, Done: 12, Total: 30}, done, false, "Detecting… 40 %", "12 of 30 steps done", 0.4},
+		{engine.FindingsState{Phase: engine.FindingsDone}, done, false, "Wording the findings…", "", -1},
+		{engine.FindingsState{Phase: engine.FindingsDone}, done, true, "Nothing stood out.", "Every detector that is on ran over the whole capture.", -1},
+		{engine.FindingsState{Phase: engine.FindingsDone, Partial: true}, done, true, "Nothing stood out.",
+			"Every detector that is on ran over what was read before indexing was cancelled.", -1},
+		{engine.FindingsState{Phase: engine.FindingsFailed, Err: errors.New("detect: boom")}, done, true, "Detection failed.", "detect: boom", -1},
+		{engine.FindingsState{Phase: engine.FindingsStopped}, done, true, "Detection was stopped.", "", -1},
+	}
+	for _, c := range cases {
+		a, b, bar := stateWords(c.st, c.pr, c.described)
+		if a != c.a || b != c.b || bar != c.bar {
+			t.Errorf("%+v: %q %q %v, want %q %q %v", c.st, a, b, bar, c.a, c.b, c.bar)
+		}
+	}
+}
+
+// The list in its default order, and each of the choices narrowing it.
+func TestFindingsChoices(t *testing.T) {
+	h, p := findingsHarness(t, DarkPalette, image.Pt(1280, 800))
+	var want []string
+	// Strongest first, then by start; context last.
+	for _, k := range []string{"scan.port", "beacon.connection", "pattern.long-lived", "outlier.fan-out", "header.odd-address", "conn.half-open", "context.one-way"} {
+		want = append(want, detect.KindTitle(kindOf(t, k)))
+	}
+	if got := shownTitles(p); !slices.Equal(got, want) {
+		t.Fatalf("by strength: %q\nwant %q", got, want)
+	}
+
+	p.minGrade = engine.GradeMedium
+	h.frame()
+	if got := shownTitles(p); !slices.Equal(got, want[:4]) {
+		t.Fatalf("medium and up: %q", got)
+	}
+	p.minGrade = engine.GradeLow
+
+	p.hidden[kindOf(t, "scan.port")] = true
+	p.hiddenGen++
+	h.frame()
+	if got := len(p.shown); got != 6 || p.kindsLabel() != "Kinds: 6 of 7" {
+		t.Fatalf("a kind unticked: %d shown, %q", got, p.kindsLabel())
+	}
+	clear(p.hidden)
+	p.hiddenGen++
+
+	for q, n := range map[string]int{"10.0.0.0/30": 5, "fd00::/16": 1, "fd00::1": 1, "beacon": 1, "port beacon": 0, "SCANS": 2, "nonesuch": 0, "": 7} {
+		p.search.SetText(q)
+		h.frame()
+		if len(p.shown) != n {
+			t.Errorf("search %q: %d shown, want %d", q, len(p.shown), n)
+		}
+	}
+	p.search.SetText("")
+
+	// In window: only what meets it; the context finding spans the capture.
+	span := h.v.capture.Span()
+	h.v.seek(span.Start + (span.End-span.Start)*8/10) // inside the window, so it isn't paged back to the playhead
+	h.v.setWindow(engine.Window{Start: span.Start + (span.End-span.Start)*7/10, End: span.End})
+	p.inWindow.Value = true
+	h.frame()
+	if got := shownTitles(p); !slices.Equal(got, []string{want[1], want[2], want[6]}) {
+		t.Fatalf("in window: %q", got)
+	}
+	p.inWindow.Value = false
+
+	p.sortBy = sortTime
+	h.frame()
+	var starts []time.Duration
+	for r := range p.shown {
+		starts = append(starts, p.row(r).f.Spans[0].Start)
+	}
+	if !slices.IsSorted(starts) {
+		t.Fatalf("by time: %v", starts)
+	}
+}
+
+// Matching filter: findings without packets in the filter go; context findings stay.
+func TestFindingsMatchingFilter(t *testing.T) {
+	h, p := findingsHarness(t, DarkPalette, image.Pt(1280, 800))
+	p.matching.Value = true
+	h.press("F", key.ModShortcut)
+	h.typeFilter("host fd00::1")
+	h.press(key.NameReturn, 0)
+	h.waitFilter()
+	deadline := time.Now().Add(5 * time.Second)
+	for len(p.shown) != 2 && time.Now().Before(deadline) { // marks are worked out off the frame
+		time.Sleep(5 * time.Millisecond)
+		h.frame()
+	}
+	if got := shownTitles(p); len(got) != 2 || got[1] != detect.KindTitle(kindOf(t, "context.one-way")) {
+		t.Fatalf("matching host fd00::1: %q", got)
+	}
+}
+
+// A click selects the finding's subject and moves the playhead to its start; the row stays
+// highlighted while that selection holds.
+func TestFindingsPick(t *testing.T) {
+	h, p := findingsHarness(t, DarkPalette, image.Pt(1280, 800))
+	h.click(findingAt(t, h, p, 0), 0) // the port scan
+	f := p.row(0).f
+	if h.v.sel.kind != selEndpoints || h.v.sel.count() != 1 || !h.v.sel.has(selEndpoints, 1) {
+		t.Fatalf("selection %+v", h.v.sel)
+	}
+	if h.v.playhead != f.Spans[0].Start || h.v.selectedFinding() != f || p.strength(0) != selected {
+		t.Fatalf("playhead %v, selected %v", h.v.playhead, h.v.selectedFinding())
+	}
+
+	// Enter on the cursor's row picks a conversation finding.
+	h.v.focus = PaneFindings
+	h.press(key.NameDownArrow, 0)
+	h.press(key.NameReturn, 0)
+	if h.v.sel.kind != selConversations || h.v.selectedFinding() != p.row(1).f {
+		t.Fatalf("enter: %+v", h.v.sel)
+	}
+
+	// A new list with the same finding keeps it selected; selecting something else ends it.
+	standIn(t, h.v.capture, standInFindings(t, h.v.capture))
+	h.frame()
+	h.frame()
+	if g := h.v.selectedFinding(); g == nil || g.Kind != kindOf(t, "beacon.connection") || p.strength(1) != selected {
+		t.Fatalf("after a new list: %v", g)
+	}
+	h.v.selectOnly(selEndpoints, 3)
+	if h.v.selectedFinding() != nil {
+		t.Fatal("still selected after another selection")
+	}
+}
+
+// A right-click picks the finding without moving the playhead; the menu's Copy copies it.
+func TestFindingsMenu(t *testing.T) {
+	h, p := findingsHarness(t, DarkPalette, image.Pt(1280, 800))
+	before := h.v.playhead
+	h.rightClick(findingAt(t, h, p, 3))
+	if !h.v.menu.open || h.v.selectedFinding() != p.row(3).f || h.v.playhead != before {
+		t.Fatalf("menu %v, selected %v, playhead %v", h.v.menu.open, h.v.selectedFinding(), h.v.playhead)
+	}
+	want := p.row(3).text()
+	h.chooseEntry("Copy")
+	if _, got, _ := h.r.WriteClipboard(); string(got) != want || !strings.Contains(want, p.row(3).summary) {
+		t.Fatalf("copied %q, want %q", got, want)
+	}
+}
+
+// Opening a capture starts detection before any pane sees it (D190(1)), and it ends.
+func TestFindingsDetectionStarts(t *testing.T) {
+	v := NewView(NewTheme(DarkPalette))
+	t.Cleanup(v.Close)
+	if err := v.Open("../../testdata/small.pcap"); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, st := v.capture.Findings(); st.Phase == engine.FindingsNone {
+		t.Fatal("detection not started at open")
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		_, _, st := v.capture.Findings()
+		if st.Phase == engine.FindingsDone {
+			break
+		}
+		if st.Phase == engine.FindingsFailed || time.Now().After(deadline) {
+			t.Fatalf("phase %v (%v)", st.Phase, st.Err)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func TestRenderFindings(t *testing.T) {
+	for _, pal := range []Palette{DarkPalette, LightPalette} {
+		t.Run(pal.Name, func(t *testing.T) {
+			h, p := findingsHarness(t, pal, image.Pt(1280, 800))
+			h.click(findingAt(t, h, p, 1), 0)
+			checkRender(t, "findings", pal, h.screenshot())
+			h.press(key.NameEnd, key.ModShortcut) // the cursor to the last row: the context finding
+			checkRender(t, "findings_end", pal, h.screenshot())
+		})
+	}
+}

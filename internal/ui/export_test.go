@@ -290,6 +290,7 @@ func TestRenderExportNotice(t *testing.T) {
 			utcClock(t)
 			h := newHarness(t, p, "../../testdata/small.pcap", image.Pt(1280, 800), 0.5)
 			h.v.dock = newDock()
+			h.v.dock.Close(PaneFindings) // Details with its whole column, as M2 drew it
 			h.v.hooks.handoffDir = t.TempDir()
 			h.v.hooks.findWireshark = func() (string, []string) { return "", []string{"App Paths", `%ProgramFiles%\Wireshark`, "PATH"} }
 			h.run("Open in Wireshark")

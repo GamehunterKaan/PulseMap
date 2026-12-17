@@ -59,8 +59,8 @@ func TestLayoutSanitized(t *testing.T) {
 		"window": {"width": 5, "height": 5}}`), 0o600)
 	d, w := loadLayout(dir)
 	// Lanes joins the Graph, its default stack-mate; Details, with none open, takes its own
-	// column on the right (D121).
-	if got := str(d.Root); got != "columns(columns([graph timeline lanes*] | [flows*]) | [details*])" {
+	// column on the right (D121), and Findings goes above it (D198).
+	if got := str(d.Root); got != "columns(columns([graph timeline lanes*] | [flows*]) | rows([findings*] / [details*]))" {
 		t.Fatal(got)
 	}
 	if d.Root.A.Frac != maxFrac || d.Open(PaneMatrix) || w.Width != 0 {

@@ -34,8 +34,8 @@ func str(n *dockNode) string {
 	return b.String()
 }
 
-// D121's default layout.
-const defaultStr = "rows(columns([graph* matrix lanes flows] | [details*]) / [timeline*])"
+// D121's default layout, with Findings above Details (D198).
+const defaultStr = "rows(columns([graph* matrix lanes flows] | rows([findings*] / [details*])) / [timeline*])"
 
 // twoStacks is M1's two-stack layout, which the operation tests start from.
 const twoStacksStr = "rows([graph* matrix lanes] / [timeline* flows details])"
@@ -57,7 +57,7 @@ func TestDockDefault(t *testing.T) {
 			t.Errorf("%s not in the default layout", k)
 		}
 	}
-	if got := fmt.Sprint(d.Root.visible()); got != "[graph details timeline]" {
+	if got := fmt.Sprint(d.Root.visible()); got != "[graph findings details timeline]" {
 		t.Fatal(got)
 	}
 }
@@ -159,20 +159,64 @@ func TestDockCloseAndReopen(t *testing.T) {
 	}
 
 	// With no stack-mate open, a pane reopens on its default stack's side: the Timeline along
-	// the bottom, Details on the right.
+	// the bottom; Details below Findings where Findings is open, else on the right.
 	d.Close(PaneTimeline)
 	d.Close(PaneDetails)
 	d.Show(PaneTimeline)
-	if got := str(d.Root); got != "rows([graph* matrix lanes flows] / [timeline*])" {
+	if got := str(d.Root); got != "rows(columns([graph* matrix lanes flows] | [findings*]) / [timeline*])" {
 		t.Fatal(got)
 	}
 	d.Show(PaneDetails)
-	if got := str(d.Root); got != "columns(rows([graph* matrix lanes flows] / [timeline*]) | [details*])" {
+	if got := str(d.Root); got != defaultStr {
 		t.Fatal(got)
+	}
+	d.Close(PaneFindings)
+	d.Close(PaneDetails)
+	d.Show(PaneDetails)
+	if got := str(d.Root); got != "columns(rows([graph* matrix lanes flows] / [timeline*]) | [details*])" || d.Root.Frac != 0.75 {
+		t.Fatalf("%s at %v", got, d.Root.Frac)
 	}
 	d.Root = &dockNode{Tabs: []PaneKind{PaneTimeline}}
 	d.Show(PaneGraph)
 	if got := str(d.Root); got != "columns([graph*] | [timeline*])" || d.Root.Frac != 0.75 {
+		t.Fatalf("%s at %v", got, d.Root.Frac)
+	}
+}
+
+// A layout saved before Findings existed gets it where D198 puts it: above Details, 60/40, where
+// Details is open; on the right otherwise.
+func TestDockPlaceFindings(t *testing.T) {
+	m2 := func() *Dock {
+		return &Dock{Root: &dockNode{Axis: SplitRows, Frac: 0.75,
+			A: &dockNode{Axis: SplitColumns, Frac: 0.75,
+				A: &dockNode{Tabs: []PaneKind{PaneGraph, PaneMatrix, PaneLanes, PaneFlows}},
+				B: &dockNode{Tabs: []PaneKind{PaneDetails}},
+			},
+			B: &dockNode{Tabs: []PaneKind{PaneTimeline}},
+		}}
+	}
+	d := m2()
+	d.place(PaneFindings)
+	if got := str(d.Root); got != defaultStr {
+		t.Fatal(got)
+	}
+	if f := d.Root.A.B.Frac; f != 0.6 {
+		t.Fatal(f)
+	}
+
+	d = &Dock{Root: &dockNode{Axis: SplitRows, Frac: 0.6,
+		A: &dockNode{Tabs: []PaneKind{PaneGraph}},
+		B: &dockNode{Tabs: []PaneKind{PaneTimeline, PaneDetails, PaneFlows}, Active: 1},
+	}}
+	d.place(PaneFindings) // Details shares a stack: Findings takes the right column instead
+	if got := str(d.Root); got != "columns(rows([graph*] / [timeline details* flows]) | [findings*])" {
+		t.Fatal(got)
+	}
+
+	d = m2()
+	d.Close(PaneDetails)
+	d.place(PaneFindings)
+	if got := str(d.Root); got != "columns(rows([graph* matrix lanes flows] / [timeline*]) | [findings*])" || d.Root.Frac != 0.75 {
 		t.Fatalf("%s at %v", got, d.Root.Frac)
 	}
 }

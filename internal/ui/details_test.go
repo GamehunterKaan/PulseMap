@@ -280,6 +280,7 @@ func TestRenderDetails(t *testing.T) {
 			utcClock(t)
 			h := newHarness(t, pal, "../../testdata/small.pcap", image.Pt(1280, 800), 0.5)
 			h.v.dock = newDock()
+			h.v.dock.Close(PaneFindings) // Details with its whole column, as M2 drew it
 			h.frame()
 			tot := h.v.totals()
 			busy := tot.endpoints[0]

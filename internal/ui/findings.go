@@ -1,0 +1,865 @@
+package ui
+
+import (
+	"cmp"
+	"fmt"
+	"image"
+	"image/color"
+	"io"
+	"net/netip"
+	"slices"
+	"strings"
+	"unsafe"
+
+	"gioui.org/f32"
+	"gioui.org/font"
+	"gioui.org/io/clipboard"
+	"gioui.org/io/key"
+	"gioui.org/layout"
+	"gioui.org/op"
+	"gioui.org/op/clip"
+	"gioui.org/op/paint"
+	"gioui.org/text"
+	"gioui.org/unit"
+	"gioui.org/widget"
+	"gioui.org/widget/material"
+
+	"github.com/GamehunterKaan/PulseMap/internal/detect"
+	"github.com/GamehunterKaan/PulseMap/internal/engine"
+)
+
+// The Findings pane (D148(5), D198): what detection found, two lines a finding (strength, kind,
+// subject and time; then the summary), with a search field, a strength menu, a kind checklist,
+// "In window" and "Matching filter" toggles, and a sort menu in the footer. Picking a finding
+// selects its subject and moves the playhead to its start. The words are detect's, made off the
+// frame once per list; choosing and ordering the rows is on the frame.
+
+func init() {
+	registerPane(PaneFindings, func(v *View) pane {
+		p := &Findings{s: &v.shared, wake: v.redraw, focused: func() bool { return v.hasFocus(PaneFindings) },
+			menu: func(at image.Point, entries []menuEntry) { v.paneMenu(PaneFindings, at, entries) }}
+		p.reset()
+		return p
+	})
+}
+
+const (
+	findingRowH   = unit.Dp(42)
+	findingFootH  = unit.Dp(20)
+	findingBanner = unit.Dp(26)
+)
+
+// The sort orders, as the footer's menu names them.
+const (
+	sortStrength = iota
+	sortTime
+	sortKind
+)
+
+var findingSorts = [...]string{sortStrength: "strength", sortTime: "time", sortKind: "kind"}
+
+// The strength menu: the weakest grade shown.
+var findingStrengths = [...]string{engine.GradeLow: "any", engine.GradeMedium: "medium and up", engine.GradeHigh: "high"}
+
+// Findings is the Findings pane.
+type Findings struct {
+	s       *shared
+	wake    func()
+	focused func() bool
+	menu    func(at image.Point, entries []menuEntry) // opens a menu at a pane-local point
+	t       table
+
+	search                 widget.Editor
+	strengthBtn, kindsBtn  widget.Clickable
+	sortBtn                widget.Clickable
+	inWindow, matching     widget.Bool
+	minGrade               engine.Grade
+	hidden                 map[engine.FindingKind]bool // kinds unticked in the checklist
+	hiddenGen              int
+	sortBy                 int
+	kindsAt, sortAt, strAt image.Point // where the menus open, as last drawn
+	bodyTop                int         // where the rows start, as last drawn
+	toolH                  int         // the toolbar's height, as last drawn: its controls wrap
+	bold, small            cellText
+	copy                   *string // a finding's text for the clipboard, written on the next frame
+
+	rows      *findingRows      // the served list in words
+	making    bool              // words are being made
+	made      chan *findingRows // words made off the frame
+	shown     []int             // indices into rows.rows, in the order drawn
+	shownKey  shownKey
+	shownMark []bool // the marks shown was chosen with
+}
+
+// findingRow is one finding in words.
+type findingRow struct {
+	f                             *engine.Finding
+	title, subject, summary, when string
+	search                        string       // every word it can be found by, lower-case
+	addrs                         []netip.Addr // its subject's addresses, for a subnet search
+}
+
+// findingRows is a list's words, made once per list.
+type findingRows struct {
+	list []engine.Finding
+	rows []findingRow
+}
+
+// shownKey is what the rows shown were chosen and ordered by.
+type shownKey struct {
+	rows      *findingRows
+	query     string
+	minGrade  engine.Grade
+	hiddenGen int
+	inWindow  bool
+	win       engine.Window
+	matching  bool
+	sortBy    int
+}
+
+func (p *Findings) reset() {
+	*p = Findings{s: p.s, wake: p.wake, focused: p.focused, menu: p.menu, minGrade: engine.GradeLow,
+		hidden: map[engine.FindingKind]bool{}, made: make(chan *findingRows, 1),
+		bold: cellText{font: font.Font{Weight: font.Bold}}}
+	p.search.SingleLine, p.search.Submit = true, true
+}
+
+func (p *Findings) stop() {}
+
+// typing reports whether the search field has the caret.
+func (p *Findings) typing(gtx layout.Context) bool { return gtx.Focused(&p.search) }
+
+func (p *Findings) layout(gtx layout.Context, th *Theme) {
+	size := gtx.Constraints.Max
+	fillRect(gtx.Ops, image.Rectangle{Max: size}, th.Background)
+	c := p.s.capture
+	if c == nil {
+		hint(gtx, th, "No capture open. Open one with Ctrl+O.")
+		return
+	}
+	if p.copy != nil {
+		gtx.Execute(clipboard.WriteCmd{Type: "application/text", Data: io.NopCloser(strings.NewReader(*p.copy))})
+		p.copy = nil
+	}
+	list, marks, st := p.s.view().Findings()
+	p.receive(list)
+	if !p.making && (p.rows == nil || !sameList(p.rows.list, list)) {
+		p.describe(c, list)
+		p.receive(list)
+	}
+
+	if p.rows == nil || len(p.rows.list) == 0 {
+		p.stateText(gtx, th, c, st, p.rows != nil)
+		return
+	}
+	p.choose(marks)
+	p.toolbar(gtx, th)
+	top := p.toolH
+	if st.Partial {
+		r := image.Rect(0, top, size.X, top+gtx.Dp(findingBanner))
+		fillRect(gtx.Ops, r, withAlpha(th.Playhead, 0x24))
+		fillRect(gtx.Ops, image.Rect(0, r.Min.Y, gtx.Dp(3), r.Max.Y), th.Playhead)
+		label(gtx, th, "!", gtx.Dp(10), top+gtx.Dp(4), 13, th.Playhead, true)
+		label(gtx, th, "Partly read: indexing was cancelled, so these cover only what was read.", gtx.Dp(24), top+gtx.Dp(5), 12, th.Text, false)
+		top = r.Max.Y
+	}
+	foot := gtx.Dp(findingFootH)
+	p.bodyTop = top
+	body := image.Rect(0, top, size.X, max(size.Y-foot, top))
+	st0 := op.Offset(body.Min).Push(gtx.Ops)
+	tg := gtx
+	tg.Constraints = layout.Exact(body.Size())
+	p.t.onRow, p.t.onEmpty, p.t.onHeader = p.click, nil, nil
+	p.bold.prepare(th, gtx.Sp(13))
+	p.small.prepare(th, gtx.Sp(12))
+	p.t.layout(tg, th, tableView{
+		n:        len(p.shown),
+		rowH:     findingRowH,
+		draw:     func(gtx layout.Context, r, y, w, h int) { p.drawRow(gtx, th, r, y, w, h) },
+		strength: p.strength,
+		focused:  p.focused(),
+	})
+	if len(p.shown) == 0 {
+		centred(tg, th, "No finding matches the search and the choices above.", body.Dy()/2-tg.Dp(10), 12, th.TextMuted)
+	}
+	st0.Pop()
+	p.footer(gtx, th, st, size, foot)
+}
+
+// sameList reports whether a and b are the same served list: the engine replaces it whole.
+func sameList(a, b []engine.Finding) bool {
+	return len(a) == len(b) && unsafe.SliceData(a) == unsafe.SliceData(b)
+}
+
+// describe words list off the frame: detect's Describe costs microseconds a finding, and a list
+// holds up to 10,000.
+func (p *Findings) describe(c *engine.Capture, list []engine.Finding) {
+	job := func() *findingRows {
+		out := &findingRows{list: list, rows: make([]findingRow, len(list))}
+		eps, convs, flows := c.Endpoints(), c.Conversations(), c.Flows()
+		for i := range list {
+			out.rows[i] = wordFinding(&list[i], c, eps, convs, flows)
+		}
+		return out
+	}
+	p.making = true
+	if p.s.scan.still { // tests: at once
+		p.made <- job()
+		return
+	}
+	out, wake := p.made, p.wake
+	go func() {
+		out <- job()
+		if wake != nil {
+			wake()
+		}
+	}()
+}
+
+// receive takes words that have arrived; ones for a list since replaced are dropped. The
+// selected finding moves to its place in a new list, if it is still there.
+func (p *Findings) receive(list []engine.Finding) {
+	select {
+	case r := <-p.made:
+		p.making = false
+		if !sameList(r.list, list) {
+			return
+		}
+		p.rows = r
+		if f := p.s.finding.f; f != nil && !slices.ContainsFunc(r.rows, func(x findingRow) bool { return x.f == f }) {
+			p.s.finding.f = nil
+			for i := range r.list {
+				if sameFinding(&r.list[i], f) {
+					p.s.finding.f = &r.list[i]
+					break
+				}
+			}
+		}
+	default:
+	}
+}
+
+// sameFinding reports whether a and b are one finding in two lists: the engine's identity.
+func sameFinding(a, b *engine.Finding) bool {
+	return a.Kind == b.Kind && a.Proto == b.Proto && a.Rule == b.Rule &&
+		slices.Equal(a.Subject.Endpoints, b.Subject.Endpoints) &&
+		slices.Equal(a.Subject.Conversations, b.Subject.Conversations) &&
+		slices.Equal(a.Subject.Flows, b.Subject.Flows) &&
+		slices.Equal(a.MACEntries, b.MACEntries) && slices.Equal(a.MACSenders, b.MACSenders)
+}
+
+// describeFinding words a finding: detect's, replaced in render tests so their pictures don't
+// follow detect's wording.
+var describeFinding = detect.Describe
+
+// wordFinding is f in words, with what a search finds it by.
+func wordFinding(f *engine.Finding, c *engine.Capture, eps []engine.Endpoint, convs []engine.Conversation, flows []engine.Flow) findingRow {
+	d := describeFinding(*f, c)
+	r := findingRow{f: f, title: detect.KindTitle(f.Kind), subject: d.Subject, summary: d.Summary}
+	switch {
+	case f.Kind.Context() && (len(f.Spans) == 0 || f.Spans[0] == c.Span()):
+		r.when = "whole capture"
+	case len(f.Spans) > 0:
+		r.when = formatOffset(f.Spans[0].Start)
+	}
+	if r.when == r.subject { // a context finding about the whole capture says so once
+		r.when = ""
+	}
+	add := func(id engine.EndpointID) {
+		if int(id) < len(eps) {
+			r.addrs = append(r.addrs, eps[id].Addr)
+		}
+	}
+	for _, id := range f.Subject.Endpoints {
+		add(id)
+	}
+	for _, id := range f.Subject.Conversations {
+		if int(id) < len(convs) {
+			add(convs[id].A)
+			add(convs[id].B)
+		}
+	}
+	for _, id := range f.Subject.Flows {
+		if int(id) < len(flows) {
+			add(flows[id].A)
+			add(flows[id].B)
+		}
+	}
+	var b strings.Builder
+	for _, s := range []string{r.title, f.Kind.String(), f.Kind.Family(), detect.FamilyTitle(f.Kind.Family()), r.subject, r.summary} {
+		b.WriteString(s)
+		b.WriteByte('\n')
+	}
+	for _, a := range r.addrs {
+		b.WriteString(a.String())
+		b.WriteByte('\n')
+	}
+	r.search = strings.ToLower(b.String())
+	return r
+}
+
+// matches reports whether every word of the search finds r: a subnet by the subject's
+// addresses, any other word (an address, a kind, a family) anywhere in its words.
+func (r *findingRow) matches(words []string) bool {
+	for _, w := range words {
+		if pf, err := netip.ParsePrefix(w); err == nil {
+			if !slices.ContainsFunc(r.addrs, pf.Contains) {
+				return false
+			}
+			continue
+		}
+		if !strings.Contains(r.search, w) {
+			return false
+		}
+	}
+	return true
+}
+
+// choose picks and orders the rows shown, again only when what they depend on changed.
+func (p *Findings) choose(marks []bool) {
+	k := shownKey{rows: p.rows, query: strings.ToLower(strings.TrimSpace(p.search.Text())), minGrade: p.minGrade,
+		hiddenGen: p.hiddenGen, inWindow: p.inWindow.Value, matching: p.matching.Value && p.s.filter != nil, sortBy: p.sortBy}
+	if k.inWindow {
+		k.win = p.s.window()
+	}
+	if k == p.shownKey && (!k.matching || slices.Equal(marks, p.shownMark)) {
+		return
+	}
+	var keep *engine.Finding
+	if p.t.cursor < len(p.shown) {
+		keep = p.row(p.t.cursor).f
+	}
+	p.shownKey, p.shownMark = k, slices.Clone(marks)
+	words := strings.Fields(k.query)
+	p.shown = p.shown[:0]
+	for i := range p.rows.rows {
+		r := &p.rows.rows[i]
+		f := r.f
+		switch {
+		case f.Grade < k.minGrade, p.hidden[f.Kind]:
+			continue
+		case k.inWindow && !inWindow(f.Spans, k.win):
+			continue
+		case k.matching && !f.Kind.Context() && (i >= len(marks) || !marks[i]):
+			continue
+		case !r.matches(words):
+			continue
+		}
+		p.shown = append(p.shown, i)
+	}
+	rows := p.rows.rows
+	start := func(i int) int64 {
+		if len(rows[i].f.Spans) == 0 {
+			return 0
+		}
+		return int64(rows[i].f.Spans[0].Start)
+	}
+	ctx := func(i int) int {
+		if rows[i].f.Kind.Context() {
+			return 1
+		}
+		return 0
+	}
+	slices.SortStableFunc(p.shown, func(a, b int) int {
+		switch k.sortBy {
+		case sortTime:
+			return cmp.Compare(start(a), start(b))
+		case sortKind:
+			return cmp.Or(cmp.Compare(rows[a].title, rows[b].title), cmp.Compare(rows[b].f.Grade, rows[a].f.Grade), cmp.Compare(start(a), start(b)))
+		}
+		return cmp.Or(cmp.Compare(ctx(a), ctx(b)), cmp.Compare(rows[b].f.Grade, rows[a].f.Grade), cmp.Compare(start(a), start(b)))
+	})
+	p.t.cursor, p.t.anchor = 0, 0
+	for r, i := range p.shown {
+		if rows[i].f == keep {
+			p.t.cursor, p.t.anchor = r, r
+		}
+	}
+	p.t.n = len(p.shown)
+	p.t.scrollTo(p.t.cursor)
+}
+
+// inWindow reports whether any span meets w.
+func inWindow(spans []engine.Window, w engine.Window) bool {
+	for _, s := range spans {
+		if s.Start <= w.End && s.End >= w.Start {
+			return true
+		}
+	}
+	return false
+}
+
+func (p *Findings) row(r int) *findingRow { return &p.rows.rows[p.shown[r]] }
+
+func (p *Findings) strength(r int) strength {
+	if f := p.s.selectedFinding(); f != nil && p.row(r).f == f {
+		return selected
+	}
+	return notSelected
+}
+
+// pick selects row r's finding: its subject, and the playhead to its start if seek.
+func (p *Findings) pick(r int, seek bool) {
+	f := p.row(r).f
+	p.s.selectFinding(f)
+	if seek && len(f.Spans) > 0 {
+		p.s.seek(f.Spans[0].Start)
+		p.s.followPlayhead()
+	}
+	p.t.cursor, p.t.anchor = r, r
+}
+
+func (p *Findings) click(r int, _ key.Modifiers) { p.pick(r, true) }
+
+// stateText says where detection stands when there is no list to show.
+func (p *Findings) stateText(gtx layout.Context, th *Theme, c *engine.Capture, st engine.FindingsState, described bool) {
+	a, b, bar := stateWords(st, c.Progress(), described)
+	size := gtx.Constraints.Max
+	cy := size.Y / 2
+	centred(gtx, th, a, cy-gtx.Dp(20), 13, th.Text)
+	if bar >= 0 {
+		w := min(gtx.Dp(220), size.X-gtx.Dp(16))
+		x := (size.X - w) / 2
+		fillRect(gtx.Ops, image.Rect(x, cy-gtx.Dp(2), x+w, cy+gtx.Dp(4)), th.Divider)
+		fillRect(gtx.Ops, image.Rect(x, cy-gtx.Dp(2), x+int(float64(w)*bar), cy+gtx.Dp(4)), th.NodeStroke)
+		centred(gtx, th, b, cy+gtx.Dp(10), 12, th.TextMuted)
+		return
+	}
+	centred(gtx, th, b, cy+gtx.Dp(2), 12, th.TextMuted)
+}
+
+// stateWords is what the pane says with no list to show: two lines, and how far a bar is
+// filled (−1: no bar).
+func stateWords(st engine.FindingsState, pr engine.Progress, described bool) (a, b string, bar float64) {
+	bar = -1
+	switch st.Phase {
+	case engine.FindingsNone:
+		a = "Detection hasn't run on this capture."
+	case engine.FindingsExpected, engine.FindingsRunning:
+		if !pr.Done {
+			a = fmt.Sprintf("Waiting for indexing to end (%d %%).", pr.BytesRead*100/max(pr.TotalBytes, 1))
+			b = "Findings come once the whole capture is read."
+			break
+		}
+		a = "Detecting…"
+		if st.Total > 0 {
+			bar = float64(st.Done) / float64(st.Total)
+			a = fmt.Sprintf("Detecting… %d %%", st.Done*100/st.Total)
+			b = fmt.Sprintf("%d of %d steps done", st.Done, st.Total)
+		}
+	case engine.FindingsDone:
+		if !described {
+			a = "Wording the findings…"
+			break
+		}
+		a = "Nothing stood out."
+		b = "Every detector that is on ran over the whole capture."
+		if st.Partial {
+			b = "Every detector that is on ran over what was read before indexing was cancelled."
+		}
+	case engine.FindingsFailed:
+		a = "Detection failed."
+		if st.Err != nil {
+			b = st.Err.Error()
+		}
+	case engine.FindingsStopped:
+		a = "Detection was stopped."
+	}
+	return a, b, bar
+}
+
+// toolbar draws the search field, the strength and kind menus' buttons and the two toggles, and
+// acts on their clicks.
+func (p *Findings) toolbar(gtx layout.Context, th *Theme) {
+	size := gtx.Constraints.Max
+	dp := func(v unit.Dp) int { return gtx.Dp(v) }
+	if p.strengthBtn.Clicked(gtx) {
+		p.strengthMenu()
+	}
+	if p.kindsBtn.Clicked(gtx) {
+		p.kindsMenu()
+	}
+	for {
+		ev, ok := p.search.Update(gtx)
+		if !ok {
+			break
+		}
+		if _, ok := ev.(widget.SubmitEvent); ok && len(p.shown) > 0 {
+			p.pick(0, true)
+		}
+	}
+	pad := dp(8)
+	// The controls below the field, wrapping onto more rows in a narrow pane.
+	type control struct {
+		w    int
+		draw func(x, y int)
+	}
+	strength := "Strength: " + findingStrengths[p.minGrade]
+	kinds := p.kindsLabel()
+	controls := []control{
+		{toolButtonWidth(gtx, th, strength), func(x, y int) {
+			p.strAt = image.Pt(x, y+dp(26))
+			toolButton(gtx, th, &p.strengthBtn, strength, x, y)
+		}},
+		{toolButtonWidth(gtx, th, kinds), func(x, y int) {
+			p.kindsAt = image.Pt(x, y+dp(26))
+			toolButton(gtx, th, &p.kindsBtn, kinds, x, y)
+		}},
+		{toggleWidth(gtx, th, "In window"), func(x, y int) { toggle(gtx, th, &p.inWindow, "In window", x, y) }},
+		{toggleWidth(gtx, th, "Matching filter"), func(x, y int) { toggle(gtx, th, &p.matching, "Matching filter", x, y) }},
+	}
+	type placed struct{ x, y int }
+	at := make([]placed, len(controls))
+	x, y := pad, pad+dp(32)
+	for i, c := range controls {
+		if x > pad && x+c.w > size.X-pad {
+			x, y = pad, y+dp(28)
+		}
+		at[i] = placed{x, y}
+		x += c.w + dp(8)
+	}
+	h := y + dp(30)
+	p.toolH = h
+	fillRect(gtx.Ops, image.Rect(0, 0, size.X, h), th.Surface)
+	fillRect(gtx.Ops, image.Rect(0, h-1, size.X, h), th.Divider)
+
+	field := image.Rect(pad, pad, size.X-pad, pad+dp(26))
+	fillRect(gtx.Ops, field, th.Background)
+	border := th.Divider
+	if p.typing(gtx) {
+		border = th.NodeStroke
+	}
+	frame(gtx.Ops, field, max(dp(1), 1), border)
+	e := material.Editor(th.M, &p.search, "Search: an address, a subnet, a kind, any word")
+	e.TextSize, e.Color, e.HintColor, e.SelectionColor = unit.Sp(12), th.Text, th.TextMuted, th.Selection
+	st := op.Offset(field.Min.Add(image.Pt(dp(8), dp(5)))).Push(gtx.Ops)
+	g := gtx
+	g.Constraints = layout.Exact(image.Pt(max(field.Dx()-dp(16), 0), max(field.Dy()-dp(8), 0)))
+	e.Layout(g)
+	st.Pop()
+
+	for i, c := range controls {
+		c.draw(at[i].x, at[i].y)
+	}
+}
+
+// kindsLabel is the kind button's text: "Kinds: all 7" or "Kinds: 5 of 7".
+func (p *Findings) kindsLabel() string {
+	kinds, shown := p.kinds()
+	if shown == len(kinds) {
+		return fmt.Sprintf("Kinds: all %d", len(kinds))
+	}
+	return fmt.Sprintf("Kinds: %d of %d", shown, len(kinds))
+}
+
+// kinds lists the kinds the list holds, in the kind table's order, and how many are ticked.
+func (p *Findings) kinds() (kinds []engine.FindingKind, shown int) {
+	have := map[engine.FindingKind]bool{}
+	for i := range p.rows.list {
+		have[p.rows.list[i].Kind] = true
+	}
+	for _, k := range engine.Kinds() {
+		if have[k] {
+			kinds = append(kinds, k)
+			if !p.hidden[k] {
+				shown++
+			}
+		}
+	}
+	return kinds, shown
+}
+
+func (p *Findings) strengthMenu() {
+	var entries []menuEntry
+	for g := engine.GradeLow; g <= engine.GradeHigh; g++ {
+		entries = append(entries, menuEntry{title: tick(p.minGrade == g) + findingStrengths[g], enabled: true,
+			run: func() { p.minGrade = g }})
+	}
+	p.menu(p.strAt, entries)
+}
+
+// kindsMenu is the kind checklist: a click ticks or unticks a kind and leaves the menu open.
+func (p *Findings) kindsMenu() {
+	kinds, shown := p.kinds()
+	n := map[engine.FindingKind]int{}
+	for i := range p.rows.list {
+		n[p.rows.list[i].Kind]++
+	}
+	again := func(f func()) func() {
+		return func() { f(); p.hiddenGen++; p.kindsMenu() }
+	}
+	entries := []menuEntry{
+		{title: "Show every kind", enabled: shown < len(kinds), run: again(func() { clear(p.hidden) })},
+	}
+	for _, k := range kinds {
+		entries = append(entries, menuEntry{title: tick(!p.hidden[k]) + detect.KindTitle(k), keys: fmt.Sprint(n[k]), enabled: true,
+			run: again(func() { p.hidden[k] = !p.hidden[k] })})
+	}
+	p.menu(p.kindsAt, entries)
+}
+
+func (p *Findings) sortMenu() {
+	var entries []menuEntry
+	for i, s := range findingSorts {
+		entries = append(entries, menuEntry{title: tick(p.sortBy == i) + "Sort by " + s, enabled: true, run: func() { p.sortBy = i }})
+	}
+	p.menu(p.sortAt, entries)
+}
+
+// tick marks a menu entry that is on.
+func tick(on bool) string {
+	if on {
+		return "✓ "
+	}
+	return "    "
+}
+
+// footer says how many findings show, and holds the sort menu.
+func (p *Findings) footer(gtx layout.Context, th *Theme, st engine.FindingsState, size image.Point, foot int) {
+	if p.sortBtn.Clicked(gtx) {
+		p.sortMenu()
+	}
+	dp := func(v unit.Dp) int { return gtx.Dp(v) }
+	y := size.Y - foot
+	fillRect(gtx.Ops, image.Rect(0, y, size.X, size.Y), th.Surface)
+	ctx := 0
+	for _, i := range p.shown {
+		if p.rows.rows[i].f.Kind.Context() {
+			ctx++
+		}
+	}
+	note := fmt.Sprintf("%d findings", len(p.shown))
+	if len(p.shown) != len(p.rows.rows) {
+		note = fmt.Sprintf("%d of %d findings", len(p.shown), len(p.rows.rows))
+	}
+	if ctx > 0 {
+		note += fmt.Sprintf(" · %d context", ctx)
+	}
+	var omitted int64
+	for _, n := range st.Omitted {
+		omitted += int64(n)
+	}
+	if omitted > 0 {
+		note += fmt.Sprintf(" · %d more not kept", omitted)
+	}
+	if st.Phase == engine.FindingsExpected || st.Phase == engine.FindingsRunning {
+		note += " · updating…" // a rerun: the list shown is the previous one (D197(1))
+	}
+	label(gtx, th, note, dp(8), y+dp(2), 12, th.TextMuted, false)
+
+	s := "Sort: " + findingSorts[p.sortBy]
+	w := textWidth(gtx, th, s) + dp(22)
+	x := size.X - w - dp(4)
+	p.sortAt = image.Pt(x, y)
+	st0 := op.Offset(image.Pt(x, y)).Push(gtx.Ops)
+	p.sortBtn.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		label(gtx, th, s, dp(4), dp(2), 12, th.Text, false)
+		chevron(gtx.Ops, f32.Pt(float32(w-dp(10)), float32(foot/2)), float32(dp(4)), th.TextMuted)
+		return layout.Dimensions{Size: image.Pt(w, foot)}
+	})
+	st0.Pop()
+}
+
+// drawRow draws row r in the box at y, w wide and h high.
+func (p *Findings) drawRow(gtx layout.Context, th *Theme, r, y, w, h int) {
+	row := p.row(r)
+	f := row.f
+	dp := func(v unit.Dp) int { return gtx.Dp(v) }
+	fillRect(gtx.Ops, image.Rect(dp(8), y+h-1, w, y+h), withAlpha(th.Divider, 0xa0))
+	x := dp(10)
+	line := dp(18)
+	if f.Kind.Context() { // context qualifies the others: an "i" in a muted circle, not a strength
+		c := f32.Pt(float32(x+dp(7)), float32(y+dp(13)))
+		dots(gtx.Ops, []f32.Point{c}, []float32{float32(dp(7))}, th.TextMuted)
+		dots(gtx.Ops, []f32.Point{c}, []float32{float32(dp(6))}, th.Background)
+		iw := p.bold.width("i")
+		p.bold.paint(gtx, "i", x+dp(7)-iw/2, y+dp(4), iw, line, false, th.TextMuted)
+	} else {
+		for i := range 3 { // the strength meter (D198(3))
+			bh := dp(unit.Dp(5 + 3*i))
+			c := th.Divider
+			if i < int(f.Grade) {
+				c = th.Finding
+			}
+			bx := x + i*dp(5)
+			fillRect(gtx.Ops, image.Rect(bx, y+dp(19)-bh, bx+dp(3), y+dp(19)), c)
+		}
+	}
+	tx := dp(34)
+	tw := p.small.width(row.when)
+	sc := th.TextMuted // muted text reads too faintly on the selected row's fill
+	if p.strength(r) == selected {
+		sc = th.Text
+	}
+	p.small.paint(gtx, row.when, w-dp(10)-tw, y+dp(4), tw, line, false, sc)
+	tc := th.Text
+	if f.Kind.Context() {
+		tc = th.TextMuted
+	}
+	right := max(w-tw-dp(16), tx)
+	cl := clip.Rect(image.Rect(tx, y, right, y+dp(22))).Push(gtx.Ops)
+	title := p.bold.fit(row.title, right-tx)
+	p.bold.paint(gtx, title, tx, y+dp(4), 0, line, false, tc)
+	sx := tx + p.bold.width(title) + dp(8)
+	p.small.paint(gtx, p.small.fit(row.subject, right-sx), sx, y+dp(4), 0, line, false, th.Text)
+	cl.Pop()
+	cl = clip.Rect(image.Rect(tx, y+dp(20), max(w-dp(10), tx), y+h)).Push(gtx.Ops)
+	p.small.paint(gtx, p.small.fit(row.summary, w-dp(10)-tx), tx, y+dp(21), 0, line, false, sc)
+	cl.Pop()
+}
+
+// text is a finding as Copy writes it: kind, subject and time, then the summary.
+func (r *findingRow) text() string {
+	head := r.title
+	for _, s := range []string{r.subject, r.when} {
+		if s != "" {
+			head += " · " + s
+		}
+	}
+	return head + "\n" + r.summary
+}
+
+func (p *Findings) commands() []command {
+	ctrl := key.ModShortcut
+	has := func() bool { return len(p.shown) > 0 }
+	move := func(title string, k key.Name, mods key.Modifiers, delta func() int) command {
+		return command{title: title + " (Findings)", keys: []key.Filter{{Name: k, Required: mods}}, ok: has, focused: true,
+			run: func() { p.t.move(delta(), false) }}
+	}
+	cmds := []command{
+		move("Previous row", key.NameUpArrow, 0, func() int { return -1 }),
+		move("Next row", key.NameDownArrow, 0, func() int { return 1 }),
+		move("Page up", key.NamePageUp, 0, func() int { return -p.t.page() }),
+		move("Page down", key.NamePageDown, 0, func() int { return p.t.page() }),
+		move("First row", key.NameHome, ctrl, func() int { return -p.t.n }),
+		move("Last row", key.NameEnd, ctrl, func() int { return p.t.n }),
+		{title: "Select finding (Findings)", keys: []key.Filter{{Name: key.NameReturn}, {Name: key.NameEnter}}, ok: has, focused: true,
+			run: func() { p.pick(p.t.cursor, true) }},
+		{title: "Copy finding (Findings)", keys: []key.Filter{{Name: "C", Required: ctrl}}, ok: has, focused: true,
+			run: func() { s := p.row(p.t.cursor).text(); p.copy = &s }},
+	}
+	for i, s := range findingSorts {
+		cmds = append(cmds, command{title: "Sort findings by " + s, ok: func() bool { return p.rows != nil }, run: func() { p.sortBy = i }})
+	}
+	return cmds
+}
+
+// menuAt is the finding at pt for a right-click menu: it is picked, without moving the playhead,
+// so the menu acts on it.
+func (p *Findings) menuAt(pt image.Point) (menuItem, bool) {
+	return p.menuRow(p.t.rowAt(pt.Sub(image.Pt(0, p.bodyTop))))
+}
+
+// menuFocused is the cursor row's finding, with the menu below the row.
+func (p *Findings) menuFocused() (menuItem, image.Point, bool) {
+	t := &p.t
+	if t.cursor < t.top || t.cursor >= t.top+t.shown {
+		return menuItem{}, image.Point{}, false
+	}
+	it, ok := p.menuRow(t.cursor)
+	return it, image.Pt(0, p.bodyTop+(t.cursor-t.top+1)*t.rh), ok
+}
+
+func (p *Findings) menuRow(r int) (menuItem, bool) {
+	if r < 0 || r >= len(p.shown) {
+		return menuItem{}, false
+	}
+	p.pick(r, false)
+	row := p.row(r)
+	it := menuItem{text: row.text()}
+	switch sub := row.f.Subject; {
+	case len(sub.Endpoints) > 0:
+		it.kind, it.ids = selEndpoints, ids32(sub.Endpoints)
+	case len(sub.Conversations) > 0:
+		it.kind, it.ids = selConversations, ids32(sub.Conversations)
+	case len(sub.Flows) > 0:
+		it.kind, it.ids = selFlows, ids32(sub.Flows)
+	}
+	return it, true
+}
+
+// label draws s at (x, y), one line, and returns its width.
+func label(gtx layout.Context, th *Theme, s string, x, y int, sp unit.Sp, c color.NRGBA, bold bool) int {
+	l := material.Label(th.M, sp, s)
+	l.Color, l.MaxLines = c, 1
+	if bold {
+		l.Font.Weight = font.Bold
+	}
+	g := gtx
+	g.Constraints = layout.Constraints{Max: image.Pt(max(gtx.Constraints.Max.X-x, 0), gtx.Dp(30))}
+	st := op.Offset(image.Pt(x, y)).Push(gtx.Ops)
+	d := l.Layout(g)
+	st.Pop()
+	return d.Size.X
+}
+
+// centred draws s centred across the pane at y, on up to two lines.
+func centred(gtx layout.Context, th *Theme, s string, y int, sp unit.Sp, c color.NRGBA) {
+	if s == "" {
+		return
+	}
+	l := material.Label(th.M, sp, s)
+	l.Color, l.MaxLines, l.Alignment = c, 2, text.Middle
+	st := op.Offset(image.Pt(gtx.Dp(8), y)).Push(gtx.Ops)
+	g := gtx
+	g.Constraints = layout.Exact(image.Pt(max(gtx.Constraints.Max.X-gtx.Dp(16), 0), gtx.Dp(40)))
+	l.Layout(g)
+	st.Pop()
+}
+
+func toolButtonWidth(gtx layout.Context, th *Theme, s string) int {
+	return textWidth(gtx, th, s) + gtx.Dp(28)
+}
+
+func toggleWidth(gtx layout.Context, th *Theme, s string) int {
+	return gtx.Dp(18) + textWidth(gtx, th, s)
+}
+
+// toolButton draws a button with a chevron at (x, y) and returns its width.
+func toolButton(gtx layout.Context, th *Theme, c *widget.Clickable, s string, x, y int) int {
+	w := toolButtonWidth(gtx, th, s)
+	h := gtx.Dp(24)
+	st := op.Offset(image.Pt(x, y)).Push(gtx.Ops)
+	c.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		bg := th.Divider
+		if c.Hovered() {
+			bg = th.Bars
+		}
+		fillRect(gtx.Ops, image.Rect(0, 0, w, h), bg)
+		label(gtx, th, s, gtx.Dp(8), gtx.Dp(4), 12, th.Text, false)
+		chevron(gtx.Ops, f32.Pt(float32(w-gtx.Dp(11)), float32(h/2)), float32(gtx.Dp(4)), th.TextMuted)
+		return layout.Dimensions{Size: image.Pt(w, h)}
+	})
+	st.Pop()
+	return w
+}
+
+// toggle draws a check box and its label at (x, y) and returns their width.
+func toggle(gtx layout.Context, th *Theme, b *widget.Bool, s string, x, y int) int {
+	b.Update(gtx)
+	box := gtx.Dp(12)
+	w := toggleWidth(gtx, th, s)
+	st := op.Offset(image.Pt(x, y)).Push(gtx.Ops)
+	b.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		r := image.Rect(0, gtx.Dp(6), box, gtx.Dp(6)+box)
+		frame(gtx.Ops, r, max(gtx.Dp(1), 1), th.TextMuted)
+		if b.Value {
+			fillRect(gtx.Ops, r.Inset(gtx.Dp(3)), th.NodeStroke)
+		}
+		label(gtx, th, s, box+gtx.Dp(6), gtx.Dp(4), 12, th.Text, false)
+		return layout.Dimensions{Size: image.Pt(w, gtx.Dp(24))}
+	})
+	st.Pop()
+	return w
+}
+
+// chevron draws a small downward triangle centred at c.
+func chevron(ops *op.Ops, c f32.Point, s float32, col color.NRGBA) {
+	var p clip.Path
+	p.Begin(ops)
+	p.MoveTo(f32.Pt(c.X-s, c.Y-s*0.6))
+	p.LineTo(f32.Pt(c.X+s, c.Y-s*0.6))
+	p.LineTo(f32.Pt(c.X, c.Y+s*0.6))
+	p.Close()
+	paint.FillShape(ops, col, clip.Outline{Path: p.End()}.Op())
+}

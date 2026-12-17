@@ -2,9 +2,12 @@ package ui
 
 import (
 	"image"
+	"image/color"
 	"math"
+	"strings"
 
 	"gioui.org/f32"
+	"gioui.org/font"
 	"gioui.org/io/event"
 	"gioui.org/io/key"
 	"gioui.org/io/pointer"
@@ -60,8 +63,12 @@ const (
 
 // tableView is what the pane gives the table for one frame.
 type tableView struct {
-	n        int
-	cell     func(row, col int) string
+	n    int
+	cell func(row, col int) string
+	// draw, if set, draws row r itself in the box at y, w wide and rowH high, in place of cells
+	// and with no header (the Findings pane's two-line rows).
+	draw     func(gtx layout.Context, r, y, w, h int)
+	rowH     unit.Dp // 0: tableRowH
 	strength func(row int) strength
 	sortCol  int
 	desc     bool
@@ -101,9 +108,18 @@ func (t *table) layout(gtx layout.Context, th *Theme, tv tableView) {
 	t.n = tv.n
 	size := gtx.Constraints.Max
 	rh, hh, bw := gtx.Dp(tableRowH), gtx.Dp(tableHeadH), gtx.Dp(tableBarW)
+	if tv.rowH != 0 {
+		rh = gtx.Dp(tv.rowH)
+	}
+	if tv.draw != nil {
+		hh = 0
+	}
 	t.hh, t.rh, t.colsW = hh, rh, 0
 	for _, c := range t.cols {
 		t.colsW += gtx.Dp(c.width)
+	}
+	if tv.draw != nil {
+		t.colsW = size.X - bw
 	}
 	t.shown = max((size.Y-hh)/rh, 0)
 	t.clamp()
@@ -119,6 +135,9 @@ func (t *table) layout(gtx layout.Context, th *Theme, tv tableView) {
 	fillRect(gtx.Ops, image.Rect(0, hh-gtx.Dp(1), size.X, hh), th.Divider)
 	x := 0
 	for i, c := range t.cols {
+		if tv.draw != nil {
+			break
+		}
 		w := gtx.Dp(c.width)
 		title := c.title
 		if i == tv.sortCol {
@@ -164,6 +183,10 @@ func (t *table) layout(gtx layout.Context, th *Theme, tv tableView) {
 	t.text.prepare(th, gtx.Sp(12))
 	for r := t.top; r < last; r++ {
 		y := hh + (r-t.top)*rh
+		if tv.draw != nil {
+			tv.draw(gtx, r, y, size.X-bw, rh)
+			continue
+		}
 		x := 0
 		for c, col := range t.cols {
 			w := gtx.Dp(col.width)
@@ -276,6 +299,8 @@ func (t *table) colAt(gtx layout.Context, x int) int {
 type cellText struct {
 	sh     *text.Shaper
 	ppem   fixed.Int26_6
+	font   font.Font // the face to draw in; set before prepare
+	shaped font.Font // the face the kept glyphs are of
 	glyphs map[rune]text.Glyph
 	asc    int
 	buf    []text.Glyph
@@ -283,8 +308,8 @@ type cellText struct {
 
 // prepare starts a frame at text size px; a new size or shaper drops the kept glyphs.
 func (c *cellText) prepare(th *Theme, px int) {
-	if ppem := fixed.I(px); c.sh != th.M.Shaper || c.ppem != ppem {
-		c.sh, c.ppem, c.glyphs = th.M.Shaper, ppem, map[rune]text.Glyph{}
+	if ppem := fixed.I(px); c.sh != th.M.Shaper || c.ppem != ppem || c.shaped != c.font {
+		c.sh, c.ppem, c.shaped, c.glyphs = th.M.Shaper, ppem, c.font, map[rune]text.Glyph{}
 		c.asc = c.glyph('0').Ascent.Ceil()
 	}
 }
@@ -294,7 +319,7 @@ func (c *cellText) glyph(r rune) text.Glyph {
 	if g, ok := c.glyphs[r]; ok {
 		return g
 	}
-	c.sh.LayoutString(text.Parameters{PxPerEm: c.ppem, MaxWidth: math.MaxInt32}, string(r))
+	c.sh.LayoutString(text.Parameters{Font: c.font, PxPerEm: c.ppem, MaxWidth: math.MaxInt32}, string(r))
 	g, _ := c.sh.NextGlyph()
 	for {
 		if _, ok := c.sh.NextGlyph(); !ok {
@@ -308,6 +333,36 @@ func (c *cellText) glyph(r rune) text.Glyph {
 
 // draw writes s in the box at (x, y), w wide and h high, against its right edge if right.
 func (c *cellText) draw(gtx layout.Context, th *Theme, s string, x, y, w, h int, right bool) {
+	c.paint(gtx, s, x, y, w, h, right, th.Text)
+}
+
+// width is how wide s draws.
+func (c *cellText) width(s string) int {
+	var adv fixed.Int26_6
+	for _, r := range s {
+		adv += c.glyph(r).Advance
+	}
+	return adv.Ceil()
+}
+
+// fit is s cut to draw at most w wide, ending in "…" where it was cut.
+func (c *cellText) fit(s string, w int) string {
+	if c.width(s) <= w {
+		return s
+	}
+	limit := fixed.I(w) - c.glyph('…').Advance
+	var adv fixed.Int26_6
+	for i, r := range s {
+		adv += c.glyph(r).Advance
+		if adv > limit {
+			return strings.TrimRight(s[:i], " ") + "…"
+		}
+	}
+	return s
+}
+
+// paint is draw in colour col.
+func (c *cellText) paint(gtx layout.Context, s string, x, y, w, h int, right bool, col color.NRGBA) {
 	if s == "" {
 		return
 	}
@@ -325,7 +380,7 @@ func (c *cellText) draw(gtx layout.Context, th *Theme, s string, x, y, w, h int,
 	base := y + (h-c.asc)/2 + c.asc - gtx.Dp(1)
 	st := op.Offset(image.Pt(x, base)).Push(gtx.Ops)
 	cl := clip.Outline{Path: c.sh.Shape(c.buf)}.Op().Push(gtx.Ops)
-	paint.ColorOp{Color: th.Text}.Add(gtx.Ops)
+	paint.ColorOp{Color: col}.Add(gtx.Ops)
 	paint.PaintOp{}.Add(gtx.Ops)
 	cl.Pop()
 	st.Pop()

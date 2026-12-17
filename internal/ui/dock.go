@@ -4,6 +4,8 @@ package ui
 // pane of each kind. It holds no Gio state, so its operations are tested on their own; dockui.go
 // draws it and turns pointer drags into these operations.
 
+import "slices"
+
 // PaneKind names a pane. The strings are stored in layout.json, so they never change.
 type PaneKind string
 
@@ -14,10 +16,11 @@ const (
 	PaneLanes    PaneKind = "lanes"
 	PaneFlows    PaneKind = "flows"
 	PaneDetails  PaneKind = "details"
+	PaneFindings PaneKind = "findings"
 )
 
 // paneKinds is every kind, in the order the command list shows them.
-var paneKinds = []PaneKind{PaneGraph, PaneTimeline, PaneMatrix, PaneLanes, PaneFlows, PaneDetails}
+var paneKinds = []PaneKind{PaneGraph, PaneTimeline, PaneMatrix, PaneLanes, PaneFlows, PaneDetails, PaneFindings}
 
 func (k PaneKind) Title() string {
 	switch k {
@@ -33,6 +36,8 @@ func (k PaneKind) Title() string {
 		return "Flows"
 	case PaneDetails:
 		return "Details"
+	case PaneFindings:
+		return "Findings"
 	}
 	return string(k)
 }
@@ -82,14 +87,17 @@ const (
 // Split fractions are kept inside these bounds so no pane is dragged to nothing.
 const minFrac, maxFrac = 0.1, 0.9
 
-// defaultDock is the layout "Reset layout" restores (D121): the Graph, Matrix, Lanes and Flows as
-// tabs in the main stack, Details in a column on its right, and the Timeline alone along the
-// bottom.
+// defaultDock is the layout "Reset layout" restores (D121, D198): the Graph, Matrix, Lanes and
+// Flows as tabs in the main stack, Findings above Details in a column on its right, and the
+// Timeline alone along the bottom.
 func defaultDock() *dockNode {
 	return &dockNode{Axis: SplitRows, Frac: 0.75,
 		A: &dockNode{Axis: SplitColumns, Frac: 0.75,
 			A: &dockNode{Tabs: []PaneKind{PaneGraph, PaneMatrix, PaneLanes, PaneFlows}},
-			B: &dockNode{Tabs: []PaneKind{PaneDetails}},
+			B: &dockNode{Axis: SplitRows, Frac: 0.6,
+				A: &dockNode{Tabs: []PaneKind{PaneFindings}},
+				B: &dockNode{Tabs: []PaneKind{PaneDetails}},
+			},
 		},
 		B: &dockNode{Tabs: []PaneKind{PaneTimeline}},
 	}
@@ -263,16 +271,66 @@ func (d *Dock) place(k PaneKind) {
 		}
 	}
 	// No stack-mate is open: a new stack on the side its default stack has (the Timeline along
-	// the bottom, Details on the right).
-	split := &dockNode{Axis: SplitColumns, Frac: 0.75, A: d.Root, B: &dockNode{Tabs: []PaneKind{k}}}
-	if p := def.parentOf(k); p != nil {
-		// The new stack takes the share its default stack has, on the same side.
-		split.Axis, split.Frac = p.Axis, p.Frac
-		if p.A.stackOf(k) != nil {
-			split.A, split.B = split.B, split.A
+	// the bottom, Details on the right), with that stack's share.
+	p := def.parentOf(k)
+	if p != nil {
+		// A default stack split off a single other stack (Findings above Details) splits that
+		// stack where it stands alone, so it doesn't take a share of the whole window.
+		// Otherwise the pair is placed as one, as its parent's side.
+		other := p.B
+		if p.B.stackOf(k) != nil {
+			other = p.A
+		}
+		if !other.isSplit() {
+			if s := d.Root.stackOf(other.Tabs[0]); s != nil && onlyOf(s.Tabs, other.Tabs) {
+				old := &dockNode{Tabs: s.Tabs, Active: s.Active}
+				*s = *splitBeside(p, k, old)
+				return
+			}
+			if gp := def.parentOfNode(p); gp != nil {
+				p = gp
+			}
 		}
 	}
+	split := &dockNode{Axis: SplitColumns, Frac: 0.75, A: d.Root, B: &dockNode{Tabs: []PaneKind{k}}}
+	if p != nil {
+		split = splitBeside(p, k, d.Root)
+	}
 	d.Root = split
+}
+
+// splitBeside makes a split shaped as the default split p, with a new stack of k on the side p
+// holds it and rest on the other.
+func splitBeside(p *dockNode, k PaneKind, rest *dockNode) *dockNode {
+	s := &dockNode{Axis: p.Axis, Frac: p.Frac, A: rest, B: &dockNode{Tabs: []PaneKind{k}}}
+	if p.A.stackOf(k) != nil {
+		s.A, s.B = s.B, s.A
+	}
+	return s
+}
+
+// onlyOf reports whether every tab is one of these.
+func onlyOf(tabs, these []PaneKind) bool {
+	for _, t := range tabs {
+		if !slices.Contains(these, t) {
+			return false
+		}
+	}
+	return true
+}
+
+// parentOfNode returns the split whose A or B is c, or nil.
+func (n *dockNode) parentOfNode(c *dockNode) *dockNode {
+	if n == nil || !n.isSplit() {
+		return nil
+	}
+	if n.A == c || n.B == c {
+		return n
+	}
+	if p := n.A.parentOfNode(c); p != nil {
+		return p
+	}
+	return n.B.parentOfNode(c)
 }
 
 // parentOf returns the split whose A or B is the stack holding k, or nil.

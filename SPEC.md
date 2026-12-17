@@ -356,6 +356,23 @@ dir       = "src" | "dst"
     or Enter selects one, Ctrl+click or Ctrl+Enter adds or removes it, ↑ ↓ move between them, Ctrl+C
     copies the pane as text. It ends with "Open in Wireshark". An endpoint's first and last seen
     are later.
+- **Findings** (D148(5), D198), the seventh pane: detection starts when a capture opens, before
+  any pane or filter sees it (D190(1)). With no list the pane says where detection stands: waiting
+  for indexing (its per cent), detecting (a bar and steps done), nothing stood out, failed (why) or
+  stopped. A list shows two lines a finding: a three-step strength meter in the findings' colour
+  (coral red #ff6b6b dark, crimson #c8283c light), or an "i" for a context finding; the kind, its
+  subject and its start; then the summary, cut with "…" where the pane is too narrow. Above it a
+  search field (every word must match: a subnet such as 10.0.0.0/24 by the subject's addresses,
+  any other word anywhere in the finding's words), a strength menu (any, medium and up, high), a
+  kind checklist of the kinds found (stays open while ticking), "In window" (a span meets the
+  window) and "Matching filter" (packets in the filter; context findings stay); the controls wrap
+  in a narrow pane. The footer counts what shows ("5 of 7 findings · 1 context", "n more not
+  kept", "updating…" during a rerun, D197(1)) and holds the sort menu: strength (context last,
+  then by start), time, kind. A click or Enter picks a finding: it selects its subject and moves
+  the playhead to its start; the row stays lit while that selection holds. A right-click picks it
+  without moving the playhead and opens the menu with Copy; Ctrl+C copies the cursor's finding
+  (kind · subject · time, then the summary). ↑ ↓ PageUp PageDown Ctrl+Home Ctrl+End move the
+  cursor.
 - **Times** (D121(1)): the bar and the Timeline's axis show offsets since the first packet
   (m:ss.mmm, h:mm:ss past an hour); Details and hover text show the offset and the clock time in
   local time with its UTC offset ("0:12.345 · 14:02:23.801 +03:00"; a date where a moment stands

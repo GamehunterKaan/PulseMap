@@ -15,6 +15,7 @@ import (
 	"gioui.org/unit"
 	"gioui.org/widget/material"
 
+	"github.com/GamehunterKaan/PulseMap/internal/detect"
 	"github.com/GamehunterKaan/PulseMap/internal/engine"
 )
 
@@ -154,6 +155,11 @@ type View struct {
 	system   atomic.Int32
 	titleBar int // the title bar's state as last set, same coding
 
+	// Detection on the open capture (D190(1)); nil with none. Tests set noDetect, so findings come
+	// only from the stand-ins they set.
+	detect   *detect.Run
+	noDetect bool
+
 	panes map[PaneKind]pane // one of each registered kind (pane.go)
 	graph Graph             // the Graph pane's state, kept here so it is reset in place
 }
@@ -245,6 +251,7 @@ func (v *View) receive() {
 			v.message = "Couldn't open " + filepath.Base(r.path) + ": " + r.err.Error()
 			return
 		}
+		v.stopDetect()
 		if v.capture != nil && !v.retireCapture() { // an export reading it closes it when it stops
 			v.capture.Close()
 		}
@@ -252,6 +259,9 @@ func (v *View) receive() {
 			v.atNote = "" // the note was about the first capture
 		}
 		v.player = player{capture: r.c, name: filepath.Base(r.path), path: r.path, playing: true, speedIdx: v.speedIdx}
+		if !v.noDetect { // before any pane or filter sees the capture, so a finding filter waits
+			v.detect = detect.Start(r.c, detect.Config{}, v.redraw)
+		}
 		v.menu.open = false // it was for the old capture's items
 		v.resetShared()
 		v.filterBar.setText("") // a new capture opens unfiltered
@@ -451,6 +461,7 @@ func hint(gtx layout.Context, th *Theme, s string) {
 
 // Close stops the panes and releases the capture.
 func (v *View) Close() {
+	v.stopDetect()
 	stopped := v.stopExportAtExit()
 	v.handoffs.cleanAtExit()
 	for _, k := range paneKinds {
@@ -460,6 +471,14 @@ func (v *View) Close() {
 	}
 	if v.capture != nil && stopped {
 		v.capture.Close()
+	}
+}
+
+// stopDetect stops detection on the current capture; its findings stay served.
+func (v *View) stopDetect() {
+	if v.detect != nil {
+		v.detect.Stop()
+		v.detect = nil
 	}
 }
 
