@@ -1096,6 +1096,20 @@ second, idle process of about 8 MB beside each running PulseMap, visible in Task
 runtime error's first line ("fatal error: …") reaches stderr but not the log (lessons), though
 its stack, which names it, does.
 
+**D161. The release workflow and arm64 in CI (track B, 2026-12-17).**
+*Decision:* (1) `.github/workflows/release.yml` runs on a `v*` tag: the full gate, then
+`scripts/package.ps1` (also runnable locally) builds `pulsemap.exe` for amd64 and arm64 with
+`-trimpath -ldflags "-s -w -X main.version=<tag without v>"`, zips each with `LICENSE` and
+`README.md` as `PulseMap-<version>-windows-<arch>.zip`, and writes `SHA256SUMS.txt`. A second job,
+the only one with write access, makes a **draft** release with them (`--verify-tag`,
+`--generate-notes`, a prerelease when the tag has a `-`): the product owner reviews and publishes
+it. (2) Run by hand on any branch, the workflow is a dry run: it builds and keeps the zips as the
+run's artifact, version `0.0.0-dev.<short sha>`, and never releases. (3) CI's every-push run gains a
+job that runs the full gate on GitHub's `windows-11-arm` runner, so the arm64 build is tested on
+arm64, not only cross-built. *Why:* a draft keeps every published release a separate yes of the
+product owner's, beyond the tag itself. *The price:* a tag doesn't publish by itself; a third CI
+job per push. The MSI and winget join the workflow later.
+
 **D190. M3's file ownership and the findings cache (main session, 2026-12-17).**
 From the advisor's M3 decisions ahead (PulseMap-notes\advisor-m3-decisions-ahead.md, section 0),
 refining D149. *Decision:* (1) Track C owns all of `internal/ui` in M3, the shared files included

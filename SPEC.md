@@ -611,8 +611,13 @@ mentions (closed or open) opens at its default place.
 
 ## 11. Operations and distribution
 
-- **Releases** (D10): GitHub Releases (zipped exe) built by GitHub Actions on a version tag; MSI;
-  winget; `go install`. Unsigned until code signing is decided (Q-3).
+- **Releases** (D10, D161): GitHub Releases, built by `.github/workflows/release.yml` on a `v*`
+  tag: the gate, then `scripts/package.ps1` zips `pulsemap.exe`, `LICENSE` and `README.md` for
+  amd64 and arm64 as `PulseMap-<version>-windows-<arch>.zip`, the version stamped into the exe
+  (`-X main.version`, logged at launch), with `SHA256SUMS.txt`, into a draft release the product
+  owner publishes; a tag with a `-` (`v1.0.0-rc.1`) makes a prerelease. Run by hand, the workflow
+  is a dry run that keeps the zips as the run's artifact and publishes nothing. MSI; winget;
+  `go install`. Unsigned until code signing is decided (Q-3).
 - **Logs and crashes** (D18, D160): rotated logs (§9). At launch the app starts a second copy of
   its exe as the crash monitor, which waits on a pipe the Go runtime writes its crash output to. A
   panic on any goroutine or a fatal runtime error is appended to the run's log under
@@ -628,6 +633,7 @@ mentions (closed or open) opens at its default place.
 ## 12. Platforms and build (D5)
 
 - Windows 10 22H2 and Windows 11, x64 and arm64 (spike S6: Gio cross-builds to arm64 without cgo).
+  CI runs the full gate on an arm64 Windows runner as well as an x64 one (D161).
 - Current Go release (1.27 today). Always `CGO_ENABLED=0` on Windows.
 - Linux: the engine builds and its tests run in CI. No packaged app on Linux or macOS until a later
   milestone decides it.
@@ -755,7 +761,7 @@ server names, HTTP hosts; their own milestone after v1.0, D148(8)); Linux/macOS 
   release (D25).
 - Test captures come from `cmd/pmgen`, so there are no licence questions.
 - Each pane: a headless Gio render check (spike S7 proved it locally).
-- CI on GitHub Actions on every push: Windows full, Linux engine-only.
+- CI on GitHub Actions on every push: Windows x64 and arm64 full, Linux engine-only.
 - Before each release: a manual visual pass by the product owner, recorded in the results log.
 
 Which tests run where and when: [docs/test-plan.md](docs/test-plan.md).
