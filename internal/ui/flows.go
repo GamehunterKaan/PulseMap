@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"image"
 	"io"
+	"math"
 	"slices"
 	"strconv"
 	"strings"
@@ -13,6 +14,7 @@ import (
 	"gioui.org/io/key"
 	"gioui.org/layout"
 
+	"github.com/GamehunterKaan/PulseMap/internal/detect"
 	"github.com/GamehunterKaan/PulseMap/internal/engine"
 )
 
@@ -37,6 +39,9 @@ const (
 	flowBytes
 	flowFromA    // packets sent by the flow's A
 	flowFromB    // packets sent by its B
+	flowResent   // TCP: segments resent or out of order, both ways, the whole capture (D191(3))
+	flowZeroWin  // TCP: zero windows, both ways, the whole capture
+	flowDupACK   // TCP: duplicate ACKs, both ways, the whole capture
 	flowFirst    // its first packet, as a capture offset, over the whole capture (D124)
 	flowDuration // from its first packet to its last, over the whole capture (D124)
 )
@@ -49,6 +54,9 @@ var flowColumns = []column{
 	flowBytes:    {title: "Bytes", width: 96, right: true},
 	flowFromA:    {title: "A→B", width: 80, right: true},
 	flowFromB:    {title: "B→A", width: 80, right: true},
+	flowResent:   {title: "Resent or out of order", width: 160, right: true},
+	flowZeroWin:  {title: "Zero windows", width: 104, right: true},
+	flowDupACK:   {title: "Duplicate ACKs", width: 116, right: true},
 	flowFirst:    {title: "First seen", width: 96, right: true},
 	flowDuration: {title: "Duration", width: 96, right: true},
 }
@@ -70,6 +78,9 @@ type Flows struct {
 
 	copied chan string // rows copied off the frame, for the clipboard
 
+	health   *flowHealth // the TCP health counts, as of healthAt
+	healthAt uint64      // the capture's Changes() when health was taken
+
 	flows []engine.Flow     // the capture's tables, as of this frame
 	eps   []engine.Endpoint //
 }
@@ -80,7 +91,73 @@ type flowOrder struct {
 	col    int
 	desc   bool
 	order  []uint32
-	keep   int // the row the cursor's flow moved to; −1 if it left
+	keep   int         // the row the cursor's flow moved to; −1 if it left
+	health *flowHealth // the health counts a health column was sorted by
+}
+
+// flowHealth is the capture's TCP health counts at one moment (D206, D171): facts nil until
+// indexing has ended; reliable is detect.HealthReliable, judged once per snapshot, not per cell.
+// Never changed once made, so an order or a copy off the frame can read it.
+type flowHealth struct {
+	facts    []engine.FlowFacts
+	reliable bool
+}
+
+// healthCol is whether col is one of the health columns.
+func healthCol(col int) bool { return col == flowResent || col == flowZeroWin || col == flowDupACK }
+
+// count is flow id's count in health column col, both ways summed, and whether either way
+// saturated at 65,535; ok is false where the cell is blank (not TCP, or before indexing has
+// ended) or "—" (the counts can't be trusted).
+func (h *flowHealth) count(f *engine.Flow, id engine.FlowID, col int) (n uint64, full, ok bool) {
+	if h == nil || h.facts == nil || !h.reliable || f.Proto != engine.ProtoTCP || int(id) >= len(h.facts) {
+		return 0, false, false
+	}
+	for _, d := range h.facts[id].Health {
+		v := d.Resent
+		switch col {
+		case flowZeroWin:
+			v = d.ZeroWindow
+		case flowDupACK:
+			v = d.DupACK
+		}
+		n += uint64(v)
+		full = full || v == math.MaxUint16
+	}
+	return n, full, true
+}
+
+// text is flow id's health cell: blank, "—", or the count with "+" when a way saturated.
+func (h *flowHealth) text(f *engine.Flow, id engine.FlowID, col int) string {
+	n, full, ok := h.count(f, id, col)
+	switch {
+	case ok && full:
+		return strconv.FormatUint(n, 10) + "+"
+	case ok:
+		return strconv.FormatUint(n, 10)
+	case h != nil && h.facts != nil && f.Proto == engine.ProtoTCP:
+		return "—"
+	}
+	return ""
+}
+
+// refreshHealth takes a new health snapshot when the capture has changed and its facts came or
+// went; the order is redone when it was sorted by a health column.
+func (p *Flows) refreshHealth() {
+	ch := p.s.capture.Changes()
+	if p.health != nil && ch == p.healthAt {
+		return
+	}
+	p.healthAt = ch
+	facts := p.s.capture.FlowFacts()
+	if p.health != nil && (facts == nil) == (p.health.facts == nil) && len(facts) == len(p.health.facts) {
+		return
+	}
+	h := &flowHealth{facts: facts, reliable: true}
+	if facts != nil {
+		h.reliable = detect.HealthReliable(p.s.capture)
+	}
+	p.health = h
 }
 
 // reset forgets the previous capture; an order or copy still being made lands in the old
@@ -104,6 +181,7 @@ func (p *Flows) layout(gtx layout.Context, th *Theme) {
 	default:
 	}
 	p.receive()
+	p.refreshHealth()
 	// Below room for the header, two rows and the footer, or the protocol and some of A, say so
 	// (#39).
 	size := gtx.Constraints.Max
@@ -116,7 +194,8 @@ func (p *Flows) layout(gtx layout.Context, th *Theme) {
 		hint(gtx, th, "Counting the window…")
 		return
 	}
-	if !p.sorting && (p.shown.totals != tot || p.shown.col != p.sortCol || p.shown.desc != p.desc) {
+	stale := healthCol(p.sortCol) && p.shown.health != p.health
+	if !p.sorting && (p.shown.totals != tot || p.shown.col != p.sortCol || p.shown.desc != p.desc || stale) {
 		p.sort(tot)
 		p.receive()
 	}
@@ -144,6 +223,9 @@ func (p *Flows) layout(gtx layout.Context, th *Theme) {
 	if p.sorting {
 		note += " · sorting…"
 	}
+	if p.health.facts != nil && !p.health.reliable {
+		note += " · TCP health not shown (—): many packets are out of time order or captured twice"
+	}
 	p.t.text.fitPaint(gtx, note, gtx.Dp(tablePad), size.Y-footH, size.X-2*gtx.Dp(tablePad), footH, false, th.TextMuted)
 }
 
@@ -168,6 +250,8 @@ func (p *Flows) cell(r, col int) string {
 		return strconv.FormatInt(fa.FromA.Packets, 10)
 	case flowFromB:
 		return strconv.FormatInt(fa.FromB.Packets, 10)
+	case flowResent, flowZeroWin, flowDupACK:
+		return p.health.text(&f, fa.Flow, col)
 	case flowFirst:
 		return formatOffset(fa.First)
 	case flowDuration:
@@ -196,9 +280,9 @@ func (p *Flows) sort(tot *windowTotals) {
 	if hasKeep {
 		keep = p.row(p.t.cursor).Flow
 	}
-	col, desc, flows, eps := p.sortCol, p.desc, p.flows, p.eps
+	col, desc, flows, eps, hl := p.sortCol, p.desc, p.flows, p.eps, p.health
 	job := func() flowOrder {
-		o := flowOrder{totals: tot, col: col, desc: desc, order: sortFlows(tot.flows, flows, eps, col, desc), keep: -1}
+		o := flowOrder{totals: tot, col: col, desc: desc, order: sortFlows(tot.flows, flows, eps, hl, col, desc), keep: -1, health: hl}
 		if hasKeep {
 			for r, i := range o.order {
 				if tot.flows[i].Flow == keep {
@@ -241,7 +325,7 @@ func (p *Flows) receive() {
 var protoRank = [4]uint64{engine.ProtoICMP: 0, engine.ProtoOther: 1, engine.ProtoTCP: 2, engine.ProtoUDP: 3}
 
 // sortFlows returns the indices of fa in column col's order, ties in flow ID order.
-func sortFlows(fa []engine.FlowActivity, flows []engine.Flow, eps []engine.Endpoint, col int, desc bool) []uint32 {
+func sortFlows(fa []engine.FlowActivity, flows []engine.Flow, eps []engine.Endpoint, hl *flowHealth, col int, desc bool) []uint32 {
 	key := make([]uint64, len(fa))
 	var rank []uint32
 	if col == flowA || col == flowB {
@@ -273,6 +357,8 @@ func sortFlows(fa []engine.FlowActivity, flows []engine.Flow, eps []engine.Endpo
 			key[i] = uint64(a.FromA.Packets)
 		case flowFromB:
 			key[i] = uint64(a.FromB.Packets)
+		case flowResent, flowZeroWin, flowDupACK:
+			key[i], _, _ = hl.count(f, a.Flow, col) // blank and "—" sort as 0
 		case flowFirst:
 			key[i] = uint64(a.First)
 		case flowDuration:
@@ -329,6 +415,9 @@ func (p *Flows) selectRange() {
 // copyRows puts the selected flows' rows, in the order shown, on the clipboard as tab-separated
 // text with a header; with no flow selected, the cursor's row. Exact numbers, for a spreadsheet.
 // Many rows take a while, so the text is made off the frame.
+// flowsCopyHeader is Copy's first line: the columns in table order.
+const flowsCopyHeader = "Protocol\tA\tB\tPackets\tBytes\tA→B packets\tB→A packets\tResent or out of order\tZero windows\tDuplicate ACKs\tFirst seen (s)\tDuration (s)\n"
+
 func (p *Flows) copyRows() {
 	o, flows, eps := p.shown, p.flows, p.eps
 	rows := []int{p.t.cursor}
@@ -340,16 +429,22 @@ func (p *Flows) copyRows() {
 			}
 		}
 	}
-	out, wake := p.copied, p.wake
+	out, wake, hl := p.copied, p.wake, p.health
 	go func() {
 		var b strings.Builder
-		b.WriteString("Protocol\tA\tB\tPackets\tBytes\tA→B packets\tB→A packets\tFirst seen (s)\tDuration (s)\n")
+		b.WriteString(flowsCopyHeader)
 		for _, r := range rows {
 			fa := o.totals.flows[o.order[r]]
 			f := flows[fa.Flow]
-			fmt.Fprintf(&b, "%s\t%s\t%s\t%d\t%d\t%d\t%d\t%.9f\t%.9f\n", protoName[f.Proto], addrPort(eps[f.A].Addr.String(), f.APort),
+			health := func(col int) string { // the cell, empty for "—"
+				if s := hl.text(&f, fa.Flow, col); s != "—" {
+					return s
+				}
+				return ""
+			}
+			fmt.Fprintf(&b, "%s\t%s\t%s\t%d\t%d\t%d\t%d\t%s\t%s\t%s\t%.9f\t%.9f\n", protoName[f.Proto], addrPort(eps[f.A].Addr.String(), f.APort),
 				addrPort(eps[f.B].Addr.String(), f.BPort), fa.Packets, fa.Bytes, fa.FromA.Packets, fa.FromB.Packets,
-				fa.First.Seconds(), (fa.Last - fa.First).Seconds())
+				health(flowResent), health(flowZeroWin), health(flowDupACK), fa.First.Seconds(), (fa.Last - fa.First).Seconds())
 		}
 		select {
 		case out <- b.String():

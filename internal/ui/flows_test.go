@@ -2,7 +2,10 @@ package ui
 
 import (
 	"cmp"
+	"fmt"
 	"image"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -11,7 +14,10 @@ import (
 	"gioui.org/f32"
 	"gioui.org/io/key"
 	"gioui.org/io/pointer"
+	"github.com/gopacket/gopacket/layers"
+	"github.com/gopacket/gopacket/pcapgo"
 
+	"github.com/GamehunterKaan/PulseMap/cmd/pmgen/cases"
 	"github.com/GamehunterKaan/PulseMap/internal/engine"
 )
 
@@ -77,6 +83,10 @@ func flowCompare(p *Flows, col int, a, b engine.FlowActivity) int {
 		return cmp.Compare(a.FromA.Packets, b.FromA.Packets)
 	case flowFromB:
 		return cmp.Compare(a.FromB.Packets, b.FromB.Packets)
+	case flowResent, flowZeroWin, flowDupACK:
+		na, _, _ := p.health.count(&fa, a.Flow, col)
+		nb, _, _ := p.health.count(&fb, b.Flow, col)
+		return cmp.Compare(na, nb)
 	case flowFirst:
 		return cmp.Compare(a.First, b.First)
 	case flowDuration:
@@ -172,7 +182,7 @@ func TestFlowsSort(t *testing.T) {
 // A click selects a flow, Ctrl+click adds or removes, Shift+click takes a range, a click on
 // empty space clears (D89(1)); the selected rows and their conversations are highlighted (D89(3)).
 func TestFlowsClickSelects(t *testing.T) {
-	h, p := openFlows(t, DarkPalette, image.Pt(1280, 900)) // the columns take 1,076 dp
+	h, p := openFlows(t, DarkPalette, image.Pt(2200, 900)) // wide enough for every column and space past them
 	h.click(rowAt(t, h, p, 1, flowA), 0)
 	f1 := uint32(p.row(1).Flow)
 	if h.v.sel.kind != selFlows || h.v.sel.count() != 1 || !h.v.sel.has(selFlows, f1) {
@@ -229,7 +239,7 @@ func TestFlowsKeyboard(t *testing.T) {
 		}
 	}
 	lines := strings.Split(strings.TrimSuffix(text, "\n"), "\n")
-	if len(lines) != 4 || lines[0] != "Protocol\tA\tB\tPackets\tBytes\tA→B packets\tB→A packets\tFirst seen (s)\tDuration (s)" || strings.Count(lines[1], "\t") != 8 || !strings.HasPrefix(lines[1], p.cell(3, flowProto)+"\t"+p.cell(3, flowA)+"\t") {
+	if len(lines) != 4 || lines[0]+"\n" != flowsCopyHeader || strings.Count(lines[1], "\t") != 11 || !strings.HasPrefix(lines[1], p.cell(3, flowProto)+"\t"+p.cell(3, flowA)+"\t") {
 		t.Fatalf("copied %q", text)
 	}
 	h.press(key.NamePageDown, 0)
@@ -347,7 +357,8 @@ func TestFlowsScrollSideways(t *testing.T) {
 			t.Fatalf("Shift+wheel stuck at %d of %d", p.t.left, p.t.colsW-p.t.viewW)
 		}
 		h.r.Queue(pointer.Event{Kind: pointer.Scroll, Source: pointer.Mouse, Position: mid, Modifiers: key.ModShift, Scroll: f32.Pt(120, 0)})
-		h.frame()
+		draw()
+		checkTexts(t, fmt.Sprintf("scrolled %d", p.t.left), texts) // columns cut at the left edge too
 	}
 	top := p.t.top
 	draw()
@@ -380,5 +391,116 @@ func TestFlowsScrollSideways(t *testing.T) {
 	draw()
 	if !header("Protocol") {
 		t.Fatal("back at the start, no Protocol header")
+	}
+}
+
+// caseFile writes pmgen's case family fam (seed 1) as a pcap in a temp folder.
+func caseFile(t *testing.T, fam string) string {
+	t.Helper()
+	cc, err := cases.Generate(fam, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), fam+".pcap")
+	fh, err := os.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer fh.Close()
+	w := pcapgo.NewWriterNanos(fh)
+	if err := w.WriteFileHeader(65535, layers.LinkTypeEthernet); err != nil {
+		t.Fatal(err)
+	}
+	if err := cc.Write(w); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+// The TCP-health columns (D206, D171): each TCP flow's counts over the whole capture, both ways
+// summed, blank for other protocols; a sort by one made before the counts came is redone when
+// they come; where the counts can't be trusted the TCP cells say "—" and the footer says why.
+func TestFlowsHealthColumns(t *testing.T) {
+	h := newHarness(t, DarkPalette, caseFile(t, "health"), image.Pt(2200, 900), 0.5)
+	h.v.dock.Show(PaneFlows)
+	h.frame()
+	h.frame()
+	p := h.v.panes[PaneFlows].(*Flows)
+	facts := h.v.capture.FlowFacts()
+	if facts == nil || !p.health.reliable {
+		t.Fatalf("health case: facts %v, reliable %v", facts != nil, p.health.reliable)
+	}
+	cols := []int{flowResent, flowZeroWin, flowDupACK}
+	some := [3]bool{}
+	for r := range p.shown.order {
+		fa := p.row(r)
+		f := p.flows[fa.Flow]
+		for i, col := range cols {
+			want := ""
+			if f.Proto == engine.ProtoTCP {
+				var n int
+				for _, d := range facts[fa.Flow].Health {
+					n += int([]uint16{d.Resent, d.ZeroWindow, d.DupACK}[i])
+				}
+				want = strconv.Itoa(n)
+				some[i] = some[i] || n > 0
+			}
+			if got := p.cell(r, col); got != want {
+				t.Fatalf("row %d (%s) %s: %q, want %q", r, protoName[f.Proto], flowColumns[col].title, got, want)
+			}
+		}
+	}
+	if some != [3]bool{true, true, true} {
+		t.Fatalf("the health case shows no count in some column: %v", some)
+	}
+
+	// Sorted by Resent before the counts came, then they come: the order is redone.
+	real := p.health
+	p.health, p.healthAt = &flowHealth{reliable: true}, h.v.capture.Changes()
+	p.sortBy(flowResent)
+	h.frame()
+	if p.shown.col != flowResent || p.shown.health == real {
+		t.Fatalf("sorted by %d with the real counts before they came", p.shown.col)
+	}
+	p.health, p.healthAt = nil, 0
+	h.frame()
+	h.frame()
+	checkOrder(t, p, flowResent, true)
+	if n, _, _ := p.health.count(&p.flows[p.row(0).Flow], p.row(0).Flow, flowResent); n == 0 {
+		t.Fatal("sorted by Resent, the first row has none")
+	}
+
+	// Out of time order: the counts can't be trusted.
+	h = newHarness(t, DarkPalette, caseFile(t, "context.out-of-order"), image.Pt(2200, 900), 0.5)
+	h.v.dock.Show(PaneFlows)
+	var texts []shownText
+	textLog = &texts
+	t.Cleanup(func() { textLog = nil })
+	h.frame()
+	texts = texts[:0]
+	h.frame()
+	p = h.v.panes[PaneFlows].(*Flows)
+	if p.health.reliable {
+		t.Fatal("the out-of-order case's health counts were judged reliable")
+	}
+	tcp := 0
+	for r := range p.shown.order {
+		want := ""
+		if p.flows[p.row(r).Flow].Proto == engine.ProtoTCP {
+			want = "—"
+			tcp++
+		}
+		for _, col := range cols {
+			if got := p.cell(r, col); got != want {
+				t.Fatalf("row %d %s: %q, want %q", r, flowColumns[col].title, got, want)
+			}
+		}
+	}
+	note := false
+	for _, x := range texts {
+		note = note || strings.Contains(x.whole, "TCP health not shown (—)")
+	}
+	if tcp == 0 || !note {
+		t.Fatalf("%d TCP rows; footer says why: %v", tcp, note)
 	}
 }

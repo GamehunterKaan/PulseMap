@@ -678,7 +678,12 @@ dir       = "src" | "dst"
   - The table scrolls sideways when its columns are wider than the pane (D206): Shift+wheel and a
     horizontal scroll bar; the header scrolls with the cells. In M3 the TCP-health columns
     (resent, zero window, duplicate ACKs, both ways summed, over the whole capture) come right
-    after B→A, before first seen and duration (#40).
+    after B→A, before first seen and duration (#40). A column partly in view shortens its text to
+    the part shown. The health headers are the kinds' titles ("Resent or out of order", "Zero
+    windows", "Duplicate ACKs"); a cell is blank for other protocols and until indexing has ended,
+    shows "+" when a way's count saturated at 65,535, and says "—" when the counts can't be
+    trusted (many packets out of time order or captured twice), which the footer explains; "—"
+    sorts as 0 and copies empty (D171). Copy writes the columns in table order.
   - Cell text is drawn from glyphs shaped once per character and kept (no kerning), one path per
     cell: shaping each new string made paging cost 6–16 ms of CPU (S21).
 - **Rendering:** draw each style as one batched path per frame. Spike S2: per-shape drawing ran at

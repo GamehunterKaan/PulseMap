@@ -1550,3 +1550,16 @@ with the cells); the health columns go right after B→A, so they show without s
 default size. Narrowing A and B alone can't fit (they would be about 55 dp, an IPv4 address and
 port needs about 150), and choosing columns is left for later. *The price:* first seen and
 duration need a sideways scroll at the default size; one more scroll bar to draw and test.
+
+**D171. The Flows health columns' cells (track C, the session, 2026-12-17).** D206 placed three
+TCP-health columns after B→A. *Decision:* (1) Their headers are the kinds' titles, "Resent or out
+of order", "Zero windows" and "Duplicate ACKs" (D191(3): named for what they count). (2) A cell
+is the flow's count over the whole capture, both ways summed, with "+" when a way saturated at
+65,535; blank for other protocols and until indexing has ended. (3) When detect.HealthReliable is
+false, TCP cells say "—" and the footer says why; they sort as 0, and Copy leaves them empty. (4)
+The counts and that judgement are taken once when the capture changes, not per cell; an order by
+a health column made before them is redone when they come. (5) Copy writes the three columns in
+table order. *Measured:* the columns before them end at 924 dp and the default Flows pane at
+1280 px shows 950, so they start out of view; D206's "show without scrolling at the default size"
+would need A and B at about 73 dp each with these headers (about 140 with 80 dp headers), so it
+doesn't hold: raised with the main session.

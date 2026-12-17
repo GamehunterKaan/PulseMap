@@ -459,7 +459,7 @@ func (c *cellText) paint(gtx layout.Context, s string, x, y, w, h int, right boo
 // rowAt is the row under p, as last drawn; −1 over the header or a scroll bar, below the last
 // row or right of the last column.
 func (t *table) rowAt(p image.Point) int {
-	if t.rh == 0 || p.Y < t.hh || p.X < 0 || p.X >= t.colsW-t.left || p.In(t.track) || p.In(t.htrack) {
+	if t.rh == 0 || p.Y < t.hh || p.X < 0 || p.X >= t.colsW-t.left || p.X >= t.viewW || p.In(t.track) || p.In(t.htrack) {
 		return -1
 	}
 	if r := t.top + (p.Y-t.hh)/t.rh; r < t.n {
