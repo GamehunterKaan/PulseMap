@@ -188,6 +188,18 @@ func TestHealth(t *testing.T) {
 			t.Errorf("SYNs %d, want 2", s.ff.Dir[0].SYNs)
 		}
 	})
+	t.Run("a SYN sent again is resent", func(t *testing.T) {
+		var s flowSim
+		s.send(0, seg(100, 0, S, 65535, 0))
+		s.sendAt(0, seg(100, 0, S, 65535, 0), 3*time.Second)
+		s.sendAt(0, seg(100, 0, S, 65535, 0), 6*time.Second)
+		s.send(1, seg(500, 101, S|A, 65535, 0))
+		s.sendAt(1, seg(500, 101, S|A, 65535, 0), time.Second)
+		s.send(0, seg(101, 501, A, 65535, 0))
+		if got := [2]uint16{s.ff.Health[0].Resent, s.ff.Health[1].Resent}; got != [2]uint16{2, 1} {
+			t.Errorf("resent %v, want [2 1]", got)
+		}
+	})
 	t.Run("repeats", func(t *testing.T) {
 		var s flowSim
 		handshake(&s)

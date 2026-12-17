@@ -272,7 +272,9 @@ func observe(ff *FlowFacts, st *flowState, d *decoded, dir int, ts int64) (repea
 
 	// Health (H1, H3).
 	other := &st[1-dir]
-	if f&(tcpSYN|tcpACK) == tcpSYN { // a new connection on a reused tuple starts afresh
+	// A new connection on a reused tuple starts afresh; a SYN sent again with the same ISN, before
+	// any data, is resent (M3-S2).
+	if f&(tcpSYN|tcpACK) == tcpSYN && (me.bits&stHigh == 0 || d.seq+1 != me.high) {
 		me.bits &^= stHigh | stAck
 		other.bits &^= stHigh | stAck
 	}
