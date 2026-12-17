@@ -754,7 +754,7 @@ the window is the whole capture it grows with indexing.
 *The price:* the zoom keys follow focus, so with the Timeline focused they no longer zoom the
 Graph; the Graph's drawn set changes once per page while playing zoomed in.
 
-**D110. The Flows table draws its cells from cached glyphs (track C, provisional (advisor), 2026-12-16).**
+**D110. The Flows table draws its cells from cached glyphs (track C, provisional (advisor); confirmed in D147, 2026-12-16).**
 Spike S21 showed that a table paging to new text every frame misses the frame bar at any number
 of rows, so D89(6)'s busiest-10,000 fallback would save nothing; this decides how the table copes.
 *Decision:* (a) cell text is drawn from glyphs shaped once per character and kept (per shaper and
@@ -779,38 +779,38 @@ read back, paging is 9.7–10.2 ms median, worst 13.0 ms (docs/test-results.md).
 Cells lose kerning (none found on the table's text). Exceeding SPEC's 16.7 ms is the product
 owner's to accept: for the next review round.
 
-**D100. A reopened pane takes its default side and share (track B, provisional, 2026-12-16).** When "Show <pane>" reopens a pane and none of
+**D100. A reopened pane takes its default side and share (track B, provisional; confirmed in D147, 2026-12-16).** When "Show <pane>" reopens a pane and none of
 its default stack-mates is open, it goes to the side of the layout its default stack sits on, at that stack's default share,
 instead of always splitting the focused stack. Amends D40. Why: with D121's layout, reopening the Timeline or Details put it in
 the wrong place.
 
-**D101. The Timeline takes a quarter of the height by default (track B, provisional, 2026-12-16).** D121 placed it along the bottom without a
+**D101. The Timeline takes a quarter of the height by default (track B, provisional; confirmed in D147, 2026-12-16).** D121 placed it along the bottom without a
 share; 0.25 shows the histogram and overview strip at 800 px without crowding the Graph.
 
-**D102. Command-line misuse exits with code 2 (track B, provisional, 2026-12-16).** `--at` or `--filter` without a capture, two captures, or an
+**D102. Command-line misuse exits with code 2 (track B, provisional; confirmed in D147, 2026-12-16).** `--at` or `--filter` without a capture, two captures, or an
 unknown flag print a message to stderr and exit 2, before any window opens. A bad `--at` value or filter with a capture does not
 exit: the window opens and says what was wrong (D120, D123).
 
-**D103. Escape's order (track B, provisional, 2026-12-16).** Escape first leaves the filter field, then cancels a dock drag, then clears the
+**D103. Escape's order (track B, provisional; confirmed in D147, 2026-12-16).** Escape first leaves the filter field, then cancels a dock drag, then clears the
 selection; one press does one of these.
 
-**D104. A newly opened capture starts unfiltered (track B, provisional, 2026-12-16).** Opening another capture clears the filter and the field;
+**D104. A newly opened capture starts unfiltered (track B, provisional; confirmed in D147, 2026-12-16).** Opening another capture clears the filter and the field;
 the field's history is kept.
 
-**D105. The keyboard zoom step (track B, provisional, 2026-12-16).** Ctrl+= and Ctrl+− on the Timeline zoom by 1.25² about the window's middle,
+**D105. The keyboard zoom step (track B, provisional; confirmed in D147, 2026-12-16).** Ctrl+= and Ctrl+− on the Timeline zoom by 1.25² about the window's middle,
 the same as two wheel notches. Ctrl+0 shows the whole capture.
 
-**D106. Ctrl+0 and "Fit to view" act on the focused pane (track B, provisional, 2026-12-16).** Extends D125(3) from zoom in and out to the
+**D106. Ctrl+0 and "Fit to view" act on the focused pane (track B, provisional; confirmed in D147, 2026-12-16).** Extends D125(3) from zoom in and out to the
 whole-view command: "Show whole capture (Timeline)" and the Graph's "Fit to view" are each focus-scoped, so the keys never act on
 a pane that doesn't have focus.
 
-**D107. Details shows the window's traffic only, and no highlights (track B, provisional, 2026-12-16).** Details
+**D107. Details shows the window's traffic only, and no highlights (track B, provisional; confirmed in D147, 2026-12-16).** Details
 gives each item's traffic in the window and filter, not also its whole-capture totals (P2 asked
 for both; a second count of the whole capture would double the shared scan while zoomed). Its
 items aren't drawn in the selection's two strengths, since everything it lists is the selection
 or carries it; a click on an empty line in Details doesn't clear the selection.
 
-**D108. Filter to selection is exact, at 8 terms a flow (track B, provisional, 2026-12-16).** A flow is written
+**D108. Filter to selection is exact, at 8 terms a flow (track B, provisional; confirmed in D147, 2026-12-16).** A flow is written
 as each end's address and port in both directions, so the filter matches that flow alone; a
 shorter `host A and host B and tcp port X and tcp port Y` (4 terms) would also match the flow with
 the ports swapped. *The price:* at most 4 flows fit D38's 32 terms. The reason it can't is shown
@@ -829,7 +829,7 @@ below, with ↑ ↓ packet counts; 500 lanes at most, scrolled.
 *The price:* the Matrix shows 27 of net-medium's 501 endpoints, and uses about 40 % of the main
 stack's width; under the default scale quiet lanes shrink to 1 px ticks; one more setting.
 
-**D90. A filtered view's first answers don't wait for its flow set (track A, provisional,
+**D90. A filtered view's first answers don't wait for its flow set (track A, provisional; confirmed in D147,
 2026-12-16).** *Decision:* the filtered view's pass evaluates the filter for new flows on its own
 goroutine, in steps and without the index's lock; queries mask by the flows evaluated so far, so
 neither the first query nor indexing waits (#10). A flow not yet evaluated matches nothing: until
@@ -840,7 +840,7 @@ flow cap (D38), panes show partial counts that grow; the filter bar shows the pa
 indexing.
 
 **D91. Export checks for a change during its pass by size and modification time (track A,
-provisional, 2026-12-16).** The untrusted-input review's finding 4 (#18). *Decision:* after the
+provisional; changed in D147(4), 2026-12-16).** The untrusted-input review's finding 4 (#18). *Decision:* after the
 copy, `Export` stats the capture again and refuses the export ("changed while it was exported") if
 its size or modification time moved since the key check (a32e7da). *What it misses:* a write that keeps
 the size and leaves or restores the modification time, such as an in-place edit by a program that
@@ -880,7 +880,7 @@ that /24 and every unfold splits a node into two or more (track A, 87cc9f7). The
 function in `internal/ui/fold.go` (track A, 87cc9f7); track C wires it into the Graph. No engine change.
 *The price:* the largest UI item in M2; a /8 node of public addresses is a truthful but weak name.
 
-**D113. How a folded subnet opens by hand (track C, provisional, 2026-12-16).**
+**D113. How a folded subnet opens by hand (track C, provisional; confirmed in D147, 2026-12-16).**
 D142 decided that a folded node opens by double-click or "Unfold", the quietest others folding to
 stay within 500. *Decision:* (1) the user's opened subnets are kept by prefix, in the order
 opened, through zooms, filters and recounts while the count still folds them; each is open with
@@ -895,7 +895,7 @@ folded: the working behaviour until the product owner decides (main session, 202
 they work from the command list and, with D141, from the menu. *The price:* a spiral of a /24's
 endpoints can overlap its neighbours until zoomed in; an opened subnet stays open until folded.
 
-**D111. How the Graph lays out and draws folding (track C, provisional (advisor), 2026-12-16).**
+**D111. How the Graph lays out and draws folding (track C, provisional (advisor); confirmed in D147, 2026-12-16).**
 D140 lets the zoom fold and unfold at every notch; laying out each folding afresh would move every
 node as the zoom changed, against D84(4). *Decision:* (1) one folding is laid out per count, the
 one for D44's 500 nodes; a coarser folding draws each node at the centre of the laid-out nodes it
@@ -912,25 +912,25 @@ subnet on net-large takes at most 5.4 ms of CPU a frame, #22). *The price:* a fo
 parts interleave can sit close together and draw small; laying out each folding afresh is the
 fallback if the hand check finds that common.
 
-**D109. No export or hand-off while indexing (track B, provisional, 2026-12-16).** An unzoomed window is the span indexed so far, so an export during indexing would cut off; the commands are absent and Details' "Open in Wireshark" says to wait. *The price:* nothing can be exported from a capture still indexing.
+**D109. No export or hand-off while indexing (track B, provisional; confirmed in D147, 2026-12-16).** An unzoomed window is the span indexed so far, so an export during indexing would cut off; the commands are absent and Details' "Open in Wireshark" says to wait. *The price:* nothing can be exported from a capture still indexing.
 
-**D130. Export's commands (track B, provisional, 2026-12-16).** "Export shown packets…" and "Export selected packets…", one available at a time; "Open in Wireshark" as a command and as Details' last line; "Cancel export".
+**D130. Export's commands (track B, provisional; confirmed in D147, 2026-12-16).** "Export shown packets…" and "Export selected packets…", one available at a time; "Open in Wireshark" as a command and as Details' last line; "Cancel export".
 
-**D131. Export's result in the bar (track B, provisional, 2026-12-16).** The result shows in the bar for eight seconds in place of the capture's status.
+**D131. Export's result in the bar (track B, provisional; changed in D147(6), 2026-12-16).** The result shows in the bar for eight seconds in place of the capture's status.
 
-**D132. Hand-off files' names and deletion (track B, provisional, 2026-12-16).** Hand-off files are named `pulsemap-handoff-<stem>-<random>.<ext>` (changed by the untrusted-input review, #18: a cleaned stem of at most 80 characters, the extension of the format read, and `os.CreateTemp`'s random part, so a new one never lands on a file Wireshark holds or another PulseMap's). At exit only files whose Wireshark has exited are deleted (Wireshark may not have opened the others yet); the next start deletes the rest it can, only its own names, a minute old, and nothing through a link or junction. Refines D122(4).
+**D132. Hand-off files' names and deletion (track B, provisional; confirmed in D147, 2026-12-16).** Hand-off files are named `pulsemap-handoff-<stem>-<random>.<ext>` (changed by the untrusted-input review, #18: a cleaned stem of at most 80 characters, the extension of the format read, and `os.CreateTemp`'s random part, so a new one never lands on a file Wireshark holds or another PulseMap's). At exit only files whose Wireshark has exited are deleted (Wireshark may not have opened the others yet); the next start deletes the rest it can, only its own names, a minute old, and nothing through a link or junction. Refines D122(4).
 
-**D133. An export writes what was shown when it started (track B, provisional, 2026-12-16).** A filter or selection changed meanwhile doesn't change it; the old filter's view is released when it ends.
+**D133. An export writes what was shown when it started (track B, provisional; confirmed in D147, 2026-12-16).** A filter or selection changed meanwhile doesn't change it; the old filter's view is released when it ends.
 
-**D134. Wireshark is found with syscall's registry calls (track B, provisional, 2026-12-16).** No new module (D13, D22).
+**D134. Wireshark is found with syscall's registry calls (track B, provisional; confirmed in D147, 2026-12-16).** No new module (D13, D22).
 
-**D135. Filter text not yet applied says so (track B, provisional, 2026-12-16).** From the product owner's export hand check: `udp` sat in the field unapplied while Details said "Filter none", and the export was unfiltered. A text that parses but isn't the filter in effect shows "Enter to apply" (an emptied field "Enter to clear") muted inside the field, with the plain border instead of the applied one, caret or not. Enter still applies; nothing applies on its own. *The price:* the hint narrows the field while it shows.
+**D135. Filter text not yet applied says so (track B, provisional; confirmed in D147, 2026-12-16).** From the product owner's export hand check: `udp` sat in the field unapplied while Details said "Filter none", and the export was unfiltered. A text that parses but isn't the filter in effect shows "Enter to apply" (an emptied field "Enter to clear") muted inside the field, with the plain border instead of the applied one, caret or not. Enter still applies; nothing applies on its own. *The price:* the hint narrows the field while it shows.
 
-**D136. The menu's entries and Copy (track B, provisional, 2026-12-16).** Commands take no argument, so a menu acts on the selection: a command marked as acting on it is listed when available, the pane's own first (Unfold, Fold), then the window's (Filter to selection, Exclude from filter, Export selected packets…, Open in Wireshark). Copy is the one entry not in the command list: it copies the right-clicked item's text (an address, a conversation's two, a flow's protocol and ends), which the command list has no item to name; the panes' own Copy commands stay there. Shift+F10 is a command, "Open menu". *The price:* D141(2)'s "every entry is also in the command list" holds for all but Copy.
+**D136. The menu's entries and Copy (track B, provisional; confirmed in D147, 2026-12-16).** Commands take no argument, so a menu acts on the selection: a command marked as acting on it is listed when available, the pane's own first (Unfold, Fold), then the window's (Filter to selection, Exclude from filter, Export selected packets…, Open in Wireshark). Copy is the one entry not in the command list: it copies the right-clicked item's text (an address, a conversation's two, a flow's protocol and ends), which the command list has no item to name; the panes' own Copy commands stay there. Shift+F10 is a command, "Open menu". *The price:* D141(2)'s "every entry is also in the command list" holds for all but Copy.
 
-**D137. Exclude from filter builds on the filter applied (track B, provisional, 2026-12-16).** It writes `(<filter in effect>) and not (<selection>)`, the selection as Filter to selection writes it, so exactly its packets leave; text pending in the field is ignored (D135). Past 32 terms together it leaves the filter and says "with the filter it needs more than 32 terms" (the engine doesn't count a filter's terms for us). *The price:* repeated exclusions nest parentheses and use up terms.
+**D137. Exclude from filter builds on the filter applied (track B, provisional; confirmed in D147, 2026-12-16).** It writes `(<filter in effect>) and not (<selection>)`, the selection as Filter to selection writes it, so exactly its packets leave; text pending in the field is ignored (D135). Past 32 terms together it leaves the filter and says "with the filter it needs more than 32 terms" (the engine doesn't count a filter's terms for us). *The price:* repeated exclusions nest parentheses and use up terms.
 
-**D138. The Menu key through a window subclass (track B, provisional, 2026-12-16).** Gio 0.10 drops VK_APPS, so PulseMap subclasses its window procedure and takes WM_CONTEXTMENU with lParam −1 (the keyboard's form), handing every other message to Gio unchanged; Shift+F10 arrives through Gio as F10 with Shift. *The price:* a Windows-only hook beside Gio, checked by hand, until Gio maps the key.
+**D138. The Menu key through a window subclass (track B, provisional; confirmed in D147, 2026-12-16).** Gio 0.10 drops VK_APPS, so PulseMap subclasses its window procedure and takes WM_CONTEXTMENU with lParam −1 (the keyboard's form), handing every other message to Gio unchanged; Shift+F10 arrives through Gio as F10 with Shift. *The price:* a Windows-only hook beside Gio, checked by hand, until Gio maps the key.
 
 **D141. Right-click menus (the product owner, 2026-12-16).**
 Round M2-7, asked for by the product owner ("add right click options to pretty much everything
@@ -987,4 +987,27 @@ on the playhead; a pulse leaving near the last packet is mid-edge when the playh
 *Decision:* when playback reaches the capture's end, pulses in flight finish their trip and then
 the edges go quiet; nothing new leaves. A pause anywhere else still freezes them with the playhead.
 *The price:* for one crossing time after the end, the Graph moves while the playhead does not.
+
+**D147. M2's provisional decisions reviewed (the product owner, 2026-12-17).**
+Round M2-10: 28 items, the 24 provisional entries and four notes from the untrusted-input review
+(#18); prepared by the advisor (PulseMap-notes\M2-review-round.md). *Decision:*
+(1) D113 confirmed. (2) D110 confirmed: Flows paging measures 9.7–10.2 ms median, worst 13.0 ms on
+the Intel UHD without readback (592418b); a much larger Flows pane may drop a frame while paging
+fast, accepted. (3) D90 confirmed, amending D67's "exact while it runs".
+(4) **D91 changed:** on Windows, an export opens the capture without write sharing for its pass,
+so no other program can write it meanwhile; an export is refused while another program holds the
+capture open for writing, with a message saying so. The size-and-time check stays (it is what other
+systems get). D91 overstated this option's cost: a capture that grew since it was opened is
+already refused before the pass.
+(5) **New command, "Export without decryption secrets":** the same export with pcapng
+decryption-secrets blocks left out; D122(2)'s export, which copies them, stays as it is. In M2.
+(6) **D131 changed:** an export's result, and the "includes decryption secrets" warning, stays in
+the bar at least eight seconds and until the next key press or click in the window.
+(7) Wireshark is still looked for on PATH last (D122(5) stands).
+(8) **Wireshark starts in its own folder**, not PulseMap's working folder.
+(9–28) D100–D109, D111, D130, D132–D138 confirmed as built, and the note that a killed export
+leaves its temporary file beside the target. D144's same-day amendment (byte-by-byte IPv6 steps)
+was put to the product owner and stands.
+*The price:* (4) a Windows-only open beside Go's own; (5) one more command and its tests; the file
+it writes can't be decrypted by Wireshark.
 
