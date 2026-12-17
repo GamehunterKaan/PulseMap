@@ -868,7 +868,7 @@ C (the Findings window) and B (M4, in parallel).
 
 ### M4: v1.0 release
 Logs and crash dialog, opt-in update check, MSI and winget, release workflow on a version tag,
-arm64, README, a long fuzz run, a manual visual pass. If time allows, cheaper Graph drawing past 500
+arm64, README, a logo and app icon (#37), a long fuzz run, a manual visual pass. If time allows, cheaper Graph drawing past 500
 endpoints (#6, D86).
 
 ### Later
