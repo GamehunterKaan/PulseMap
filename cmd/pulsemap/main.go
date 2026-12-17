@@ -71,6 +71,7 @@ func main() {
 	v := ui.NewView(ui.NewTheme(ui.DarkPalette))
 	if dir, err := ui.ConfigDir(); err == nil {
 		v.UseConfigDir(dir)
+		v.UseUpdates(dir, version) // update.json beside settings.json (D199, D210)
 	} else {
 		log.Println("pulsemap: no settings folder, the layout won't be saved:", err)
 	}

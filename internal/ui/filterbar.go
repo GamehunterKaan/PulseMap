@@ -240,7 +240,7 @@ func (f *filterBar) Layout(gtx layout.Context, th *Theme, v *View) layout.Dimens
 		m := op.Record(gtx.Ops)
 		d := l.Layout(gtx)
 		c := m.Stop()
-		mark = d.Size.X + gtx.Dp(4)
+		mark = d.Size.X + gtx.Dp(12) // a gap between the text and the hint
 		off := op.Offset(image.Pt(w-pad-d.Size.X, (h-d.Size.Y)/2)).Push(gtx.Ops)
 		c.Add(gtx.Ops)
 		off.Pop()

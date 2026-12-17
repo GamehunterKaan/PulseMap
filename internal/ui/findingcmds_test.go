@@ -51,6 +51,9 @@ func TestFilterToFinding(t *testing.T) {
 	if h.v.filter == nil || h.v.filter.String() != want || h.v.filterBar.editor.Text() != want {
 		t.Fatalf("filter %v, field %q, want %q", h.v.filter, h.v.filterBar.editor.Text(), want)
 	}
+	if a, b := h.v.filterBar.editor.Selection(); a != 0 || b != 0 {
+		t.Fatalf("the caret at %d-%d: the field doesn't show the filter from its start", a, b)
+	}
 	ofKind := map[engine.FlowID]bool{}
 	list, _, _ := h.v.capture.Findings()
 	for _, g := range list {

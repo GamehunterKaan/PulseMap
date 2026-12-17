@@ -28,6 +28,8 @@ type command struct {
 	// onSelection: it acts on the selection, so right-click menus list it when available (D141).
 	onSelection bool
 	pane        PaneKind // the pane whose command it is; "" for the window's
+	// ticked: a setting it turns on and off, shown as a box in the command list; nil for none.
+	ticked func() bool
 }
 
 func (c *command) available() bool { return c.ok == nil || c.ok() }
@@ -55,6 +57,7 @@ func (v *View) buildCommands() []command {
 		{title: "Clear selection", keys: []key.Filter{{Name: key.NameEscape}}, run: v.clearSelection, ok: func() bool { return v.sel.count() > 0 && !v.dockUI.drag.pressed }},
 	}
 	cmds = append(cmds, v.exportCommands()...)
+	cmds = append(cmds, v.updateCommands()...)
 	// The panes' own: the arrows belong to the focused pane (D69).
 	cmds = append(cmds, v.paneCommands()...)
 	for _, k := range paneKinds {
@@ -366,6 +369,17 @@ func (p *palette) row(gtx layout.Context, th *Theme, v *View, i, h int) layout.D
 					l := material.Label(th.M, unit.Sp(13), c.title)
 					l.Color = th.Text
 					return layout.W.Layout(gtx, l.Layout)
+				}),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					if c.ticked == nil {
+						return layout.Dimensions{}
+					}
+					m, d := markBoxOff, gtx.Dp(menuMarkDp)
+					if c.ticked() {
+						m = markBoxOn
+					}
+					drawMark(gtx, image.Rect(0, (h-d)/2, d, (h+d)/2), m, th.Text, th.TextMuted)
+					return layout.Dimensions{Size: image.Pt(d, h)}
 				}),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					if len(c.keys) == 0 {

@@ -41,7 +41,11 @@ func init() {
 			front:    func() { v.dock.Show(PaneFindings); v.focus = PaneFindings },
 			settings: func() { v.dock.Show(PaneSettings); v.focus = PaneSettings },
 			// Through the filter field, as if typed and Enter pressed: its text and history agree.
-			filterTo: func(expr string) { v.filterBar.setText(expr); v.applyFilter() },
+			filterTo: func(expr string) {
+				v.filterBar.setText(expr)
+				v.filterBar.editor.SetCaret(0, 0) // shown from its start, "finding …", as it isn't being typed
+				v.applyFilter()
+			},
 			// The window's, as a menu's Copy: written whether or not the pane is in front.
 			toClipboard: func(s string) { v.toClipboard = &s },
 			cached:      func() bool { return v.cache != nil && !v.cacheFault }}

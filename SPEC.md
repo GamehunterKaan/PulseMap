@@ -884,6 +884,11 @@ by hand (D172).
   `internal/update` built in the default browser, and [Dismiss], which hides it until a newer
   version appears: `update.json` keeps the dismissed version, and the check offers nothing up to
   it. The strip pushes the panes down by its height; every pane keeps its place.
+  It sits under the toolbar, 36 dp, its words left and its buttons right, a focus ring on a
+  button reached by Tab. The check starts off the frame after the window's first frame, once a
+  launch (or when the command turns it on); its error goes to the log only. Open release page
+  opens only a `https://github.com/GamehunterKaan/PulseMap/releases/tag/v<numbers>` link,
+  through ShellExecute. The command list shows the command's state as a box.
 - **Uninstall:** the MSI removes the program; settings stay.
 
 ## 12. Platforms and build (D5)

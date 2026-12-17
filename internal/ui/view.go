@@ -116,6 +116,7 @@ type View struct {
 	focus     PaneKind // the pane with keyboard focus (D69); see focused
 	bar       bar
 	filterBar filterBar
+	upd       updateStrip // the update question and notice (D210)
 
 	// The command line's --at and --filter, for the first capture (startflags.go).
 	pendingAt     *atTime
@@ -431,6 +432,7 @@ func (v *View) Frame(gtx layout.Context) layout.Dimensions {
 	event.Op(gtx.Ops, &v.pointer)
 
 	barH := v.bar.Layout(gtx, v.th, v)
+	barH += v.updateFrame(gtx, barH) // under the toolbar, pushing the panes down (D210(4))
 	v.barH = barH
 	off := op.Offset(image.Pt(0, barH)).Push(gtx.Ops)
 	dg := gtx
@@ -507,6 +509,7 @@ func hint(gtx layout.Context, th *Theme, s string) {
 // Close stops the panes and releases the capture.
 func (v *View) Close() {
 	v.stopDetect()
+	v.stopUpdateCheck()
 	stopped := v.stopExportAtExit()
 	v.handoffs.cleanAtExit()
 	for _, k := range paneKinds {

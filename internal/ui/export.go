@@ -16,6 +16,7 @@ import (
 	"unicode"
 
 	"github.com/GamehunterKaan/PulseMap/internal/engine"
+	updates "github.com/GamehunterKaan/PulseMap/internal/update"
 )
 
 // Export and the hand-off to Wireshark (D122): "Export" writes the packets PulseMap shows
@@ -65,6 +66,11 @@ type exportHooks struct {
 	findWireshark  func() (string, []string)
 	startWireshark func(exe, file string) (wait func() error, err error)
 	handoffDir     string
+	// The update check's (D210): the check, opening a release page, and the dismissed version.
+	checkUpdate     func(ctx context.Context, dir, version string) (updates.Release, bool, error)
+	openURL         func(url string) error
+	dismissedUpdate func(dir string) string
+	dismissUpdate   func(dir, version string) error
 }
 
 func defaultExportHooks() exportHooks {
@@ -79,7 +85,11 @@ func defaultExportHooks() exportHooks {
 			}
 			return cmd.Wait, nil
 		},
-		handoffDir: handoffDir(),
+		handoffDir:      handoffDir(),
+		checkUpdate:     updates.Check,
+		openURL:         openURL,
+		dismissedUpdate: dismissedUpdate,
+		dismissUpdate:   dismissUpdate,
 	}
 }
 
