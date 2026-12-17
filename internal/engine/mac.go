@@ -194,15 +194,23 @@ func (m *macBuild) observe(d *decoded, frame uint64, ts int64) {
 					if len(m.pairs) < maxPairs {
 						m.pairs[pk] = struct{}{}
 						s.Targets = min(s.Targets+1, maxTargets)
-						// A sliding 60 s over first asks; their count is bounded by maxPairs.
+						// A 60 s window over first asks, ending at the latest stamp seen; the times kept are
+						// bounded by maxPairs. One stamped earlier counts at the latest, so the times stay
+						// in order, unless it falls before the window: reordering can only undercount.
 						w := m.newAt[i]
-						n := 0
-						for n < len(w) && w[n] <= ts-int64(newTargetsWindow) {
-							n++
+						at := ts
+						if len(w) > 0 {
+							at = max(at, w[len(w)-1])
 						}
-						w = append(w[n:], ts)
-						m.newAt[i] = w
-						s.PeakNewTargets = min(max(s.PeakNewTargets, uint32(len(w))), s.Targets)
+						if ts > at-int64(newTargetsWindow) {
+							n := 0
+							for n < len(w) && w[n] <= at-int64(newTargetsWindow) {
+								n++
+							}
+							w = append(w[n:], at)
+							m.newAt[i] = w
+							s.PeakNewTargets = min(max(s.PeakNewTargets, uint32(len(w))), s.Targets)
+						}
 					} else {
 						m.t.TargetsCapped = true
 					}
@@ -318,7 +326,7 @@ func (x *index) macFramesIn(frames []uint64, w Window) []uint64 {
 const (
 	macEntryMeta   = 2 + 17 + 4 + 4 + 1  // VLAN, address, endpoint, MoreMACs, bindings
 	macBindingMeta = 6 + 1 + 16 + 12 + 1 // MAC, ND, first and last, counts, frames
-	macSenderMeta  = 2 + 6 + 16 + 12 + 1 // VLAN, MAC, first and last, counts, frames
+	macSenderMeta  = 2 + 6 + 16 + 16 + 1 // VLAN, MAC, first and last, counts and the two peaks, frames
 	macFrameMeta   = 16                  // frame number and time
 	macTableMeta   = 8 + 3 + 4 + 4       // Untracked, the three flags, the two row counts
 	macTableBound  = macTableMeta + maxMACEntries*(macEntryMeta+maxBindings*macBindingMeta) + maxMACSenders*macSenderMeta + maxTableFrms*macFrameMeta

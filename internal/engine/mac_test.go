@@ -327,6 +327,8 @@ func TestMACNewTargets(t *testing.T) {
 		{"a burst across a minute's edge", []int64{50 * s, 55 * s, 59 * s, 61 * s, 65 * s, 200 * s}, 5},
 		{"exactly 60 s apart fall out", []int64{0, 60 * s}, 1},
 		{"asked again", []int64{0, -1, -1, s}, 2},
+		{"a backwards stamp inside the window counts", []int64{100 * s, 90 * s, 120 * s}, 3},
+		{"a far-future stamp doesn't hold the window open", []int64{500 * s, 0, s, 2 * s, 3 * s}, 1},
 	} {
 		var m macBuild
 		d := decoded{macMsg: msgARPRequest, mac: MAC{9}}
@@ -467,5 +469,32 @@ func TestExportMACFrames(t *testing.T) {
 				t.Errorf("%s: written frame %d isn't frame %d", tc.name, j+1, n)
 			}
 		}
+	}
+}
+
+// TestMACTableBound: the table at every cap, every row full, encodes within macTableBound, which
+// the meta bound counts on (a larger meta is refused unread, D66).
+func TestMACTableBound(t *testing.T) {
+	t.Parallel()
+	frames := make([]MACFrame, maxMACFrames)
+	var mt MACTable
+	mt.Entries = make([]MACEntry, maxMACEntries)
+	for i := range mt.Entries {
+		bs := make([]MACBinding, maxBindings)
+		for j := range bs {
+			bs[j].Frames = frames
+		}
+		mt.Entries[i].Bindings = bs
+	}
+	mt.Senders = make([]MACSender, maxMACSenders)
+	for i := range mt.Senders {
+		mt.Senders[i].Frames = frames
+	}
+	// Frames past the table's cap can't exist; the bound counts them once in maxTableFrms, so
+	// compare the rows' bytes without frames against the bound's rows.
+	n := len(appendMACs(nil, &mt))
+	rows := maxMACEntries*maxBindings*maxMACFrames + maxMACSenders*maxMACFrames
+	if got, bound := n-rows*macFrameMeta, macTableBound-maxTableFrms*macFrameMeta; got > bound {
+		t.Errorf("rows encode to %d bytes, bound %d", got, bound)
 	}
 }
