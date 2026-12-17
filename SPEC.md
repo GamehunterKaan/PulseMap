@@ -689,7 +689,10 @@ mentions (closed or open) opens at its default place.
 - **No listener:** nothing on the machine or network can talk to PulseMap (D9).
 - **No silent elevation:** PulseMap never elevates by itself. Later, live capture may offer an
   explicit "Run as administrator" that relaunches it through the Windows consent prompt (D55).
-- **No network** except the opt-in update check (D19), and later opt-in DNS/GeoIP lookups.
+- **No network** except the opt-in update check (D19), with the proxy script (PAC) it may fetch
+  first, and later opt-in DNS/GeoIP lookups. When Windows names a proxy script and `HTTPS_PROXY`
+  is not set, each check first has Windows' auto-proxy service fetch that script from the server
+  the user or admin set, and run it (D204, D165).
   The update check (D199, `internal/update`) keeps its own state in `%APPDATA%\PulseMap\update.json`
   and reads only the latest release's tag. Its proxy is `HTTPS_PROXY` when set, else the proxy
   script or fixed proxy set in Windows, never Windows' automatic detection (D204, D165); behind a
