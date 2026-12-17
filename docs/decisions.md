@@ -1575,8 +1575,10 @@ fold out under a "Thresholds" button that counts the changed ones. (3) A thresho
 an out-of-range or empty value to its range or default and says so; "Reset" and "· default n"
 show when changed; "Reset all to defaults" clears every override but the watch rules. (4)
 Narrower than 460 dp a threshold takes two lines. (5) The pane scrolls by whole rows, so no text
-is cut by its edge. (6) A press in a pane now takes the caret only out of the filter field, not a
-pane's own field (it took the Findings search field's too). (7) The watch rules sit under the
+is cut by its edge. (6) A press on a pane's own field gives it the caret; any other press in a
+pane takes the caret out of every field (before, every press in a pane cleared it, so a click
+couldn't put it in the Findings search field). An empty filter is a rule not yet written, no
+fault; a new rule is "Rule n", the least n free. (7) The watch rules sit under the
 Watch rule kind, in the order kept; a broken rule is kept and saved (T4) and says it is left
 out; new rules, from "Add rule" or "Save filter as watch rule", are named "Rule n", strength
 medium, their name selected to type over. *Provisional:* where it opens and

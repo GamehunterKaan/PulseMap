@@ -1,6 +1,8 @@
 package ui
 
 import (
+	"image"
+
 	"gioui.org/layout"
 )
 
@@ -31,6 +33,9 @@ type pane interface {
 // field itself filters with key.Filter{Focus: …} (Escape, Enter) reach it first.
 type typer interface {
 	typing(gtx layout.Context) bool
+	// fieldAt reports whether p, pane-local, is on one of the pane's text fields as last drawn:
+	// a press there keeps the caret it takes; a press elsewhere in a pane takes it away.
+	fieldAt(p image.Point) bool
 }
 
 // typing reports whether a text field has the caret: the filter field or an open pane's own.

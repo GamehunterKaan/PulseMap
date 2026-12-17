@@ -79,10 +79,11 @@ type Findings struct {
 	sortBtn                widget.Clickable
 	inWindow, matching     widget.Bool
 	sortBy                 int
-	kindsAt, sortAt, strAt image.Point    // where the menus open, as last drawn
-	controlAt              [4]image.Point // each toolbar control's top left, as last drawn
-	bodyTop                int            // where the rows start, as last drawn
-	toolH                  int            // the toolbar's height, as last drawn: its controls wrap
+	kindsAt, sortAt, strAt image.Point     // where the menus open, as last drawn
+	controlAt              [4]image.Point  // each toolbar control's top left, as last drawn
+	bodyTop                int             // where the rows start, as last drawn
+	toolH                  int             // the toolbar's height, as last drawn: its controls wrap
+	searchAt               image.Rectangle // the search field, as last drawn; empty when not
 	bold, small            cellText
 	copy                   *string // a finding's text for the clipboard, written on the next frame
 	focusSearch            bool    // give the search field the caret on the next frame
@@ -134,6 +135,8 @@ func (p *Findings) stop() {}
 // typing reports whether the search field has the caret.
 func (p *Findings) typing(gtx layout.Context) bool { return gtx.Focused(&p.search) }
 
+func (p *Findings) fieldAt(pt image.Point) bool { return pt.In(p.searchAt) }
+
 func (p *Findings) layout(gtx layout.Context, th *Theme) {
 	size := gtx.Constraints.Max
 	fillRect(gtx.Ops, image.Rectangle{Max: size}, th.Background)
@@ -161,6 +164,7 @@ func (p *Findings) layout(gtx layout.Context, th *Theme) {
 		return
 	}
 	p.choose(marks)
+	p.searchAt = image.Rectangle{}
 	if p.tooSmall(gtx, th, size, len(banners(st))) {
 		hint(gtx, th, "Too small for the findings: make the pane larger.")
 		return
@@ -557,6 +561,7 @@ func (p *Findings) toolbar(gtx layout.Context, th *Theme) {
 	fillRect(gtx.Ops, image.Rect(0, h-1, size.X, h), th.Divider)
 
 	field := image.Rect(pad, pad, size.X-pad, pad+dp(26))
+	p.searchAt = field
 	fillRect(gtx.Ops, field, th.Background)
 	border := th.Divider
 	if p.typing(gtx) {

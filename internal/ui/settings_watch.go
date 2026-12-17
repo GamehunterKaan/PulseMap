@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"image"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -59,10 +60,14 @@ func newRule(w detect.WatchRule) *ruleSetting {
 	return r
 }
 
-// check finds the filter's fault, if any.
+// check finds the filter's fault, if any: none for an empty filter, a rule not yet written.
 func (r *ruleSetting) check() {
 	r.err = nil
-	if err := detect.CheckWatch(strings.TrimSpace(r.filter.Text())); err != nil {
+	t := strings.TrimSpace(r.filter.Text())
+	if t == "" {
+		return
+	}
+	if err := detect.CheckWatch(t); err != nil {
 		var fe *engine.FilterError
 		if !errors.As(err, &fe) {
 			fe = &engine.FilterError{Msg: err.Error()}
@@ -212,9 +217,12 @@ func (s *Settings) ruleRow(gtx layout.Context, th *Theme, r *ruleSetting, wide b
 		y = line(3)
 	}
 	r.filterAt = s.field(gtx, th, &r.filter, "Filter: host 10.0.0.1 and tcp port 443", image.Rect(pad, y+gtx.Dp(3), w-pad, y+gtx.Dp(27)), r.err)
-	if r.err != nil {
+	switch {
+	case r.err != nil:
 		msg := "! " + r.err.Msg + ": this rule is left out until it is fixed"
 		s.text(gtx, th, msg, pad, y+gtx.Dp(31), w-2*pad, 12, th.Playhead, false)
+	case strings.TrimSpace(r.filter.Text()) == "":
+		s.text(gtx, th, "Type a filter: until then the rule finds nothing.", pad, y+gtx.Dp(31), w-2*pad, 12, th.TextMuted, false)
 	}
 }
 
@@ -252,20 +260,25 @@ func (v *View) saveFilterAsRule() {
 	if !s.loaded {
 		s.load(v.prefs.settings.Findings.Config)
 	}
-	s.newRule(detect.WatchRule{Filter: v.filterBar.applied})
+	s.newRule(detect.WatchRule{Filter: v.filter.String()})
 	v.dock.Show(PaneSettings)
 	v.focus = PaneSettings
 }
 
 // canSaveFilterAsRule reports whether the filter in effect can be a rule, with room for one.
 func (v *View) canSaveFilterAsRule() bool {
-	t := v.filterBar.applied
-	return v.filter != nil && t != "" && detect.CheckWatch(t) == nil && len(v.prefs.settings.Findings.Watch) < watchMost
+	return v.filter != nil && detect.CheckWatch(v.filter.String()) == nil && len(v.prefs.settings.Findings.Watch) < watchMost
 }
 
-// newRule adds a rule named for its place, strength medium, scrolled to with its name selected.
+// newRule adds a rule named "Rule n", the least n no rule has, strength medium, scrolled to with
+// its name selected.
 func (s *Settings) newRule(w detect.WatchRule) {
-	w.Name = fmt.Sprintf("Rule %d", len(s.rules)+1)
+	for n := 1; w.Name == ""; n++ {
+		name := fmt.Sprintf("Rule %d", n)
+		if !slices.ContainsFunc(s.rules, func(r *ruleSetting) bool { return strings.TrimSpace(r.name.Text()) == name }) {
+			w.Name = name
+		}
+	}
 	w.Grade = "medium"
 	r := newRule(w)
 	r.name.SetCaret(r.name.Len(), 0)

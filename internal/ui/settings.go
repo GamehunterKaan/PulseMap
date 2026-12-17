@@ -95,8 +95,9 @@ const (
 	settingsFieldW = unit.Dp(72)
 )
 
-// settingsFewestDp is the size below which the pane says it is too small (#39).
-var settingsFewestDp = image.Pt(280, 120)
+// settingsFewestDp is the size below which the pane says it is too small (#39): as high as its
+// tallest row, a narrow watch rule, as rows are drawn whole.
+var settingsFewestDp = image.Pt(280, 150)
 
 func (s *Settings) commands() []command { return nil }
 func (s *Settings) reset()              {}
@@ -116,6 +117,22 @@ func (s *Settings) typing(gtx layout.Context) bool {
 			if gtx.Focused(ed) {
 				return true
 			}
+		}
+	}
+	return false
+}
+
+func (s *Settings) fieldAt(pt image.Point) bool {
+	for _, k := range s.kinds {
+		for _, vs := range k.vals {
+			if pt.In(vs.fieldAt) {
+				return true
+			}
+		}
+	}
+	for _, r := range s.rules {
+		if pt.In(r.nameAt) || pt.In(r.filterAt) || pt.In(r.leastAt) {
+			return true
 		}
 	}
 	return false

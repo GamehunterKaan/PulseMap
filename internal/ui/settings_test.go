@@ -161,7 +161,7 @@ func TestSettingsRulesSmallSizes(t *testing.T) {
 				newRule(detect.WatchRule{Name: "Broken", Filter: "host 10.0.0.1 and", Grade: "low"}),
 			}
 		}
-		p.first = 1 << 20 // the end: kept to the last first row
+		p.reveal = p.rules[1] // the broken rule at the top, its message and what fits after it
 		if p.small {
 			return sweepTooSmall
 		}
@@ -187,6 +187,21 @@ func TestWatchRulesEdit(t *testing.T) {
 			t.Fatal("not drawn")
 		}
 		return r.Min.Add(r.Max).Div(2)
+	}
+	// The rows are tall in the pane's narrow default place: scroll to a button before it.
+	add := func() {
+		t.Helper()
+		p := v.panes[PaneSettings].(*Settings)
+		p.first = 1 << 20
+		h.frame()
+		h.clickSettings(mid(p.addAt))
+	}
+	del := func(r *ruleSetting) {
+		t.Helper()
+		p := v.panes[PaneSettings].(*Settings)
+		p.reveal = r
+		h.frame()
+		h.clickSettings(mid(r.delAt))
 	}
 	expr := cc.Rules[0].Filter
 	v.filterBar.setText(expr)
@@ -250,19 +265,33 @@ func TestWatchRulesEdit(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 
+	add()
+	if fresh := p.rules[len(p.rules)-1]; fresh.err != nil || strings.TrimSpace(fresh.name.Text()) != "Rule 1" {
+		t.Fatalf("a new rule: name %q, fault %v (an empty filter is no fault)", fresh.name.Text(), fresh.err)
+	}
+	add()           // Rule 2
+	del(p.rules[1]) // Rule 1 deleted
+	add()           // takes the least free number again
+	var names []string
+	for _, r := range p.rules {
+		names = append(names, r.name.Text())
+	}
+	if !slices.Equal(names, []string{"Admin watch", "Rule 2", "Rule 1"}) {
+		t.Fatalf("names %v, want each new rule the least free number", names)
+	}
 	for len(p.rules) < watchMost {
 		n := len(p.rules)
-		h.clickSettings(mid(p.addAt))
+		add()
 		if len(p.rules) != n+1 {
 			t.Fatalf("Add rule at %d rules made %d", n, len(p.rules))
 		}
 	}
-	h.clickSettings(mid(p.addAt))
+	add()
 	if len(p.rules) != watchMost || len(saved()) != watchMost || v.canSaveFilterAsRule() {
 		t.Fatalf("at %d: %d rules, %d saved, command on %v", watchMost, len(p.rules), len(saved()), v.canSaveFilterAsRule())
 	}
 	last := p.rules[watchMost-1]
-	h.clickSettings(mid(last.delAt))
+	del(last)
 	if len(p.rules) != watchMost-1 || slices.Contains(p.rules, last) || len(saved()) != watchMost-1 {
 		t.Fatalf("Delete left %d rules, %d saved", len(p.rules), len(saved()))
 	}
@@ -284,4 +313,58 @@ func TestRenderSettingsRules(t *testing.T) {
 			checkRender(t, "settings_rules", pal, h.screenshot())
 		})
 	}
+}
+
+// A press on a pane's own field gives it the caret; a press anywhere else in a pane takes the
+// caret out of every field, so the window's keys work again (D172(6)).
+func TestPaneFieldsCaret(t *testing.T) {
+	h, f := detected(t, "../../testdata/net-small.pcapng")
+	v := h.v
+	paneAt := func(k PaneKind, pt image.Point) {
+		t.Helper()
+		for _, r := range v.dockUI.panes {
+			if r.kind == k {
+				at := r.r.Min.Add(image.Pt(0, v.barH)).Add(pt)
+				h.click(f32.Pt(float32(at.X), float32(at.Y)), 0)
+				return
+			}
+		}
+		t.Fatalf("no %s pane", k)
+	}
+	typing := func() bool { return v.typing(h.focusCtx()) }
+	spacePlays := func(where string) {
+		t.Helper()
+		was := v.playing
+		h.press(key.NameSpace, 0)
+		if v.playing == was {
+			t.Fatalf("%s: Space didn't play", where)
+		}
+		h.press(key.NameSpace, 0)
+	}
+	mid := func(r image.Rectangle) image.Point { return r.Min.Add(r.Max).Div(2) }
+
+	paneAt(PaneFindings, mid(f.searchAt))
+	if !h.focusCtx().Focused(&f.search) {
+		t.Fatal("a press on the search field didn't give it the caret")
+	}
+	paneAt(PaneFindings, image.Pt(f.searchAt.Min.X+10, f.toolH+10)) // the first finding
+	if typing() {
+		t.Fatal("a press on a finding left the caret in the search field")
+	}
+	spacePlays("after a finding")
+
+	v.dock.Show(PaneSettings)
+	h.frame()
+	p := v.panes[PaneSettings].(*Settings)
+	p.kinds[0].open = true
+	h.frame()
+	paneAt(PaneSettings, mid(p.kinds[0].vals[0].fieldAt))
+	if !h.focusCtx().Focused(&p.kinds[0].vals[0].ed) {
+		t.Fatal("a press on a threshold didn't give it the caret")
+	}
+	paneAt(PaneGraph, image.Pt(5, 5))
+	if typing() {
+		t.Fatal("a press in the Graph left the caret in the threshold")
+	}
+	spacePlays("after the Graph")
 }

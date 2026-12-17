@@ -27,8 +27,9 @@ type dockUI struct {
 	panes   []paneRect  // this frame's visible panes' content
 	tabs    []paneRect  // this frame's tabs
 
-	focus   PaneKind // the focused pane, drawn with a ring
-	clicked PaneKind // a pane pressed this frame (its tab or its content), to take focus
+	focus     PaneKind    // the focused pane, drawn with a ring
+	clicked   PaneKind    // a pane pressed this frame (its tab or its content), to take focus
+	clickedAt image.Point // where in clicked's content, pane-local; outside it for its tab
 	// menuAsked is a secondary press in a pane's content this frame: the pane and where in it.
 	menuAsked struct {
 		kind  PaneKind
@@ -269,7 +270,7 @@ func (u *dockUI) stack(gtx layout.Context, th *Theme, d *Dock, n *dockNode, r im
 			break
 		}
 		if e, ok := ev.(pointer.Event); ok {
-			u.clicked = k
+			u.clicked, u.clickedAt = k, e.Position.Round().Sub(content.Min)
 			if e.Buttons.Contain(pointer.ButtonSecondary) {
 				u.menuAsked.kind, u.menuAsked.local = k, e.Position.Round().Sub(content.Min)
 			}
@@ -312,7 +313,7 @@ func (u *dockUI) tabEvents(gtx layout.Context, d *Dock, n *dockNode, i int, k Pa
 				continue
 			}
 			u.drag.kind, u.drag.pressed, u.drag.dragging = k, true, false
-			u.clicked = k
+			u.clicked, u.clickedAt = k, image.Pt(-1, -1)
 			u.drag.pressAt, u.drag.at = e.Position, e.Position
 		case pointer.Drag:
 			if !u.drag.pressed || u.drag.kind != k {

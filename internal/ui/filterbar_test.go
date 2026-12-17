@@ -296,6 +296,7 @@ type typingPane struct {
 }
 
 func (p *typingPane) typing(layout.Context) bool { return p.on }
+func (p *typingPane) fieldAt(image.Point) bool   { return false }
 
 // A pane's own text field pauses the window's shortcuts while it has the caret, as the filter
 // field does, but only while the pane is open.
