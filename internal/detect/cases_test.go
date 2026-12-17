@@ -97,11 +97,17 @@ func openCase(t *testing.T, cc *cases.Capture) *engine.Capture {
 	if err := fh.Close(); err != nil {
 		t.Fatal(err)
 	}
+	if cc.TableCap > 0 { // context.table-full's cases: the caps lowered while indexing
+		defer engine.SetTableCapsForTest(cc.TableCap, cc.TableCap, cc.TableCap)()
+	}
 	c, err := engine.Open(path)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { c.Close() })
+	if cc.TableCap > 0 {
+		c.Wait()
+	}
 	return c
 }
 
