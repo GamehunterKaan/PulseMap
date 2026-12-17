@@ -288,7 +288,7 @@ dir       = "src" | "dst"
   inside the window. An item not wholly selected is selected first; one already selected keeps the
   selection. The pane takes focus. The menu lists the pane's own commands that act on the
   selection, then the window's (Filter to selection, Exclude from filter, Export selected
-  packets…, Open in Wireshark), each with its shortcut and each also in the command list, then
+  packets…, Export without decryption secrets…, Open in Wireshark), each with its shortcut and each also in the command list, then
   Copy, which puts the item's text on the clipboard: an endpoint's address, a conversation's two,
   a flow's protocol and its ends with their ports. Shift+F10 ("Open menu") and the Menu key open
   it for the focused pane's keyboard item, below its line; ↑ ↓ choose, Enter runs, Escape or a

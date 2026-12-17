@@ -2,6 +2,7 @@ package ui
 
 import (
 	"bufio"
+	"encoding/binary"
 	"errors"
 	"image"
 	"os"
@@ -553,5 +554,67 @@ func TestWiresharkCmd(t *testing.T) {
 	cmd := wiresharkCmd(exe, `C:\x\a b.pcapng`)
 	if cmd.Dir != filepath.Dir(exe) || !slices.Equal(cmd.Args, []string{exe, `C:\x\a b.pcapng`}) {
 		t.Fatalf("dir %q args %q", cmd.Dir, cmd.Args)
+	}
+}
+
+// withSecrets is a copy of small.pcapng with a decryption-secrets block after its first
+// interface description.
+func withSecrets(t *testing.T, dir string) string {
+	b, err := os.ReadFile("../../testdata/small.pcapng")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dsb := []byte{0x0a, 0, 0, 0, 20, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 20, 0, 0, 0} // type 0xA, 8 bytes of body
+	for at := 0; at+12 <= len(b); {
+		typ, n := binary.LittleEndian.Uint32(b[at:]), int(binary.LittleEndian.Uint32(b[at+4:]))
+		at += n
+		if typ == 1 { // the interface description
+			b = slices.Concat(b[:at], dsb, b[at:])
+			break
+		}
+	}
+	p := filepath.Join(dir, "keys.pcapng")
+	if err := os.WriteFile(p, b, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+// hasSecrets reports whether a little-endian pcapng holds a decryption-secrets block.
+func hasSecrets(t *testing.T, path string) bool {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for at := 0; at+12 <= len(b); at += int(binary.LittleEndian.Uint32(b[at+4:])) {
+		if binary.LittleEndian.Uint32(b[at:]) == 0x0a {
+			return true
+		}
+	}
+	return false
+}
+
+// D147(5): "Export without decryption secrets…" writes the same packets without the capture's
+// decryption-secrets blocks, through the same Save dialog, and the bar has no secrets warning;
+// the plain export still copies them and warns.
+func TestExportWithoutSecrets(t *testing.T) {
+	dir := t.TempDir()
+	h := newHarness(t, DarkPalette, withSecrets(t, dir), image.Pt(1000, 640), 0.5)
+	var asked string
+	dst := filepath.Join(dir, "out.pcapng")
+	h.v.hooks.pickSave = func(_ uintptr, name string) (string, error) { asked = name; return dst, nil }
+	want := shownPackets(h)
+	h.run("Export shown packets…")
+	h.waitExport()
+	if !hasSecrets(t, dst) || !strings.HasSuffix(h.v.notice.text, "· includes decryption secrets") {
+		t.Fatalf("plain export: secrets %v, bar %q", hasSecrets(t, dst), h.v.notice.text)
+	}
+	h.run("Export without decryption secrets…")
+	h.waitExport()
+	if asked != "keys-export.pcapng" || hasSecrets(t, dst) || packetsIn(t, dst) != want {
+		t.Fatalf("asked %q, secrets %v, %d packets, want %d", asked, hasSecrets(t, dst), packetsIn(t, dst), want)
+	}
+	if h.v.notice.text != "Exported "+strconv.FormatInt(want, 10)+" packets to out.pcapng" || h.v.notice.role != roleMuted {
+		t.Fatalf("bar %q role %v", h.v.notice.text, h.v.notice.role)
 	}
 }

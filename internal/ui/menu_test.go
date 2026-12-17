@@ -82,11 +82,11 @@ func TestMenuOnItem(t *testing.T) {
 	if h.v.focused() != PaneDetails {
 		t.Error("the pane didn't take focus")
 	}
-	want := []string{"Filter to selection", "Exclude from filter", "Export selected packets…", "Open in Wireshark", "Copy"}
+	want := []string{"Filter to selection", "Exclude from filter", "Export selected packets…", "Export without decryption secrets…", "Open in Wireshark", "Copy"}
 	if got := h.v.menu.titles(); !slices.Equal(got, want) {
 		t.Fatalf("entries %v, want %v", got, want)
 	}
-	for _, title := range want[:4] {
+	for _, title := range want[:len(want)-1] {
 		if !slices.ContainsFunc(h.v.commands, func(c command) bool { return c.title == title }) {
 			t.Errorf("%q isn't in the command list", title)
 		}

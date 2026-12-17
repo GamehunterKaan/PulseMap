@@ -110,6 +110,7 @@ func (v *View) exportCommands() []command {
 	return []command{
 		{title: "Export shown packets…", run: func() { v.startExport(false) }, ok: func() bool { return v.exportable() && v.sel.count() == 0 }},
 		{title: "Export selected packets…", run: func() { v.startExport(false) }, ok: func() bool { return v.exportable() && v.sel.count() > 0 }, onSelection: true},
+		{title: "Export without decryption secrets…", run: func() { v.startExportWith(false, true) }, ok: v.exportable, onSelection: true},
 		{title: "Open in Wireshark", run: func() { v.startExport(true) }, ok: v.exportable, onSelection: true},
 		{title: "Cancel export", run: v.cancelExport, ok: func() bool { return v.export.running }},
 	}
@@ -136,7 +137,11 @@ func (v *View) exportView() *engine.View {
 }
 
 // startExport asks where (or finds Wireshark) and exports, off the frame.
-func (v *View) startExport(handoff bool) {
+func (v *View) startExport(handoff bool) { v.startExportWith(handoff, false) }
+
+// startExportWith is startExport, optionally leaving out pcapng decryption-secrets blocks
+// (D147(5)): the same Save dialog, bar and result.
+func (v *View) startExportWith(handoff, withoutSecrets bool) {
 	switch {
 	case v.capture == nil:
 		return
@@ -187,7 +192,7 @@ func (v *View) startExport(handoff bool) {
 			j.picking.Store(false)
 		}
 		if r.err == nil && r.dst != "" {
-			r.res, r.err = c.Export(ctx, r.dst, view, win, engine.ExportOptions{Progress: func(read, total int64) {
+			r.res, r.err = c.Export(ctx, r.dst, view, win, engine.ExportOptions{WithoutSecrets: withoutSecrets, Progress: func(read, total int64) {
 				j.read.Store(read)
 				j.total.Store(total)
 				wake()
