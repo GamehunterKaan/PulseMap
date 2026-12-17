@@ -772,7 +772,10 @@ a capture (names, M3 or later) bounds it then.
 columns of IPv6 took 16–17.5 ms a frame, worst 21 ms, so PageUp/PageDown held or a fast thumb
 drag over IPv6 rows runs below 60 fps once the pane is that large. With E2's columns joined (nine
 columns, 2026-12-16), S21b's paging in the default layout's 24 rows stays within the bar: median
-7.6–8.1 ms, worst 10.6–13.8 ms on net-large and all-IPv6, one pass at 16.3 ms.
+7.6–8.1 ms, worst 10.6–13.8 ms on net-large and all-IPv6, one pass at 16.3 ms. *Re-timed
+(2026-12-17, #22, #23):* those times came from `time.Now`, which jumps about 10 ms here. On the
+performance counter, on the Intel UHD a window gets, with the GPU waited on rather than the image
+read back, paging is 9.7–10.2 ms median, worst 13.0 ms (docs/test-results.md).
 Cells lose kerning (none found on the table's text). Exceeding SPEC's 16.7 ms is the product
 owner's to accept: for the next review round.
 
@@ -904,7 +907,8 @@ spacing, which is the 500-node layout's and would draw a folded /24 as a dot. (4
 that sums several conversations selects them all; on a folded node, its endpoints. Measured
 (`spikes/fold`): no overlapping nodes on net-small or net-large, plain or under udp, fitted or
 zoomed in; live on net-large, one folding through the settle, zoom frames 1.7–2.7 ms median and
-8.5–13.1 ms worst. *The price:* a folded node sits where its parts would be, so two subnets whose
+8.5–13.1 ms worst (timed with `time.Now`; on the performance counter, zooming into every folded
+subnet on net-large takes at most 5.4 ms of CPU a frame, #22). *The price:* a folded node sits where its parts would be, so two subnets whose
 parts interleave can sit close together and draw small; laying out each folding afresh is the
 fallback if the hand check finds that common.
 
