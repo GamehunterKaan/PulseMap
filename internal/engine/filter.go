@@ -738,12 +738,13 @@ func (c *Capture) MatchFlows(ctx context.Context, fs []*Filter) ([]FlowDirBits, 
 	for i := range out {
 		out[i] = make(FlowDirBits, (2*len(flows)+63)/64)
 	}
+	var k, r packetKey // outside the loop: matchKey takes their addresses, so they live on the heap
 	for id, fl := range flows {
 		if id%flowStep == 0 && ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
-		k := packetKey{src: eps[fl.A].Addr, dst: eps[fl.B].Addr, sport: fl.APort, dport: fl.BPort, ipProto: fl.IPProto}
-		r := packetKey{src: k.dst, dst: k.src, sport: k.dport, dport: k.sport, ipProto: k.ipProto}
+		k = packetKey{src: eps[fl.A].Addr, dst: eps[fl.B].Addr, sport: fl.APort, dport: fl.BPort, ipProto: fl.IPProto}
+		r = packetKey{src: k.dst, dst: k.src, sport: k.dport, dport: k.sport, ipProto: k.ipProto}
 		word, bit := id>>5, uint(id)%32*2
 		for i, f := range fs {
 			if f.matchKey(&k) {
