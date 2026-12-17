@@ -17,10 +17,11 @@ const (
 	PaneFlows    PaneKind = "flows"
 	PaneDetails  PaneKind = "details"
 	PaneFindings PaneKind = "findings"
+	PaneSettings PaneKind = "settings" // detection settings: opened by hand, never by a layout (D172)
 )
 
 // paneKinds is every kind, in the order the command list shows them.
-var paneKinds = []PaneKind{PaneGraph, PaneTimeline, PaneMatrix, PaneLanes, PaneFlows, PaneDetails, PaneFindings}
+var paneKinds = []PaneKind{PaneGraph, PaneTimeline, PaneMatrix, PaneLanes, PaneFlows, PaneDetails, PaneFindings, PaneSettings}
 
 func (k PaneKind) Title() string {
 	switch k {
@@ -38,6 +39,8 @@ func (k PaneKind) Title() string {
 		return "Details"
 	case PaneFindings:
 		return "Findings"
+	case PaneSettings:
+		return "Detection settings"
 	}
 	return string(k)
 }
@@ -261,6 +264,15 @@ func (d *Dock) place(k PaneKind) {
 		return
 	}
 	def := defaultDock()
+	if k == PaneSettings { // no home of its own: a tab in the Graph's stack, the widest (D172)
+		for _, mate := range []PaneKind{PaneGraph, PaneFindings, PaneDetails} {
+			if s := d.Root.stackOf(mate); s != nil {
+				s.Tabs = append(s.Tabs, k)
+				s.Active = len(s.Tabs) - 1
+				return
+			}
+		}
+	}
 	if home := def.stackOf(k); home != nil {
 		for _, mate := range home.Tabs {
 			if s := d.Root.stackOf(mate); s != nil {

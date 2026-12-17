@@ -1564,3 +1564,19 @@ table order. *Measured:* the columns before them end at 924 dp and the default F
 1280 px shows 950, so they start out of view; D206's "show without scrolling at the default size"
 would need A and B at about 73 dp each with these headers (about 140 with 80 dp headers), so it
 doesn't hold: raised with the main session.
+
+**D172. The detection settings pane's shape (track C, the session, provisional (session),
+2026-12-17).** D148(5) asked for the detector settings; S2 and S3 settled the file and the rerun.
+*Decision:* (1) It is a pane kind of its own, "Detection settings", in no default layout and
+never placed by an old layout file; "Show Detection settings pane" and the Kinds menu's last
+entry open it, as a tab in the Graph's stack (the widest; else beside Findings or Details). (2)
+Kinds are grouped under their family's title; each has a box, title and help, and its thresholds
+fold out under a "Thresholds" button that counts the changed ones. (3) A threshold field keeps
+an out-of-range or empty value to its range or default and says so; "Reset" and "· default n"
+show when changed; "Reset all to defaults" clears every override but the watch rules. (4)
+Narrower than 460 dp a threshold takes two lines. (5) The pane scrolls by whole rows, so no text
+is cut by its edge. (6) A press in a pane now takes the caret only out of the filter field, not a
+pane's own field (it took the Findings search field's too). *Provisional:* where it opens and
+folded-or-open go to the product owner as pictures, in
+`PulseMap-notes\m3-findings\settings\` (beside Findings or beside the Graph, folded or all open,
+both themes); the recommendation is beside the Graph, folded.

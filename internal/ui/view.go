@@ -439,7 +439,9 @@ func (v *View) Frame(gtx layout.Context) layout.Dimensions {
 	off.Pop()
 	if v.dockUI.clicked != "" {
 		v.focus = v.dockUI.clicked
-		gtx.Execute(key.FocusCmd{})     // a press in a pane takes the caret out of the filter field
+		if v.filterBar.typing(gtx) {
+			gtx.Execute(key.FocusCmd{}) // a press in a pane takes the caret out of the filter field, not a pane's own
+		}
 		gtx.Execute(op.InvalidateCmd{}) // redraw the ring
 	}
 	if a := v.dockUI.menuAsked; a.kind != "" && v.capture != nil && !v.palette.open {

@@ -53,8 +53,8 @@ func TestDockDefault(t *testing.T) {
 		t.Fatal(got)
 	}
 	for _, k := range paneKinds {
-		if !d.Open(k) {
-			t.Errorf("%s not in the default layout", k)
+		if d.Open(k) != (k != PaneSettings) { // the settings open by hand only (D172)
+			t.Errorf("%s open %v in the default layout", k, d.Open(k))
 		}
 	}
 	if got := fmt.Sprint(d.Root.visible()); got != "[graph findings details timeline]" {
@@ -239,9 +239,16 @@ func TestDockMoveInvariants(t *testing.T) {
 			}
 		}
 		for _, k := range paneKinds {
-			if seen[k] != 1 {
+			if want := 1 - boolInt(k == PaneSettings); seen[k] != want {
 				t.Fatalf("step %d: %s appears %d times in %s", i, k, seen[k], str(d.Root))
 			}
 		}
 	}
+}
+
+func boolInt(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
 }

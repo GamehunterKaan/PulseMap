@@ -180,7 +180,7 @@ func loadLayout(dir string) (*Dock, windowState) {
 		seen[k] = true
 	}
 	for _, k := range paneKinds {
-		if !seen[k] {
+		if !seen[k] && k != PaneSettings { // opened by hand only (D172)
 			d.place(k)
 		}
 	}

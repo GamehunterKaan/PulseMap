@@ -37,8 +37,9 @@ import (
 func init() {
 	registerPane(PaneFindings, func(v *View) pane {
 		p := &Findings{s: &v.shared, wake: v.redraw, focused: func() bool { return v.hasFocus(PaneFindings) }, rules: v.servedRules,
-			menu:  func(at image.Point, entries []menuEntry) { v.paneMenu(PaneFindings, at, entries) },
-			front: func() { v.dock.Show(PaneFindings); v.focus = PaneFindings }}
+			menu:     func(at image.Point, entries []menuEntry) { v.paneMenu(PaneFindings, at, entries) },
+			front:    func() { v.dock.Show(PaneFindings); v.focus = PaneFindings },
+			settings: func() { v.dock.Show(PaneSettings); v.focus = PaneSettings }}
 		p.reset()
 		return p
 	})
@@ -64,13 +65,14 @@ var findingStrengths = [...]string{engine.GradeLow: "any", engine.GradeMedium: "
 
 // Findings is the Findings pane.
 type Findings struct {
-	rules   func() []detect.WatchRule // the watch rules of the list served (detect's Served)
-	s       *shared
-	wake    func()
-	focused func() bool
-	menu    func(at image.Point, entries []menuEntry) // opens a menu at a pane-local point
-	front   func()                                    // brings the pane to the front of its stack and focuses it
-	t       table
+	rules    func() []detect.WatchRule // the watch rules of the list served (detect's Served)
+	s        *shared
+	wake     func()
+	focused  func() bool
+	menu     func(at image.Point, entries []menuEntry) // opens a menu at a pane-local point
+	front    func()                                    // brings the pane to the front of its stack and focuses it
+	settings func()                                    // shows the detection settings pane
+	t        table
 
 	search                 widget.Editor
 	strengthBtn, kindsBtn  widget.Clickable
@@ -121,7 +123,7 @@ type shownKey struct {
 }
 
 func (p *Findings) reset() {
-	*p = Findings{s: p.s, wake: p.wake, focused: p.focused, menu: p.menu, front: p.front, rules: p.rules, made: make(chan *findingRows, 1),
+	*p = Findings{s: p.s, wake: p.wake, focused: p.focused, menu: p.menu, front: p.front, settings: p.settings, rules: p.rules, made: make(chan *findingRows, 1),
 		bold: cellText{font: font.Font{Weight: font.Bold}}}
 	p.search.SingleLine, p.search.Submit = true, true
 	p.s.choice = findingChoice{minGrade: engine.GradeLow, hidden: map[engine.FindingKind]bool{}}
@@ -501,6 +503,7 @@ func (p *Findings) toolbar(gtx layout.Context, th *Theme) {
 	if p.kindsBtn.Clicked(gtx) {
 		p.kindsMenu()
 	}
+
 	if p.focusSearch {
 		gtx.Execute(key.FocusCmd{Tag: &p.search})
 		p.focusSearch = false
@@ -679,6 +682,8 @@ func (p *Findings) kindsMenu() {
 		entries = append(entries, menuEntry{title: detect.KindTitle(k), mark: boxMark(!p.s.choice.hidden[k]), keys: fmt.Sprint(n[k]), enabled: true,
 			run: again(func() { p.s.choice.hidden[k] = !p.s.choice.hidden[k] })})
 	}
+	// Which kinds are shown here; which run, and their thresholds, are the settings' (D172).
+	entries = append(entries, menuEntry{title: "Detection settings…", enabled: true, run: p.settings})
 	p.menu(p.kindsAt, entries)
 }
 

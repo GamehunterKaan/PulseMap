@@ -1,0 +1,533 @@
+package ui
+
+import (
+	"fmt"
+	"image"
+	"image/color"
+	"math"
+	"slices"
+	"strconv"
+	"strings"
+
+	"gioui.org/font"
+	"gioui.org/io/event"
+	"gioui.org/io/key"
+	"gioui.org/io/pointer"
+	"gioui.org/layout"
+	"gioui.org/op"
+	"gioui.org/op/clip"
+	"gioui.org/unit"
+	"gioui.org/widget"
+	"gioui.org/widget/material"
+
+	"github.com/GamehunterKaan/PulseMap/internal/detect"
+)
+
+// The detection settings pane (D148(5), D172): every detector on or off with its thresholds,
+// grouped by family, kept in settings.json as "findings" (S2) and run 1 s after the last edit
+// (S3). Overrides only: a value set back to its default leaves the file. It opens as a tab in
+// the Graph's stack, by command or from Findings' Kinds menu; no layout opens it by itself.
+
+func init() {
+	registerPane(PaneSettings, func(v *View) pane {
+		s := &Settings{v: v}
+		for _, d := range detect.Detectors() {
+			k := &kindSetting{d: d}
+			for _, t := range d.Thresholds {
+				vs := &valueSetting{t: t}
+				vs.ed.SingleLine, vs.ed.Filter = true, "0123456789."
+				k.vals = append(k.vals, vs)
+			}
+			s.kinds = append(s.kinds, k)
+		}
+		return s
+	})
+}
+
+// Settings is the detection settings pane.
+type Settings struct {
+	v        *View
+	first    int             // the first row shown: the pane scrolls by whole rows
+	origin   image.Point     // where the row being drawn starts, in the pane: for the text record
+	bar      image.Rectangle // the scroll bar's track, as last drawn
+	kinds    []*kindSetting  // in Detectors' order
+	loaded   bool            // the fields hold the settings in effect
+	resetAll widget.Clickable
+	small    bool // said it is too small, last frame
+}
+
+// kindSetting is one detector's row: its box, and its thresholds shown when open.
+type kindSetting struct {
+	d    detect.Detector
+	on   bool
+	box  widget.Clickable
+	fold widget.Clickable
+	open bool
+	vals []*valueSetting
+	// As last drawn, in the pane; empty when not: for tests.
+	boxAt, foldAt image.Rectangle
+}
+
+// valueSetting is one threshold's field.
+type valueSetting struct {
+	t     detect.Threshold
+	ed    widget.Editor
+	reset widget.Clickable
+	note  string // why the value used isn't the text: not a number, or kept in range
+	// As last drawn, in the pane; empty when not: for tests.
+	fieldAt, resetAt image.Rectangle
+}
+
+const (
+	settingsIntroH = unit.Dp(68)
+	settingsHeadH  = unit.Dp(34)
+	settingsKindH  = unit.Dp(40)
+	settingsValueH = unit.Dp(30) // a threshold on one line; on two in a narrow pane
+	settingsTwoH   = unit.Dp(54)
+	settingsWideDp = unit.Dp(460) // the least width for a threshold on one line
+	settingsIndent = unit.Dp(30)
+	settingsFieldW = unit.Dp(72)
+)
+
+// settingsFewestDp is the size below which the pane says it is too small (#39).
+var settingsFewestDp = image.Pt(280, 120)
+
+func (s *Settings) commands() []command { return nil }
+func (s *Settings) reset()              {}
+func (s *Settings) stop()               {}
+
+// typing reports whether one of the pane's fields has the caret.
+func (s *Settings) typing(gtx layout.Context) bool {
+	for _, k := range s.kinds {
+		for _, vs := range k.vals {
+			if gtx.Focused(&vs.ed) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// load sets the fields from the settings in effect.
+func (s *Settings) load(cfg detect.Config) {
+	for _, k := range s.kinds {
+		k.on = k.d.On && !slices.Contains(cfg.Off, k.d.Name)
+		for _, vs := range k.vals {
+			v, ok := cfg.Thresholds[k.d.Name][vs.t.Key]
+			if !ok {
+				v = vs.t.Default
+			}
+			vs.ed.SetText(numberText(v, vs.t.Integer))
+			vs.note = ""
+		}
+	}
+	s.loaded = true
+}
+
+// numberText writes v as a field shows it.
+func numberText(v float64, integer bool) string {
+	if integer {
+		return strconv.FormatFloat(math.Round(v), 'f', 0, 64)
+	}
+	return strconv.FormatFloat(v, 'f', -1, 64)
+}
+
+// value is the number vs's text asks for, clamped to its range, and the note saying why it
+// differs from the text: the default for a text that isn't a number.
+func (vs *valueSetting) value() (float64, string) {
+	t := vs.t
+	txt := strings.TrimSpace(vs.ed.Text())
+	v, err := strconv.ParseFloat(txt, 64)
+	if err != nil || math.IsNaN(v) || math.IsInf(v, 0) {
+		return t.Default, "Not a number: the default, " + numberText(t.Default, t.Integer) + ", is used"
+	}
+	c := min(max(v, t.Min), t.Max)
+	if t.Integer {
+		c = math.Round(c)
+	}
+	if c != v {
+		return c, "Kept to " + numberText(t.Min, t.Integer) + "–" + numberText(t.Max, t.Integer) + ": " + numberText(c, t.Integer) + " is used"
+	}
+	return c, ""
+}
+
+// config is the settings the fields ask for: only what differs from the defaults. The watch
+// rules are kept as they are.
+func (s *Settings) config() detect.Config {
+	cur := s.v.prefs.settings.Findings.Config
+	cfg := detect.Config{Watch: slices.Clone(cur.Watch)}
+	for _, k := range s.kinds {
+		if k.d.On && !k.on {
+			cfg.Off = append(cfg.Off, k.d.Name)
+		}
+		for _, vs := range k.vals {
+			v, note := vs.value()
+			vs.note = note
+			if v == vs.t.Default {
+				continue
+			}
+			if cfg.Thresholds == nil {
+				cfg.Thresholds = map[string]map[string]float64{}
+			}
+			if cfg.Thresholds[k.d.Name] == nil {
+				cfg.Thresholds[k.d.Name] = map[string]float64{}
+			}
+			cfg.Thresholds[k.d.Name][vs.t.Key] = v
+		}
+	}
+	return cfg
+}
+
+// family is a kind's family: its name up to the first dot.
+func family(name string) string {
+	f, _, _ := strings.Cut(name, ".")
+	return f
+}
+
+func (s *Settings) layout(gtx layout.Context, th *Theme) {
+	if !s.loaded {
+		s.load(s.v.prefs.settings.Findings.Config)
+	}
+	size := gtx.Constraints.Max
+	if s.small = size.X < gtx.Dp(unit.Dp(settingsFewestDp.X)) || size.Y < gtx.Dp(unit.Dp(settingsFewestDp.Y)); s.small {
+		hint(gtx, th, "Too small for the settings: make the pane larger.")
+		return
+	}
+	changed := false
+	if s.resetAll.Clicked(gtx) {
+		s.load(detect.Config{Watch: s.v.prefs.settings.Findings.Watch})
+		changed = true
+	}
+	for _, k := range s.kinds {
+		if k.box.Clicked(gtx) {
+			k.on, changed = !k.on, true
+		}
+		if k.fold.Clicked(gtx) {
+			k.open = !k.open
+		}
+		for _, vs := range k.vals {
+			if vs.reset.Clicked(gtx) {
+				vs.ed.SetText(numberText(vs.t.Default, vs.t.Integer))
+				changed = true
+			}
+			for {
+				ev, ok := vs.ed.Update(gtx)
+				if !ok {
+					break
+				}
+				if _, ok := ev.(widget.ChangeEvent); ok {
+					changed = true
+				}
+			}
+			for {
+				ev, ok := gtx.Event(key.Filter{Focus: &vs.ed, Name: key.NameEscape})
+				if !ok {
+					break
+				}
+				if e, ok := ev.(key.Event); ok && e.State == key.Press {
+					gtx.Execute(key.FocusCmd{}) // leave the field
+				}
+			}
+		}
+	}
+	if changed {
+		s.v.setFindingsConfig(s.config())
+	}
+
+	// Rows of fixed heights, so each one's place in the pane is known (the text record's).
+	type row struct {
+		h    int
+		draw func(gtx layout.Context)
+	}
+	rows := []row{{gtx.Dp(settingsIntroH), func(gtx layout.Context) { s.intro(gtx, th) }}}
+	bw := gtx.Dp(tableBarW)
+	two := size.X-bw < gtx.Dp(settingsWideDp)
+	valueH := gtx.Dp(settingsValueH)
+	if two {
+		valueH = gtx.Dp(settingsTwoH)
+	}
+	for _, k := range s.kinds { // as drawn this frame
+		k.boxAt, k.foldAt = image.Rectangle{}, image.Rectangle{}
+		for _, vs := range k.vals {
+			vs.fieldAt, vs.resetAt = image.Rectangle{}, image.Rectangle{}
+		}
+	}
+	fam := ""
+	for _, k := range s.kinds {
+		if f := family(k.d.Name); f != fam {
+			fam = f
+			rows = append(rows, row{gtx.Dp(settingsHeadH), func(gtx layout.Context) { s.heading(gtx, th, detect.FamilyTitle(f)) }})
+		}
+		rows = append(rows, row{gtx.Dp(settingsKindH), func(gtx layout.Context) { s.kindRow(gtx, th, k) }})
+		if k.open {
+			for _, vs := range k.vals {
+				rows = append(rows, row{valueH, func(gtx layout.Context) { s.valueRow(gtx, th, vs, two) }})
+			}
+		}
+	}
+	// The last first row: the one from which the rest all fit.
+	last, rest := len(rows), 0
+	for last > 0 && rest+rows[last-1].h <= size.Y {
+		last--
+		rest += rows[last].h
+	}
+	s.scrollEvents(gtx, size, len(rows), last)
+	s.first = max(min(s.first, last), 0)
+
+	fillRect(gtx.Ops, image.Rectangle{Max: size}, th.Background)
+	area := clip.Rect(image.Rectangle{Max: size}).Push(gtx.Ops)
+	event.Op(gtx.Ops, s)
+	area.Pop()
+	view := clip.Rect(image.Rect(0, 0, size.X-bw, size.Y)).Push(gtx.Ops)
+	y, shown := 0, 0
+	g := gtx
+	for _, r := range rows[s.first:] {
+		if y+r.h > size.Y {
+			break // only whole rows: a cut one would hide half a field
+		}
+		s.origin = image.Pt(0, y)
+		g.Constraints = layout.Exact(image.Pt(size.X-bw, r.h))
+		st := op.Offset(s.origin).Push(gtx.Ops)
+		r.draw(g)
+		st.Pop()
+		y += r.h
+		shown++
+	}
+	view.Pop()
+
+	// The scroll bar, when the rows don't all fit.
+	s.bar = image.Rectangle{}
+	if last > 0 {
+		s.bar = image.Rect(size.X-bw, 0, size.X, size.Y)
+		thumbH := max(size.Y*shown/len(rows), gtx.Dp(24))
+		ty := (size.Y - thumbH) * s.first / last
+		fillRect(gtx.Ops, s.bar, th.Surface)
+		fillRect(gtx.Ops, image.Rect(size.X-bw+gtx.Dp(2), ty, size.X-gtx.Dp(2), ty+thumbH), th.Bars)
+	}
+}
+
+// scrollEvents takes the wheel, a row a notch, and a press on the bar's track pages.
+func (s *Settings) scrollEvents(gtx layout.Context, size image.Point, n, last int) {
+	for {
+		ev, ok := gtx.Event(pointer.Filter{Target: s, Kinds: pointer.Scroll | pointer.Press,
+			ScrollY: pointer.ScrollRange{Min: math.MinInt32, Max: math.MaxInt32}})
+		if !ok {
+			return
+		}
+		e, ok := ev.(pointer.Event)
+		if !ok {
+			continue
+		}
+		switch e.Kind {
+		case pointer.Scroll:
+			switch {
+			case e.Scroll.Y > 0:
+				s.first++
+			case e.Scroll.Y < 0:
+				s.first--
+			}
+		case pointer.Press:
+			if p := image.Pt(int(e.Position.X), int(e.Position.Y)); p.In(s.bar) && last > 0 {
+				page := max(n-last, 1)
+				if p.Y < size.Y*s.first/last {
+					s.first -= page
+				} else {
+					s.first += page
+				}
+			}
+		}
+		s.first = max(min(s.first, last), 0)
+	}
+}
+
+// intro says how the settings apply, and holds "Reset all to defaults".
+func (s *Settings) intro(gtx layout.Context, th *Theme) {
+	w, pad := gtx.Constraints.Max.X, gtx.Dp(12)
+	s.text(gtx, th, "Detection runs again a second after your last change. Saved in settings.json.", pad, pad, w-2*pad, 12, th.TextMuted, false)
+	cfg := s.v.prefs.settings.Findings.Config
+	s.button(gtx, th, &s.resetAll, "Reset all to defaults", pad, pad+gtx.Dp(28), len(cfg.Off) > 0 || len(cfg.Thresholds) > 0)
+}
+
+// heading is a family's title, under a divider.
+func (s *Settings) heading(gtx layout.Context, th *Theme, title string) {
+	w, pad := gtx.Constraints.Max.X, gtx.Dp(12)
+	fillRect(gtx.Ops, image.Rect(pad, gtx.Dp(8), w-pad, gtx.Dp(9)), th.Divider)
+	s.text(gtx, th, title, pad, gtx.Dp(14), w-2*pad, 13, th.Text, true)
+}
+
+// kindRow is a detector's box, title and help, with its thresholds' fold on the right.
+func (s *Settings) kindRow(gtx layout.Context, th *Theme, k *kindSetting) {
+	w, h, pad := gtx.Constraints.Max.X, gtx.Dp(settingsKindH), gtx.Dp(12)
+	right := w - pad
+	if len(k.vals) > 0 {
+		// The fold, saying how many of its values are changed: in words if there's room.
+		word := "Thresholds"
+		if n := changedValues(k); n > 0 {
+			word = fmt.Sprintf("Thresholds (%d changed)", n)
+			if toolButtonWidth(gtx, th, word) > w/2 {
+				word = fmt.Sprintf("Thresholds (%d)", n)
+			}
+		}
+		fw := toolButtonWidth(gtx, th, word)
+		if fw <= w*2/3 {
+			right -= fw
+			toolButton(gtx, th, &k.fold, word, right, (h-gtx.Dp(24))/2)
+			k.foldAt = image.Rect(right, (h-gtx.Dp(24))/2, right+fw, (h+gtx.Dp(24))/2).Add(s.origin)
+			at := s.origin.Add(image.Pt(right+gtx.Dp(8), (h-gtx.Dp(24))/2+gtx.Dp(4)))
+			logText(word, word, image.Rectangle{Min: at, Max: at.Add(image.Pt(fw-gtx.Dp(28), gtx.Dp(16)))}, image.Rectangle{Min: at.Sub(image.Pt(gtx.Dp(8), 0)), Max: at.Add(image.Pt(fw-gtx.Dp(8), gtx.Dp(16)))})
+			right -= gtx.Dp(8)
+		}
+	}
+	// The box and the words are one click target.
+	g := gtx
+	g.Constraints = layout.Exact(image.Pt(max(right, 0), h))
+	k.box.Layout(g, func(gtx layout.Context) layout.Dimensions {
+		if k.box.Hovered() {
+			fillRect(gtx.Ops, image.Rectangle{Max: gtx.Constraints.Max}, withAlpha(th.Divider, 0x80))
+		}
+		mk := gtx.Dp(menuMarkDp)
+		drawMark(gtx, image.Rect(pad, gtx.Dp(7), pad+mk, gtx.Dp(7)+mk), boxMark(k.on), th.Text, th.TextMuted)
+		k.boxAt = image.Rect(pad, gtx.Dp(7), pad+mk, gtx.Dp(7)+mk).Add(s.origin)
+		tx := pad + mk + gtx.Dp(10)
+		tw := gtx.Constraints.Max.X - tx
+		s.text(gtx, th, k.d.Title, tx, gtx.Dp(3), tw, 13, th.Text, false)
+		s.text(gtx, th, k.d.Help, tx, gtx.Dp(21), tw, 11, th.TextMuted, false)
+		return layout.Dimensions{Size: gtx.Constraints.Max}
+	})
+}
+
+// changedValues counts k's thresholds not at their defaults.
+func changedValues(k *kindSetting) int {
+	n := 0
+	for _, vs := range k.vals {
+		if v, _ := vs.value(); v != vs.t.Default {
+			n++
+		}
+	}
+	return n
+}
+
+// valueRow is a threshold's label, field and unit, its default, a reset when changed, and the
+// note when the text isn't what is used.
+func (s *Settings) valueRow(gtx layout.Context, th *Theme, vs *valueSetting, two bool) {
+	w, pad := gtx.Constraints.Max.X, gtx.Dp(12)
+	x := pad + gtx.Dp(settingsIndent)
+	fw := gtx.Dp(settingsFieldW)
+	y := 0 // the field's line
+	if two {
+		s.text(gtx, th, vs.t.Label, x, gtx.Dp(4), w-pad-x, 12, th.Text, false)
+		y = gtx.Dp(24)
+	} else {
+		lw := gtx.Dp(200)
+		s.text(gtx, th, vs.t.Label, x, gtx.Dp(7), lw-gtx.Dp(8), 12, th.Text, false)
+		x += lw
+	}
+	field := image.Rect(x, y+gtx.Dp(3), x+fw, y+gtx.Dp(27))
+	if field.Max.X > w-pad {
+		return
+	}
+	vs.fieldAt = field.Add(s.origin)
+	fillRect(gtx.Ops, field, th.Surface)
+	border, bw := th.Divider, max(gtx.Dp(1), 1)
+	switch {
+	case vs.note != "":
+		border, bw = th.Playhead, gtx.Dp(2)
+	case gtx.Focused(&vs.ed):
+		border = th.NodeStroke
+	}
+	frame(gtx.Ops, field, bw, border)
+	e := material.Editor(th.M, &vs.ed, "")
+	e.TextSize, e.Color, e.SelectionColor = unit.Sp(12), th.Text, th.Selection
+	st := op.Offset(field.Min.Add(image.Pt(gtx.Dp(6), gtx.Dp(5)))).Push(gtx.Ops)
+	g := gtx
+	g.Constraints = layout.Exact(image.Pt(max(field.Dx()-gtx.Dp(12), 0), max(field.Dy()-gtx.Dp(8), 0)))
+	e.Layout(g)
+	st.Pop()
+	x = field.Max.X + gtx.Dp(6)
+	rest := w - pad - x
+	after := vs.t.Unit
+	if v, _ := vs.value(); v != vs.t.Default {
+		after = strings.TrimSpace(after + " · default " + numberText(vs.t.Default, vs.t.Integer))
+	}
+	if vs.note != "" {
+		after = "! " + vs.note
+	}
+	c := th.TextMuted
+	if vs.note != "" {
+		c = th.Playhead
+	}
+	if v, _ := vs.value(); v != vs.t.Default || vs.note != "" {
+		bw := plainButtonWidth(gtx, th, "Reset")
+		if bw <= rest/2 {
+			s.button(gtx, th, &vs.reset, "Reset", w-pad-bw, y+gtx.Dp(3), true)
+			vs.resetAt = image.Rect(w-pad-bw, y+gtx.Dp(3), w-pad, y+gtx.Dp(27)).Add(s.origin)
+			rest -= bw + gtx.Dp(8)
+		}
+	}
+	s.text(gtx, th, after, x, y+gtx.Dp(7), rest, 12, c, false)
+}
+
+// text draws str at (x, y) at sp, shortened to w with "…" (or not at all), records it, and
+// returns its size.
+func (s *Settings) text(gtx layout.Context, th *Theme, str string, x, y, w int, sp unit.Sp, c color.NRGBA, bold bool) image.Point {
+	measure := func(t string) image.Point {
+		l := material.Label(th.M, sp, t)
+		l.MaxLines = 1
+		if bold {
+			l.Font.Weight = font.Bold
+		}
+		g := gtx
+		g.Constraints = layout.Constraints{Max: image.Pt(1<<20, 1<<20)}
+		m := op.Record(gtx.Ops)
+		d := l.Layout(g)
+		m.Stop()
+		return d.Size
+	}
+	t := shorten(str, w, func(t string) int { return measure(t).X })
+	if t == "" {
+		return image.Point{}
+	}
+	sz := measure(t)
+	label(gtx, th, t, x, y, sp, c, bold)
+	at := s.origin.Add(image.Pt(x, y))
+	logText(t, str, image.Rectangle{Min: at, Max: at.Add(sz)}, image.Rectangle{Min: at, Max: at.Add(image.Pt(w, sz.Y))})
+	return sz
+}
+
+// button is plainButton in a row, its words recorded.
+func (s *Settings) button(gtx layout.Context, th *Theme, c *widget.Clickable, str string, x, y int, enabled bool) image.Point {
+	sz := plainButton(gtx, th, c, str, x, y, enabled)
+	at := s.origin.Add(image.Pt(x, y))
+	logText(str, str, image.Rect(at.X+gtx.Dp(8), at.Y+gtx.Dp(4), at.X+sz.X-gtx.Dp(8), at.Y+sz.Y-gtx.Dp(4)), image.Rectangle{Min: at, Max: at.Add(sz)})
+	return sz
+}
+
+// plainButtonWidth is plainButton's width for s.
+func plainButtonWidth(gtx layout.Context, th *Theme, s string) int {
+	return textWidth(gtx, th, s) + gtx.Dp(16)
+}
+
+// plainButton draws a button reading s at (x, y), muted and inert when not enabled, and returns
+// its size.
+func plainButton(gtx layout.Context, th *Theme, c *widget.Clickable, s string, x, y int, enabled bool) image.Point {
+	sz := image.Pt(plainButtonWidth(gtx, th, s), gtx.Dp(24))
+	st := op.Offset(image.Pt(x, y)).Push(gtx.Ops)
+	defer st.Pop()
+	draw := func(gtx layout.Context) layout.Dimensions {
+		bg, fg := th.Divider, th.Text
+		if !enabled {
+			bg, fg = th.Surface, th.TextMuted
+		} else if c.Hovered() {
+			bg = th.Bars
+		}
+		fillRect(gtx.Ops, image.Rectangle{Max: sz}, bg)
+		label(gtx, th, s, gtx.Dp(8), gtx.Dp(4), 12, fg, false)
+		return layout.Dimensions{Size: sz}
+	}
+	if !enabled {
+		draw(gtx)
+		return sz
+	}
+	c.Layout(gtx, draw)
+	return sz
+}

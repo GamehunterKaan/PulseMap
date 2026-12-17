@@ -476,6 +476,20 @@ dir       = "src" | "dst"
   toolbar, the footer and two findings, it says "Too small for the findings: make the pane
   larger." (#36); narrower rows drop the start time before the kind, and the footer's count
   shortens with "…" before it meets the sort menu.
+- **Detection settings** (D148(5), D172), opened by hand only: by "Show Detection settings pane"
+  or the last entry of Findings' Kinds menu, "Detection settings…"; it opens as a tab in the
+  Graph's stack (else beside Findings or Details), and no layout opens it by itself, old ones
+  included. A line says detection runs again a second after the last change and the settings are
+  saved in settings.json, with "Reset all to defaults" (off with nothing changed). Under each
+  family's title, every kind: a box (on or off), its title and help, and a "Thresholds" button
+  folding its numbers in and out ("Thresholds (2 changed)", or "(2)" where narrow). A threshold:
+  its label, a number field, its unit, "· default n" and "Reset" when changed. A number out of
+  range is kept to it and one that isn't a number uses the default, either said in the warning
+  colour with a thicker field border. Narrower than 460 dp a threshold takes two lines (the label
+  over the field). Only what differs from the defaults is saved (S2): a value typed back to its
+  default leaves the file. The pane scrolls by whole rows (the wheel a row a notch, a press on the
+  bar's track a page). While a field has the caret the window's shortcuts pause; Escape leaves
+  it. Smaller than 280 × 120 dp it says "Too small for the settings: make the pane larger."
 - **Small panes** (#36, #39): no text overlaps another or is cut mid-word; a text that has no
   room shortens with "…" or is left out. Lanes' names take at most what leaves a few bars beside
   them and "Scale:" gives way before the chips; the Flows table's headers and cells shorten to
@@ -752,7 +766,8 @@ dir       = "src" | "dst"
 A layout or settings file that can't be read, or has another version, is renamed to `*.bad`, one
 line is logged, and the defaults are used. A layout file is sanitised: unknown pane kinds and
 repeats are dropped, fractions clamped to 10–90 %, depth capped at 16; a pane kind it never
-mentions (closed or open) opens at its default place.
+mentions (closed or open) opens at its default place, except Detection settings, which opens only
+by hand (D172).
 
 ## 10. Trust and security
 
