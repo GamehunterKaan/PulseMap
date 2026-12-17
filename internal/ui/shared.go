@@ -42,6 +42,10 @@ type shared struct {
 		in     []engine.Finding
 	}
 
+	// The Findings pane's Strength and Kinds choices, which the Graph's rings and the Timeline's
+	// marks follow too (D203).
+	choice findingChoice
+
 	// The latest finished count (nil before the first), and the one running.
 	derived *derived
 	scan    scanner
@@ -240,6 +244,18 @@ func (s *shared) selectedFinding() *engine.Finding {
 		}
 	}
 	return s.finding.f
+}
+
+// findingChoice is which findings the Strength and Kinds choices let through: gen moves on every
+// change, for what is worked out from it.
+type findingChoice struct {
+	minGrade engine.Grade
+	hidden   map[engine.FindingKind]bool // kinds unticked in the checklist
+	gen      int
+}
+
+func (c *findingChoice) shows(f *engine.Finding) bool {
+	return f.Grade >= c.minGrade && !c.hidden[f.Kind]
 }
 
 // selectFinding selects f's subject and remembers f as the selected finding; a finding with no

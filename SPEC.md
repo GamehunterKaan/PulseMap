@@ -419,7 +419,9 @@ dir       = "src" | "dst"
   colour, 1.5, 2.5 or 3.5 dp wide by strength; the Timeline marks every finding on the overview
   strip (a line over its spans, a tick at its start, taller the stronger) and with a small
   triangle at its start over the activity, and tints the selected finding's spans. Context
-  findings are marked nowhere. Every control is also a command (D42): "Search findings"
+  findings are marked nowhere. Rings and marks follow the pane's Strength and Kinds choices: a
+  finding they hide is neither ringed nor marked (D203); search and the two toggles narrow the
+  list only. Every control is also a command (D42): "Search findings"
   (Ctrl+Shift+F; Escape leaves the field), "Findings strength…", "Finding kinds…" and the two
   toggles; each brings the pane to the front first. Where the toolbar is too narrow its controls wrap to a further line. While a rerun
   runs the footer says "updating…"; after a rerun that failed or was stopped, with the previous

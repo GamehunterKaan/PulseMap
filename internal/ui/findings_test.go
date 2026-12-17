@@ -192,21 +192,23 @@ func TestFindingsChoices(t *testing.T) {
 		t.Fatalf("by strength: %q\nwant %q", got, want)
 	}
 
-	p.minGrade = engine.GradeMedium
+	p.s.choice.minGrade = engine.GradeMedium
+	p.s.choice.gen++
 	h.frame()
 	if got := shownTitles(p); !slices.Equal(got, want[:4]) {
 		t.Fatalf("medium and up: %q", got)
 	}
-	p.minGrade = engine.GradeLow
+	p.s.choice.minGrade = engine.GradeLow
+	p.s.choice.gen++
 
-	p.hidden[kindOf(t, "scan.port")] = true
-	p.hiddenGen++
+	p.s.choice.hidden[kindOf(t, "scan.port")] = true
+	p.s.choice.gen++
 	h.frame()
 	if got := len(p.shown); got != 6 || p.kindsLabel() != "Kinds: 6 of 7" {
 		t.Fatalf("a kind unticked: %d shown, %q", got, p.kindsLabel())
 	}
-	clear(p.hidden)
-	p.hiddenGen++
+	clear(p.s.choice.hidden)
+	p.s.choice.gen++
 
 	for q, n := range map[string]int{"10.0.0.0/30": 5, "fd00::/16": 1, "fd00::1": 1, "beacon": 1, "port beacon": 0, "SCANS": 2, "nonesuch": 0, "": 7} {
 		p.search.SetText(q)
@@ -342,40 +344,68 @@ func TestRenderFindings(t *testing.T) {
 }
 
 // The Graph rings each finding's subject with its strongest grade: endpoints, a conversation's
-// and a flow's two ends; context findings ring nothing.
+// and a flow's two ends; context findings ring nothing. Rings and the Timeline's strip marks
+// follow the pane's Strength and Kinds choices (D203).
 func TestFindingRings(t *testing.T) {
 	h, _ := findingsHarness(t, DarkPalette, image.Pt(1280, 800))
 	g := &h.v.graph
-	grades := g.ringGrades()
 	c := h.v.capture
-	want := map[engine.EndpointID]engine.Grade{}
-	for _, f := range standInFindings(t, c) {
-		var eps []engine.EndpointID
-		eps = append(eps, f.Subject.Endpoints...)
-		for _, id := range f.Subject.Conversations {
-			eps = append(eps, c.Conversations()[id].A, c.Conversations()[id].B)
+	tl := h.v.panes[PaneTimeline].(*Timeline)
+	check := func(what string, shows func(engine.Finding) bool, marks int) {
+		t.Helper()
+		h.v.choice.gen++
+		h.frame()
+		byNode := map[int32]engine.Grade{}
+		for _, f := range standInFindings(t, c) {
+			if f.Kind.Context() || !shows(f) {
+				continue
+			}
+			eps := slices.Clone(f.Subject.Endpoints)
+			for _, id := range f.Subject.Conversations {
+				eps = append(eps, c.Conversations()[id].A, c.Conversations()[id].B)
+			}
+			for _, id := range f.Subject.Flows {
+				eps = append(eps, c.Flows()[id].A, c.Flows()[id].B)
+			}
+			for _, e := range eps {
+				if n := g.cut.nodeOf(e); n >= 0 {
+					byNode[n] = max(byNode[n], f.Grade)
+				}
+			}
 		}
-		for _, id := range f.Subject.Flows {
-			eps = append(eps, c.Flows()[id].A, c.Flows()[id].B)
+		for n, gr := range g.ringGrades() {
+			if gr != byNode[int32(n)] {
+				t.Errorf("%s: node %d ringed %d, want %d", what, n, gr, byNode[int32(n)])
+			}
 		}
-		for _, e := range eps {
-			want[e] = max(want[e], f.Grade)
+		got := 0
+		for _, gr := range tl.stripM.start {
+			got += int(min(gr, 1))
+		}
+		if got != marks {
+			t.Errorf("%s: %d strip marks, want %d", what, got, marks)
 		}
 	}
-	byNode := map[int32]engine.Grade{}
-	for e, gr := range want {
-		if n := g.cut.nodeOf(e); n >= 0 {
-			byNode[n] = max(byNode[n], gr)
-		}
+	check("every finding", func(engine.Finding) bool { return true }, 6)
+	if g.ringGrades()[g.cut.nodeOf(1)] != engine.GradeHigh {
+		t.Fatalf("endpoint 1 ringed %d", g.ringGrades()[g.cut.nodeOf(1)])
 	}
-	for n, gr := range grades {
-		if gr != byNode[int32(n)] {
-			t.Errorf("node %d ringed %d, want %d", n, gr, byNode[int32(n)])
-		}
+	scan := kindOf(t, "scan.port")
+	h.v.choice.hidden[scan] = true
+	check("scans hidden", func(f engine.Finding) bool { return f.Kind != scan }, 5)
+	clear(h.v.choice.hidden)
+	odd := kindOf(t, "header.odd-address")
+	if g.ringGrades()[g.cut.nodeOf(6)] == 0 {
+		t.Fatal("fd00::1 not ringed")
 	}
-	if len(byNode) < 4 || byNode[g.cut.nodeOf(1)] != engine.GradeHigh {
-		t.Fatalf("rings %v", byNode)
+	h.v.choice.hidden[odd] = true
+	check("odd addresses hidden", func(f engine.Finding) bool { return f.Kind != odd }, 5)
+	if g.ringGrades()[g.cut.nodeOf(6)] != 0 {
+		t.Fatal("fd00::1 still ringed with its only kind hidden")
 	}
+	clear(h.v.choice.hidden)
+	h.v.choice.minGrade = engine.GradeHigh
+	check("high only", func(f engine.Finding) bool { return f.Grade == engine.GradeHigh }, 2)
 }
 
 // The Kinds button opens the checklist; ticking a kind hides it and the checklist stays open.
@@ -387,8 +417,8 @@ func TestFindingsKindsClick(t *testing.T) {
 		t.Fatal("the Kinds button opened no menu")
 	}
 	h.chooseEntry("✓ " + detect.KindTitle(kindOf(t, "scan.port")))
-	if !h.v.menu.open || !p.hidden[kindOf(t, "scan.port")] {
-		t.Fatalf("menu open %v, hidden %v", h.v.menu.open, p.hidden)
+	if !h.v.menu.open || !p.s.choice.hidden[kindOf(t, "scan.port")] {
+		t.Fatalf("menu open %v, hidden %v", h.v.menu.open, p.s.choice.hidden)
 	}
 	h.press(key.NameEscape, 0)
 	if h.v.menu.open || slices.Contains(shownTitles(p), detect.KindTitle(kindOf(t, "scan.port"))) {
@@ -425,8 +455,8 @@ func TestFindingsCommands(t *testing.T) {
 	}
 	h.run("Findings strength…")
 	h.chooseEntry("    high")
-	if p.minGrade != engine.GradeHigh || len(p.shown) != 2 {
-		t.Fatalf("min grade %v, %d shown", p.minGrade, len(p.shown))
+	if p.s.choice.minGrade != engine.GradeHigh || len(p.shown) != 2 {
+		t.Fatalf("min grade %v, %d shown", p.s.choice.minGrade, len(p.shown))
 	}
 	h.run("Finding kinds…")
 	if !h.v.menu.open {

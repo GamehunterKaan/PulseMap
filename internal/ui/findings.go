@@ -75,9 +75,6 @@ type Findings struct {
 	strengthBtn, kindsBtn  widget.Clickable
 	sortBtn                widget.Clickable
 	inWindow, matching     widget.Bool
-	minGrade               engine.Grade
-	hidden                 map[engine.FindingKind]bool // kinds unticked in the checklist
-	hiddenGen              int
 	sortBy                 int
 	kindsAt, sortAt, strAt image.Point // where the menus open, as last drawn
 	bodyTop                int         // where the rows start, as last drawn
@@ -111,21 +108,20 @@ type findingRows struct {
 
 // shownKey is what the rows shown were chosen and ordered by.
 type shownKey struct {
-	rows      *findingRows
-	query     string
-	minGrade  engine.Grade
-	hiddenGen int
-	inWindow  bool
-	win       engine.Window
-	matching  bool
-	sortBy    int
+	rows     *findingRows
+	query    string
+	choice   int // shared.choice.gen
+	inWindow bool
+	win      engine.Window
+	matching bool
+	sortBy   int
 }
 
 func (p *Findings) reset() {
-	*p = Findings{s: p.s, wake: p.wake, focused: p.focused, menu: p.menu, front: p.front, minGrade: engine.GradeLow,
-		hidden: map[engine.FindingKind]bool{}, made: make(chan *findingRows, 1),
+	*p = Findings{s: p.s, wake: p.wake, focused: p.focused, menu: p.menu, front: p.front, made: make(chan *findingRows, 1),
 		bold: cellText{font: font.Font{Weight: font.Bold}}}
 	p.search.SingleLine, p.search.Submit = true, true
+	p.s.choice = findingChoice{minGrade: engine.GradeLow, hidden: map[engine.FindingKind]bool{}}
 }
 
 func (p *Findings) stop() {}
@@ -311,8 +307,8 @@ func (r *findingRow) matches(words []string) bool {
 
 // choose picks and orders the rows shown, again only when what they depend on changed.
 func (p *Findings) choose(marks []bool) {
-	k := shownKey{rows: p.rows, query: strings.ToLower(strings.TrimSpace(p.search.Text())), minGrade: p.minGrade,
-		hiddenGen: p.hiddenGen, inWindow: p.inWindow.Value, matching: p.matching.Value && p.s.filter != nil, sortBy: p.sortBy}
+	k := shownKey{rows: p.rows, query: strings.ToLower(strings.TrimSpace(p.search.Text())), choice: p.s.choice.gen,
+		inWindow: p.inWindow.Value, matching: p.matching.Value && p.s.filter != nil, sortBy: p.sortBy}
 	if k.inWindow {
 		k.win = p.s.window()
 	}
@@ -330,7 +326,7 @@ func (p *Findings) choose(marks []bool) {
 		r := &p.rows.rows[i]
 		f := r.f
 		switch {
-		case f.Grade < k.minGrade, p.hidden[f.Kind]:
+		case !p.s.choice.shows(f):
 			continue
 		case k.inWindow && !inWindow(f.Spans, k.win):
 			continue
@@ -501,7 +497,7 @@ func (p *Findings) toolbar(gtx layout.Context, th *Theme) {
 		w    int
 		draw func(x, y int)
 	}
-	strength := "Strength: " + findingStrengths[p.minGrade]
+	strength := "Strength: " + findingStrengths[p.s.choice.minGrade]
 	kinds := p.kindsLabel()
 	controls := []control{
 		{toolButtonWidth(gtx, th, strength), func(x, y int) {
@@ -572,7 +568,7 @@ func (p *Findings) kinds() (kinds []engine.FindingKind, shown int) {
 	for _, k := range engine.Kinds() {
 		if have[k] {
 			kinds = append(kinds, k)
-			if !p.hidden[k] {
+			if !p.s.choice.hidden[k] {
 				shown++
 			}
 		}
@@ -583,8 +579,8 @@ func (p *Findings) kinds() (kinds []engine.FindingKind, shown int) {
 func (p *Findings) strengthMenu() {
 	var entries []menuEntry
 	for g := engine.GradeLow; g <= engine.GradeHigh; g++ {
-		entries = append(entries, menuEntry{title: tick(p.minGrade == g) + findingStrengths[g], enabled: true,
-			run: func() { p.minGrade = g }})
+		entries = append(entries, menuEntry{title: tick(p.s.choice.minGrade == g) + findingStrengths[g], enabled: true,
+			run: func() { p.s.choice.minGrade = g; p.s.choice.gen++ }})
 	}
 	p.menu(p.strAt, entries)
 }
@@ -597,14 +593,14 @@ func (p *Findings) kindsMenu() {
 		n[p.rows.list[i].Kind]++
 	}
 	again := func(f func()) func() {
-		return func() { f(); p.hiddenGen++; p.kindsMenu() }
+		return func() { f(); p.s.choice.gen++; p.kindsMenu() }
 	}
 	entries := []menuEntry{
-		{title: "Show every kind", enabled: shown < len(kinds), run: again(func() { clear(p.hidden) })},
+		{title: "Show every kind", enabled: shown < len(kinds), run: again(func() { clear(p.s.choice.hidden) })},
 	}
 	for _, k := range kinds {
-		entries = append(entries, menuEntry{title: tick(!p.hidden[k]) + detect.KindTitle(k), keys: fmt.Sprint(n[k]), enabled: true,
-			run: again(func() { p.hidden[k] = !p.hidden[k] })})
+		entries = append(entries, menuEntry{title: tick(!p.s.choice.hidden[k]) + detect.KindTitle(k), keys: fmt.Sprint(n[k]), enabled: true,
+			run: again(func() { p.s.choice.hidden[k] = !p.s.choice.hidden[k] })})
 	}
 	p.menu(p.kindsAt, entries)
 }

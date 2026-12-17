@@ -16,13 +16,15 @@ import (
 // Findings outside their pane (D148(5), D192(2), D198(4)): the Graph rings each finding's subject
 // in the findings' colour, thicker the stronger it is; the Timeline marks every finding on the
 // overview strip and at its start over the activity, and tints the selected finding's span.
-// Context findings, which qualify the capture as a whole, are marked nowhere.
+// Context findings, which qualify the capture as a whole, are marked nowhere, and neither are
+// findings the pane's Strength and Kinds choices hide (D203).
 
 // findingRings is each node's strongest finding, for one list and one cut of the Graph.
 type findingRings struct {
-	list  []engine.Finding
-	cut   *graphCut
-	grade []engine.Grade // by node; 0: none
+	list   []engine.Finding
+	cut    *graphCut
+	choice int
+	grade  []engine.Grade // by node; 0: none
 }
 
 // ringGrades is the grade each node of the current cut is ringed with, worked out again only
@@ -34,11 +36,11 @@ func (g *Graph) ringGrades() []engine.Grade {
 	}
 	list, _, _ := g.s.view().Findings()
 	r := &g.rings
-	if r.cut == g.cut && sameList(r.list, list) {
+	if r.cut == g.cut && sameList(r.list, list) && r.choice == g.s.choice.gen {
 		return r.grade
 	}
 	c := g.cut
-	r.list, r.cut = list, c
+	r.list, r.cut, r.choice = list, c, g.s.choice.gen
 	r.grade = grow(r.grade[:0], len(c.nodes))[:len(c.nodes)]
 	clear(r.grade)
 	convs, flows := g.s.capture.Conversations(), g.s.capture.Flows()
@@ -49,7 +51,7 @@ func (g *Graph) ringGrades() []engine.Grade {
 	}
 	for i := range list {
 		f := &list[i]
-		if f.Kind.Context() {
+		if f.Kind.Context() || !g.s.choice.shows(f) {
 			continue
 		}
 		for _, id := range f.Subject.Endpoints {
@@ -116,6 +118,7 @@ func circleBack(p *clip.Path, c f32.Point, r float32) {
 // those changes rather than every frame.
 type findingMarks struct {
 	list  []engine.Finding
+	gen   int // the choice's
 	over  engine.Window
 	width int
 	cover []bool         // by column: inside some finding's span; nil when not asked for
@@ -124,11 +127,11 @@ type findingMarks struct {
 
 // update works the columns out again if list, over or width differ from the last time; spans
 // only if cover.
-func (m *findingMarks) update(list []engine.Finding, over engine.Window, width int, cover bool) {
-	if sameList(m.list, list) && m.over == over && m.width == width {
+func (m *findingMarks) update(list []engine.Finding, choice *findingChoice, over engine.Window, width int, cover bool) {
+	if sameList(m.list, list) && m.gen == choice.gen && m.over == over && m.width == width {
 		return
 	}
-	m.list, m.over, m.width = list, over, width
+	m.list, m.gen, m.over, m.width = list, choice.gen, over, width
 	m.start = grow(m.start[:0], width)[:width]
 	clear(m.start)
 	m.cover = m.cover[:0]
@@ -143,7 +146,7 @@ func (m *findingMarks) update(list []engine.Finding, over engine.Window, width i
 	col := func(t time.Duration) int { return int(float64(t-over.Start) / float64(d) * float64(width)) }
 	for i := range list {
 		f := &list[i]
-		if f.Kind.Context() {
+		if f.Kind.Context() || !choice.shows(f) {
 			continue
 		}
 		for j, s := range f.Spans {
@@ -184,7 +187,7 @@ func (m *findingMarks) runs(y0, y1 int, out []image.Rectangle) []image.Rectangle
 func (t *Timeline) stripMarks(gtx layout.Context, th *Theme, size image.Point, span engine.Window) {
 	list, _, _ := t.s.view().Findings()
 	m := &t.stripM
-	m.update(list, span, size.X, true)
+	m.update(list, &t.s.choice, span, size.X, true)
 	dp := func(v float32) int { return gtx.Dp(unit.Dp(v)) }
 	t.rs = m.runs(size.Y-dp(2), size.Y, t.rs[:0])
 	rects(gtx.Ops, t.rs, withAlpha(th.Finding, 0xa0))
@@ -218,7 +221,7 @@ func (t *Timeline) activityMarks(gtx layout.Context, th *Theme, size image.Point
 	}
 	list, _, _ := t.s.view().Findings()
 	m := &t.winM
-	m.update(list, win, size.X, false)
+	m.update(list, &t.s.choice, win, size.X, false)
 	r := float32(gtx.Dp(4))
 	var p clip.Path
 	p.Begin(gtx.Ops)
