@@ -25,8 +25,8 @@ import (
 
 // The detection settings pane (D148(5), D172): every detector on or off with its thresholds,
 // grouped by family, kept in settings.json as "findings" (S2) and run 1 s after the last edit
-// (S3). Overrides only: a value set back to its default leaves the file. It opens as a tab in
-// the Graph's stack, by command or from Findings' Kinds menu; no layout opens it by itself.
+// (S3). Overrides only: a value set back to its default leaves the file. It opens tabbed with
+// Findings (D207), by command or from Findings' Kinds menu; no layout opens it by itself.
 
 func init() {
 	registerPane(PaneSettings, func(v *View) pane {

@@ -264,8 +264,8 @@ func (d *Dock) place(k PaneKind) {
 		return
 	}
 	def := defaultDock()
-	if k == PaneSettings { // no home of its own: a tab in the Graph's stack, the widest (D172)
-		for _, mate := range []PaneKind{PaneGraph, PaneFindings, PaneDetails} {
+	if k == PaneSettings { // no home of its own: tabbed with Findings, else Details, else the Graph (D207)
+		for _, mate := range []PaneKind{PaneFindings, PaneDetails, PaneGraph} {
 			if s := d.Root.stackOf(mate); s != nil {
 				s.Tabs = append(s.Tabs, k)
 				s.Active = len(s.Tabs) - 1

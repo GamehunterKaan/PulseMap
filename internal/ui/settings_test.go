@@ -85,7 +85,7 @@ func TestSettingsEdit(t *testing.T) {
 	h, f := detected(t, "../../testdata/net-small.pcapng")
 	h.clickPane(f.controlAt[1].Add(image.Pt(12, 12)))
 	h.chooseEntry("Detection settings…")
-	if s := h.v.dock.Root.stackOf(PaneSettings); s == nil || s.Tabs[s.Active] != PaneSettings || h.v.focus != PaneSettings {
+	if s := h.v.dock.Root.stackOf(PaneSettings); s == nil || s != h.v.dock.Root.stackOf(PaneFindings) || s.Tabs[s.Active] != PaneSettings || h.v.focus != PaneSettings { // tabbed with Findings (D207)
 		t.Fatalf("Detection settings… didn't bring the pane: %s, focus %s", str(h.v.dock.Root), h.v.focus)
 	}
 	h.frame()
@@ -272,6 +272,8 @@ func TestRenderSettingsRules(t *testing.T) {
 	for _, pal := range []Palette{DarkPalette, LightPalette} {
 		t.Run(pal.Name, func(t *testing.T) {
 			h, p := openSettings(t, pal, image.Pt(1280, 800))
+			// Dragged into the Graph's stack: the rules' wide layout, a line each.
+			h.v.dock.Move(PaneSettings, h.v.dock.Root.stackOf(PaneGraph), ZoneCentre)
 			p.rules = []*ruleSetting{
 				newRule(detect.WatchRule{Name: "Admin hosts", Filter: "host 10.0.0.1 and tcp port 22", Grade: "high", MinPackets: 10}),
 				newRule(detect.WatchRule{Name: "Broken", Filter: "host 10.0.0.1 and", Grade: "low"}),
