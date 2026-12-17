@@ -1176,3 +1176,12 @@ it indexes" parts of B41 and C42 rest on tests, since indexing net-large takes a
 *Left out, with where it went:* #31 (a test that can skip in CI) → M3; #6 (drawing past 500
 endpoints) → M4.
 
+**D196. The engine–detect contract is agreed (main session, 2026-12-17).**
+Tracks A and D agreed PulseMap-notes\M3-contract.md (A's draft, D's changes D1–D7 taken in its
+§10, the advisor's review answered in §11), within D148 and D190–D192. Track A records it in SPEC
+§2.1 as it lands each step. Points worth naming: an earlier findings list stays served while
+detection reruns; a filtered view's `Progress().Done` can turn false again while a `finding` view
+waits for findings (amends §2.1's Order rule); `Findings()` returns the list, per-view marks and
+state in one call; export doesn't wait for detection; ARP and neighbour-discovery frame lists are
+capped at 1,048,576 frames. *The price:* the UI must allow `Done` to go back to false.
+
