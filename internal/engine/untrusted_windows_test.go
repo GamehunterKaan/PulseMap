@@ -77,3 +77,28 @@ func TestExportLongPath(t *testing.T) {
 		t.Fatalf("%d packets, err %v", res.Packets, err)
 	}
 }
+
+// D147(4). The extended form the export's open uses for a long path, forced on a short one, so
+// the branch a system without long paths takes is run here too.
+func TestExportExtendedPath(t *testing.T) {
+	if got := extendedPath(`C:\a\b.pcap`); got != `C:\a\b.pcap` {
+		t.Errorf("a short path: %s", got)
+	}
+	defer func(n int) { extendedFrom = n }(extendedFrom)
+	extendedFrom = 0
+	for in, want := range map[string]string{
+		`C:\a\b.pcap`:            `\\?\C:\a\b.pcap`,
+		`\\server\share\b.pcap`:  `\\?\UNC\server\share\b.pcap`,
+		`\\?\C:\a\b.pcap`:        `\\?\C:\a\b.pcap`,
+		`\\?\UNC\s\share\b.pcap`: `\\?\UNC\s\share\b.pcap`,
+	} {
+		if got := extendedPath(in); got != want {
+			t.Errorf("%s: %s, want %s", in, got, want)
+		}
+	}
+	dir := t.TempDir()
+	c := openFile(t, dir, "a.pcap", nPcap(10, 0))
+	if res, err := c.Export(context.Background(), filepath.Join(dir, "out.pcap"), c.View, everything, ExportOptions{}); err != nil || res.Packets != 10 {
+		t.Fatalf("%d packets, err %v", res.Packets, err)
+	}
+}

@@ -8,6 +8,22 @@ import (
 	"syscall"
 )
 
+// extendedFrom is the length from which an absolute path is given in its extended form, past
+// MAX_PATH less a file name, as os.Open does; a variable so a test can force that form.
+var extendedFrom = 248
+
+// extendedPath is abs in the extended (\\?\) form when it is long, so it opens on a system
+// without long paths enabled.
+func extendedPath(abs string) string {
+	switch {
+	case len(abs) < extendedFrom, strings.HasPrefix(abs, `\\?\`):
+		return abs
+	case strings.HasPrefix(abs, `\\`):
+		return `\\?\UNC\` + abs[2:]
+	}
+	return `\\?\` + abs
+}
+
 const errSharingViolation = syscall.Errno(32) // ERROR_SHARING_VIOLATION
 
 // openForExport opens the capture for an export's pass without write sharing, so no other program
@@ -18,14 +34,7 @@ func openForExport(path string) (*os.File, error) {
 	if err != nil {
 		return nil, err
 	}
-	name := abs
-	if len(abs) >= 248 { // past MAX_PATH less a file name: the extended form, as os.Open uses
-		name = `\\?\` + abs
-		if strings.HasPrefix(abs, `\\`) {
-			name = `\\?\UNC\` + abs[2:]
-		}
-	}
-	p, err := syscall.UTF16PtrFromString(name)
+	p, err := syscall.UTF16PtrFromString(extendedPath(abs))
 	if err != nil {
 		return nil, err
 	}
