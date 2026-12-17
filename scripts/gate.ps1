@@ -62,6 +62,11 @@ Invoke-Step 'net/http only in internal/update (D199)' {
         Where-Object { $_ -match '(^| )net/http( |$)' -and $_ -notlike 'github.com/GamehunterKaan/PulseMap/internal/update:*' }
     if ($bad) { $bad | Write-Host; throw 'gate: a package other than internal/update imports net/http' }
 }
+# D165: and only it talks to WinHTTP, the proxy lookup's unsafe code.
+Invoke-Step 'winhttp only in internal/update (D165)' {
+    $bad = @(git ls-files '*.go' | Where-Object { $_ -notlike 'internal/update/*' -and (Select-String -Path $_ -Pattern 'winhttp' -SimpleMatch -Quiet) })
+    if ($bad) { $bad | Write-Host; throw 'gate: winhttp named outside internal/update' }
+}
 
 if ($Scope -eq 'all') {
     foreach ($arch in 'amd64', 'arm64') {

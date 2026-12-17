@@ -17,6 +17,7 @@ import (
 // test moves; it returns the clock and the number of requests made.
 func fake(t *testing.T, status int, body string) (*time.Time, *atomic.Int32) {
 	t.Helper()
+	noProxy(t)
 	var n atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		n.Add(1)

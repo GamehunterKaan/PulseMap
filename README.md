@@ -170,9 +170,10 @@ captures themselves and never leaves your profile.
 PulseMap has no network listener, and its only network call is the update check, which is off
 unless you agree to it when PulseMap first asks. Turned on, it asks GitHub at most once a day
 whether a newer release exists and, if so, shows a notice with a link. It never downloads
-anything, sends nothing but the request, and keeps quiet when it fails. It uses a proxy only from
-the `HTTPS_PROXY` environment variable, not from Windows' proxy settings
-([#33](https://github.com/GamehunterKaan/PulseMap/issues/33)).
+anything, sends nothing but the request, and keeps quiet when it fails. It goes through the
+proxy in the `HTTPS_PROXY` environment variable when that is set, otherwise through the proxy
+script or proxy server set in Windows' proxy settings. It doesn't use "Automatically detect
+settings", and it can't sign in to a proxy that asks for a password.
 
 ## If PulseMap crashes
 

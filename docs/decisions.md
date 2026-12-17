@@ -1168,6 +1168,29 @@ the run's `winget` artifact; prereleases have none. Submitting it, a pull reques
 microsoft/winget-pkgs, is the product owner's separate yes with the files' text (CLAUDE.md).
 Checked with `winget validate` on a sample. *The price:* each release's submission is a hand step.
 
+**D165. How the update check finds Windows' proxy (track B, 2026-12-17).**
+Provisional (advisor), on D204 (#33). *Decision:* (1) Order: `HTTPS_PROXY` or `https_proxy` (Go's
+`ProxyFromEnvironment`, so `NO_PROXY` holds); else the current user's Windows settings
+(`WinHttpGetIEProxyConfigForCurrentUser`): a proxy script URL is run by `WinHttpGetProxyForUrl`
+for the request's URL and its first proxy, or DIRECT, is used; if the script fails or there is
+none, the fixed proxy unless the bypass list (`<local>`, wildcards) names the host; else direct.
+"Automatically detect settings" is ignored (D204). (2) The script runs only in Windows' auto-proxy
+service (`WINHTTP_AUTOPROXY_RUN_OUTPROCESS_ONLY`), never in PulseMap, and no Windows sign-in is
+offered to it or to a proxy (`fAutoLogonIfChallenged` FALSE). (3) `winhttp.dll` is loaded from
+System32 only (`LoadLibraryExW`, `LOAD_LIBRARY_SEARCH_SYSTEM32`), never from the exe's folder; no
+cgo (D5). (4) Finding the proxy has 5 s (WinHTTP's timeouts, and a deadline over them; an
+abandoned lookup ends on WinHTTP's own), then the request its 10 s: 15 s at most in all (amends
+D162(3)). A lookup that errs, panics or faults means direct. (5) Proxy answers are read strictly:
+`host:port` with an optional `http://`, port 1–65535; credentials, other schemes and paths are
+refused; fuzzed. (6) The gate fails if a Go file outside `internal/update` names `winhttp`.
+Spike, 2026-12-17: a proxy script served over loopback is fetched and run on this machine and on
+both CI runners (x64, arm64); WinHTTP answered from a stale script at the same URL despite its
+no-cache flags, so each test answer has its own URL; the auto-proxy service can't be stopped even
+by the runner's administrator (`OpenService` error 5), so a machine without it is unmeasured (the
+script lookup then fails and the fixed proxy is used). *The price:* a failing check may take 15 s
+to give up; a proxy that needs a sign-in, or one found only by automatic detection, still fails the
+check silently; an admin's edited script may be seen late, as with other WinHTTP programs.
+
 **D180. How detection reads a flow's facts (track D, 2026-12-17).**
 Provisional (advisor), on D196's per-flow facts; to be tuned on real captures (D148(9)).
 *Decision:* (1) A flow's opener is the side that alone sent a SYN without ACK; with no SYN either

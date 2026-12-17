@@ -689,8 +689,9 @@ mentions (closed or open) opens at its default place.
   explicit "Run as administrator" that relaunches it through the Windows consent prompt (D55).
 - **No network** except the opt-in update check (D19), and later opt-in DNS/GeoIP lookups.
   The update check (D199, `internal/update`) keeps its own state in `%APPDATA%\PulseMap\update.json`
-  and reads only the latest release's tag; it uses a proxy only from the `HTTPS_PROXY` environment
-  variable, so behind a proxy set only in Windows it fails silently (#33).
+  and reads only the latest release's tag. Its proxy is `HTTPS_PROXY` when set, else the proxy
+  script or fixed proxy set in Windows, never Windows' automatic detection (D204, D165); behind a
+  proxy that asks for a sign-in, or found only by automatic detection, it fails silently.
 - **Hostile captures:** the main threat is a crafted capture file (D25): fuzzing, bounds-checked
   decoding, skip-and-count on malformed data, no unbounded allocation from file-supplied lengths.
 - **Live capture** (later, D22) uses Npcap if it is installed and is the only feature that does.
@@ -725,7 +726,8 @@ mentions (closed or open) opens at its default place.
   published release, never a draft or prerelease) only when the check is on, the build is a
   release (not `dev` or `0.0.0-dev.<sha>`), and 24 hours have passed since the last attempt or
   that attempt is in the future; it stamps the attempt first, sends only `User-Agent: PulseMap`,
-  refuses redirects off `api.github.com`, waits at most 10 s, reads at most 1 MB and only
+  refuses redirects off `api.github.com`, waits at most 5 s to find a proxy (D165) and 10 s for
+  the answer, reads at most 1 MB and only
   `tag_name`, which must be `v` and three numbers; it keeps the tag seen in `update.json` and
   answers from it until the next attempt, and builds the release's link itself. A failure (no
   release yet is a 404, a rate limit a 403 or 429) is returned for the log and never shown. A

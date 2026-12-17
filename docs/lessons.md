@@ -112,6 +112,13 @@ session the same afternoon.
   `startLog` does).
 - **`go test -race` isn't supported on windows/arm64** ("-race is not supported on
   windows/arm64"), though the arm64 runner has a C compiler. The gate skips `-race` there.
+- **A test that swaps a package hook races with a goroutine it abandoned.** A lookup left running
+  past its deadline read the hook after the test had put the next fake in it; only CI's `-race`
+  saw it. Read hooks once before starting the goroutine and hand them in.
+- **WinHTTP caches a proxy script by URL despite the no-cache flags**
+  (`WINHTTP_AUTOPROXY_NO_CACHE_CLIENT | _SVC`): a second script at the same loopback URL gave the
+  first one's answer. Give each test script its own URL. Windows' auto-proxy service
+  (`WinHttpAutoProxySvc`) can't be stopped even by a CI runner's administrator (error 5).
 
 ### PowerShell (the gate)
 - **`$x = if (...) { @('a') } else { @('b') }` gives a string, not an array**: PowerShell unrolls

@@ -46,7 +46,6 @@ const (
 var (
 	apiURL = "https://api.github.com/repos/GamehunterKaan/PulseMap/releases/latest"
 	now    = time.Now
-	client = &http.Client{Timeout: 10 * time.Second, CheckRedirect: sameHost}
 )
 
 // mu serialises every read-change-write of update.json within the process, so the check's stamp
@@ -164,11 +163,15 @@ func answer(tag string, cur version) (Release, bool) {
 
 // latestTag asks GitHub for the latest published release, which skips drafts and prereleases,
 // and returns its tag_name, checked strictly. No release yet is a 404, an error like any other.
+// Finding the proxy takes at most 5 s, the request at most 10 s more (D162, D165).
 func latestTag(ctx context.Context) (string, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, apiURL, nil)
 	if err != nil {
 		return "", err
 	}
+	t := http.DefaultTransport.(*http.Transport).Clone()
+	t.Proxy = http.ProxyURL(findProxy(ctx, req.URL)) // nil: direct
+	client := &http.Client{Timeout: 10 * time.Second, Transport: t, CheckRedirect: sameHost}
 	req.Header.Set("User-Agent", "PulseMap") // GitHub needs one; nothing more is sent
 	req.Header.Set("Accept", "application/vnd.github+json")
 	resp, err := client.Do(req)
