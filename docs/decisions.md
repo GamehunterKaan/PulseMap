@@ -1251,3 +1251,10 @@ never checks a development version; a plain `PulseMap` User-Agent; three calls (
 `SetChoice`, `Check`). Proxies from the environment only in v1.0 (#33). *The price:* behind a
 proxy set only in Windows the check fails silently.
 
+**D200. The MSI is built with WiX 5.0.2, pinned (the product owner, 2026-12-17).**
+Round M4-B1. WiX 6 or 7 and later ship under the Open Source Maintenance Fee EULA, which a build
+must accept (WiX 7: error WIX7015 otherwise); PulseMap would owe no fee as it stands, but CI would
+accept an agreement on the owner's behalf. *Decision:* WiX 5.0.2, MS-RL only, nothing to accept,
+pinned in CI; it builds x64 and arm64 MSIs. *The price:* an older major version with fewer fixes;
+moving past it reopens this question, with the owner.
+
