@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/binary"
+	"hash/fnv"
 	"math"
 	"math/rand/v2"
 	"net/netip"
@@ -93,6 +94,7 @@ func generate(w packetWriter, o options) (manifest, error) {
 	}
 	ts := epoch
 	buf := make([]byte, 0, 1600)
+	seqs := map[tcpWay]uint32{} // each TCP way's next sequence number
 	for i := 0; i < o.Packets; i++ {
 		ts = ts.Add(time.Duration(r.ExpFloat64() / o.Rate * float64(time.Second)))
 		a, b := pick(), pick()
@@ -136,7 +138,14 @@ func generate(w packetWriter, o options) (manifest, error) {
 				m.ICMP++
 				f.sport, f.dport = 0, 0
 			}
-			frame = ipPacket(buf, src, dst, proto, f.sport, f.dport, r.IntN(1200))
+			payload := r.IntN(1200)
+			var seg tcpSeg
+			if proto == 6 { // a running sequence each way, acknowledging the other: no false health counts
+				me, other := tcpWay{src, dst, f.sport, f.dport}, tcpWay{dst, src, f.dport, f.sport}
+				seg.seq, seg.ack = me.next(seqs), other.next(seqs)
+				seqs[me] = seg.seq + uint32(payload)
+			}
+			frame = ipPacket(buf, src, dst, proto, f.sport, f.dport, payload, seg)
 			flowsSeen[f.key()] = true
 			m.IP++
 			m.Bytes += int64(len(frame))
@@ -166,6 +175,28 @@ type genFlow struct {
 	proto        byte
 	sport, dport uint16
 }
+
+// tcpWay is one direction of a TCP flow.
+type tcpWay struct {
+	src, dst netip.Addr
+	sp, dp   uint16
+}
+
+// next is w's next sequence number, starting from a hash of w so the random stream is untouched.
+func (w tcpWay) next(seqs map[tcpWay]uint32) uint32 {
+	if s, ok := seqs[w]; ok {
+		return s
+	}
+	h := fnv.New32a()
+	h.Write(w.src.AsSlice())
+	h.Write(w.dst.AsSlice())
+	h.Write([]byte{byte(w.sp >> 8), byte(w.sp), byte(w.dp >> 8), byte(w.dp)})
+	seqs[w] = h.Sum32()
+	return seqs[w]
+}
+
+// tcpSeg is a TCP header's sequence and acknowledgement numbers.
+type tcpSeg struct{ seq, ack uint32 }
 
 type flowKey struct {
 	a, b   netip.Addr
@@ -205,13 +236,20 @@ func arp(buf []byte) []byte {
 	return append(buf, make([]byte, 28)...)
 }
 
-// ipPacket builds Ethernet + IPv4/IPv6 + a TCP, UDP or ICMP header + payload zeros.
-func ipPacket(buf []byte, src, dst netip.Addr, proto byte, sport, dport uint16, payload int) []byte {
+// ipPacket builds Ethernet + IPv4/IPv6 + a TCP, UDP or ICMP header + payload zeros. A TCP
+// header carries seg's numbers, ACK (and PSH with data) and a window of 64,240.
+func ipPacket(buf []byte, src, dst netip.Addr, proto byte, sport, dport uint16, payload int, seg tcpSeg) []byte {
 	var l4 []byte
 	switch proto {
 	case 6:
 		l4 = make([]byte, 20)
-		l4[12] = 5 << 4
+		binary.BigEndian.PutUint32(l4[4:8], seg.seq)
+		binary.BigEndian.PutUint32(l4[8:12], seg.ack)
+		l4[12], l4[13] = 5<<4, 0x10 // ACK
+		if payload > 0 {
+			l4[13] |= 0x08 // PSH
+		}
+		binary.BigEndian.PutUint16(l4[14:16], 64240)
 	case 17:
 		l4 = make([]byte, 8)
 		binary.BigEndian.PutUint16(l4[4:6], uint16(8+payload))
@@ -248,7 +286,7 @@ func ipPacket(buf []byte, src, dst netip.Addr, proto byte, sport, dport uint16, 
 
 // damaged returns a frame the engine must count as malformed, and the kind it must report.
 func damaged(buf []byte, r *rand.Rand, src, dst netip.Addr) ([]byte, string) {
-	full := ipPacket(buf, src, dst, 6, 40000, 443, 0)
+	full := ipPacket(buf, src, dst, 6, 40000, 443, 0, tcpSeg{})
 	switch r.IntN(3) {
 	case 0: // IPv4 header cut short
 		return full[:14+12], "truncated-ip"

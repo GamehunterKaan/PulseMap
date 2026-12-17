@@ -159,3 +159,44 @@ func TestNetworkShape(t *testing.T) {
 		t.Errorf("%d of %d endpoints have at most 10 partners (want 80%%), the most has %d (want a scanner, 200+)", few, len(eps), most)
 	}
 }
+
+// TestTCPHealthClean: the random and network modes' TCP carries a running sequence each way,
+// acknowledging the other, with ACK set and an open window, so the engine counts no resent
+// segments, zero windows or duplicate ACKs, and no flags-less packets.
+func TestTCPHealthClean(t *testing.T) {
+	for _, o := range []options{
+		{Packets: 20000, Hosts: 200, Seed: 1, Rate: 1000, IPv6: 0.2, Network: true},
+		{Packets: 20000, Hosts: 200, Seed: 2, Rate: 1000, Flows: 300},
+	} {
+		path := filepath.Join(t.TempDir(), "tcp.pcapng")
+		if _, err := write(path, o); err != nil {
+			t.Fatal(err)
+		}
+		c, err := engine.Open(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		c.Wait()
+		var bad engine.Health
+		tcp := 0
+		for i, ff := range c.FlowFacts() {
+			if c.Flows()[i].IPProto != 6 {
+				continue
+			}
+			tcp++
+			for d := range 2 {
+				h := ff.Health[d]
+				bad.Resent += h.Resent
+				bad.ZeroWindow += h.ZeroWindow
+				bad.DupACK += h.DupACK
+				if ff.Dir[d].Seen&engine.SeenNull != 0 {
+					t.Errorf("network %v: a TCP packet without flags", o.Network)
+				}
+			}
+		}
+		c.Close()
+		if tcp == 0 || bad != (engine.Health{}) {
+			t.Errorf("network %v: %d TCP flows, health %+v", o.Network, tcp, bad)
+		}
+	}
+}
