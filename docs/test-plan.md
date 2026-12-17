@@ -248,6 +248,7 @@ own and must pass before it closes.
 | `FlowFacts`, `FlowTotals`, `Backwards` and `Repeats` from an indexed capture, nil before indexing ends, the same after a meta round-trip; meta refuses each broken fact (`TestFlowFactsIndexed`, `TestMetaRefusesBadFacts`) | D66, D196 | **LOCAL**; CI |
 | `Capped` and `CappedAt` name the table that filled first and when (`TestTableCaps`) | D34, D196 | **LOCAL**; CI |
 | The header byte per packet: TCP flags, ICMP and ICMPv6 type, `Header` false for a later fragment, a cut ICMP header and UDP; frames on one timestamp across two chunks stay in frame order whatever their flags (`TestHeaderByte`); export reads the frame number alone (`TestExportRoundTrip`) | D196 | **LOCAL**; CI |
+| `ScanPackets` gives what `Packets` gives in the same order over overlapping chunks, whole and windowed, in batches of at most 4,096, leaving the block cache alone; stops when `fn` says so, on a done context, and with `ErrClosed` when `fn` closes the capture (no lock across `fn`); `ErrIndexing` while indexing; an error for a damaged block (`TestScanPackets`, `TestScanPacketsStops`, `TestScanPacketsWhileIndexing`, `TestScanPacketsDamagedBlock`) | D25, D66, D196 | **LOCAL**; CI |
 | The decoder's TTL, hop limit, IPv4 identification, TCP flags, sequence, acknowledgement, window, header length and ICMP and ICMPv6 type and code against tshark on the test captures and net-medium (a temporary test comparing every frame) | D196 | **LOCAL**, when a decoded field changes |
 
 ### M3 track D: detection (D196)

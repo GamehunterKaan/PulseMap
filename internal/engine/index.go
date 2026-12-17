@@ -385,16 +385,23 @@ func (c *chunk) overlap(w Window) (lo, hi int) {
 // readBlock returns block bi of chunk ci, from the cache or the file. A failed read is recorded
 // for Progress and gives nil. Under mu.
 func (x *index) readBlock(ci, bi int) []record {
+	recs, _ := x.loadBlock(ci, bi, true)
+	return recs
+}
+
+// loadBlock is readBlock with the error, putting what it reads from the file into the block cache
+// only if keep is set. Under mu.
+func (x *index) loadBlock(ci, bi int, keep bool) ([]record, error) {
 	c := &x.chunks[ci]
 	pos := c.pos + int64(bi)*blockLen*recordSize
 	if recs := x.cache.get(pos); recs != nil {
-		return recs
+		return recs, nil
 	}
 	buf := make([]byte, c.count(bi)*recordSize)
 	if _, err := x.file.ReadAt(buf, pos); err != nil {
 		x.readErr.CompareAndSwap(nil, &err)
 		x.changes.Add(1)
-		return nil
+		return nil, err
 	}
 	bl := &c.blocks[bi]
 	recs := decodeRecords(make([]record, 0, c.count(bi)), buf)
@@ -411,22 +418,44 @@ func (x *index) readBlock(ci, bi int) []record {
 		if x.onDamage != nil && x.damaged.CompareAndSwap(false, true) {
 			x.onDamage()
 		}
-		return nil
+		return nil, err
 	}
-	x.cache.put(pos, recs)
-	return recs
+	if keep {
+		x.cache.put(pos, recs)
+	}
+	return recs, nil
 }
 
 // ordered calls fn for each record in w that f matches in time order, merging the chunks that
 // overlap w (D33), until fn returns false. Under mu.
 func (x *index) ordered(w Window, fs flowSet, fn func(record) bool) {
+	h, _ := x.merge(w, fs, false)
+	for len(h) > 0 {
+		cu := h[0]
+		if !fn(cu.cur) {
+			return
+		}
+		if cu.next() {
+			heap.Fix(&h, 0)
+		} else {
+			heap.Pop(&h)
+		}
+	}
+}
+
+// merge starts the merge of ordered: a heap of cursors, one per chunk overlapping w and one for
+// the tail, each on its first record in w that fs matches. A scan's cursors read around the
+// block cache and stop at a block they can't read, keeping the error. Under mu.
+func (x *index) merge(w Window, fs flowSet, scan bool) (cursors, error) {
 	var h cursors
 	for ci := range x.chunks {
 		lo, hi := x.chunks[ci].overlap(w)
 		if lo < hi {
-			cu := &cursor{x: x, ci: ci, bi: lo, hi: hi, w: w, fs: fs}
+			cu := &cursor{x: x, ci: ci, bi: lo, hi: hi, w: w, fs: fs, scan: scan}
 			if cu.next() {
 				h = append(h, cu)
+			} else if cu.err != nil {
+				return nil, cu.err
 			}
 		}
 	}
@@ -443,17 +472,7 @@ func (x *index) ordered(w Window, fs flowSet, fn func(record) bool) {
 		h = append(h, cu)
 	}
 	heap.Init(&h)
-	for len(h) > 0 {
-		cu := h[0]
-		if !fn(cu.cur) {
-			return
-		}
-		if cu.next() {
-			heap.Fix(&h, 0)
-		} else {
-			heap.Pop(&h)
-		}
-	}
+	return h, nil
 }
 
 // cursor walks one chunk's records in w (or a sorted slice, when x is nil).
@@ -465,6 +484,8 @@ type cursor struct {
 	recs       []record
 	i          int
 	cur        record
+	scan       bool  // read around the block cache, stopping at a block that can't be read
+	err        error // why a scan's cursor stopped early
 }
 
 // next moves to the next record in w and reports whether there is one.
@@ -492,7 +513,14 @@ func (cu *cursor) next() bool {
 		if cu.bi >= cu.hi {
 			return false
 		}
-		cu.recs, cu.i = cu.x.readBlock(cu.ci, cu.bi), 0
+		if cu.scan {
+			if cu.recs, cu.err = cu.x.loadBlock(cu.ci, cu.bi, false); cu.err != nil {
+				return false
+			}
+		} else {
+			cu.recs = cu.x.readBlock(cu.ci, cu.bi)
+		}
+		cu.i = 0
 		cu.bi++
 	}
 }

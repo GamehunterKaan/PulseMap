@@ -5,7 +5,9 @@
 package engine
 
 import (
+	"container/heap"
 	"context"
+	"errors"
 	"io"
 	"math"
 	"net/netip"
@@ -351,6 +353,62 @@ func (v *View) Endpoints() []Endpoint {
 	v.x.mu.RLock()
 	defer v.x.mu.RUnlock()
 	return v.x.endpoints[:len(v.x.endpoints):len(v.x.endpoints)]
+}
+
+// ErrIndexing is ScanPackets' answer before indexing has ended.
+var ErrIndexing = errors.New("engine: the capture is still being indexed")
+
+// scanBatch is the most packets ScanPackets passes at once.
+const scanBatch = 4096
+
+// ScanPackets passes every packet of the capture in w to fn, unfiltered, in time order (equal
+// times in frame order), in batches of at most 4,096, until fn returns false (D196). The index's
+// lock is taken per batch, never across fn, and the scan reads around the block cache. The batch
+// is reused: fn copies what it keeps. Returns ErrIndexing before indexing has ended, ErrClosed
+// once the capture is closed, ctx's error once it is done, and an error for a block of the index
+// that can't be read or is damaged; nil when fn stopped or the window ended.
+func (c *Capture) ScanPackets(ctx context.Context, w Window, fn func([]Packet) bool) error {
+	x := c.x
+	var h cursors
+	batch := make([]Packet, 0, scanBatch)
+	for started := false; ; started = true {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		x.mu.RLock()
+		if x.closed.Load() {
+			x.mu.RUnlock()
+			return ErrClosed
+		}
+		var err error
+		if !started {
+			if !x.finished {
+				x.mu.RUnlock()
+				return ErrIndexing
+			}
+			h, err = x.merge(w, nil, true)
+		}
+		batch = batch[:0]
+		for err == nil && len(h) > 0 && len(batch) < scanBatch {
+			cu := h[0]
+			batch = append(batch, x.packet(cu.cur))
+			switch {
+			case cu.next():
+				heap.Fix(&h, 0)
+			case cu.err != nil:
+				err = cu.err
+			default:
+				heap.Pop(&h)
+			}
+		}
+		x.mu.RUnlock()
+		if err != nil {
+			return err
+		}
+		if len(batch) > 0 && !fn(batch) || len(h) == 0 {
+			return nil
+		}
+	}
 }
 
 // FlowFacts returns each flow's facts, indexed by flow ID, once indexing has ended (after a
