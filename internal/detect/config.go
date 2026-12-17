@@ -27,7 +27,8 @@ const maxWatch = 32
 
 // Normalize drops unknown kinds and keys, clamps every value to its threshold's range (rounding
 // integer ones), sorts and dedupes Off, keeps the first 32 watch rules and gives a rule with no
-// valid grade "medium". One bad entry never discards the rest.
+// valid grade "medium". One bad entry never discards the rest. It writes nothing the caller's
+// Config shares (the rules are copied).
 func (c *Config) Normalize() {
 	off := c.Off[:0:0]
 	for _, k := range c.Off {
@@ -63,9 +64,7 @@ func (c *Config) Normalize() {
 		c.Thresholds = nil
 	}
 
-	if len(c.Watch) > maxWatch {
-		c.Watch = c.Watch[:maxWatch]
-	}
+	c.Watch = slices.Clone(c.Watch[:min(len(c.Watch), maxWatch)]) // never the caller's array
 	for i := range c.Watch {
 		switch c.Watch[i].Grade {
 		case "low", "medium", "high":

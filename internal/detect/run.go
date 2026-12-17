@@ -21,14 +21,17 @@ type Run struct {
 	c        *engine.Capture
 	onChange func()
 
-	mu  sync.Mutex
-	cur *pass // the pass running or last run
+	mu     sync.Mutex
+	cur    *pass  // the pass running or last run
+	served Config // the normalized config of the list this Run last handed to the capture
+	have   bool   // whether it has handed one
 }
 
 // pass is one run of the detectors. state moves once from running to stopped (by Stop or a
 // failure) or to setting (the pass hands its list to the engine), whichever comes first, so a
 // stopped pass never sets a list and a finished one is never marked stopped.
 type pass struct {
+	cfg    Config // normalized
 	cancel context.CancelFunc
 	done   chan struct{}
 	state  atomic.Int32
@@ -70,6 +73,16 @@ func (r *Run) Stop() {
 	}
 }
 
+// Served returns the normalized config of the list this Run last handed to the capture (a
+// kept set included), and false before it has handed one. A watch finding's Rule indexes its
+// Watch. It stays through a Rerun that is running, stopped or failed, as the list does. Shared,
+// read-only.
+func (r *Run) Served() (Config, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.served, r.have
+}
+
 func (r *Run) notify() {
 	if r.onChange != nil {
 		r.onChange()
@@ -107,6 +120,8 @@ func (r *Run) pass(ctx context.Context, p, prev *pass, cfg Config, rerun bool) {
 		return
 	case <-waited:
 	}
+	cfg.Normalize()
+	p.cfg = cfg
 	s := resolve(cfg)
 	if set, ok := r.c.CachedFindings(); ok && set.Key == s.key() {
 		r.hand(p, set) // the same detectors and settings on the same capture: nothing to redo
@@ -168,6 +183,10 @@ func (r *Run) hand(p *pass, set engine.FindingSet) {
 		if !errors.Is(err, engine.ErrClosed) {
 			r.c.EndFindings(err) // a bug: detect built a set the engine refuses
 		}
+	} else {
+		r.mu.Lock()
+		r.served, r.have = p.cfg, true
+		r.mu.Unlock()
 	}
 	r.notify()
 }

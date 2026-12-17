@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/GamehunterKaan/PulseMap/cmd/pmgen/cases"
 	"github.com/GamehunterKaan/PulseMap/internal/engine"
 )
 
@@ -82,5 +83,44 @@ func TestWatchRules(t *testing.T) {
 	}
 	if len(ofKind(in, fs, "watch", "10.0.1.51")) != 0 {
 		t.Error("3 packets passed MinPackets 10")
+	}
+}
+
+// Served names the rules of the list served: after a Rerun with the rules reordered, the
+// finding's Rule indexes the new list; Normalize never writes into the caller's rules.
+func TestServedRules(t *testing.T) {
+	cc, err := cases.Generate("watch", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := openCase(t, cc)
+	mine := []WatchRule{{Name: "telnet", Filter: "tcp port 23"}} // no grade: Normalize gives medium
+	ch := make(chan struct{}, 1)
+	r := Start(c, Config{Watch: mine}, signal(ch))
+	waitFinal(t, c, ch)
+	if mine[0].Grade != "" {
+		t.Errorf("the caller's rule changed: grade %q", mine[0].Grade)
+	}
+	ruleName := func() string {
+		cfg, ok := r.Served()
+		list, _, _ := c.Findings()
+		for _, f := range list {
+			if f.Kind.String() == "watch" && ok && int(f.Rule) < len(cfg.Watch) {
+				return cfg.Watch[f.Rule].Name
+			}
+		}
+		return ""
+	}
+	if got := ruleName(); got != "telnet" {
+		t.Fatalf("first pass: rule %q", got)
+	}
+	r.Rerun(Config{Watch: []WatchRule{{Name: "ssh", Filter: "tcp port 22"}, {Name: "telnet again", Filter: "tcp port 23"}}})
+	time.Sleep(10 * time.Millisecond)
+	waitFinal(t, c, ch)
+	if got := ruleName(); got != "telnet again" {
+		t.Errorf("after the rerun: rule %q, want the served list's", got)
+	}
+	if cfg, _ := r.Served(); len(cfg.Watch) != 2 || cfg.Watch[0].Grade != "medium" {
+		t.Errorf("served %+v, want the normalized rules", cfg.Watch)
 	}
 }
