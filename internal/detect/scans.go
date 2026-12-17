@@ -69,7 +69,7 @@ func (r *run) vertical(kind string, proto engine.Proto) {
 	for _, h := range hits {
 		conv := engine.Selection{Conversations: []engine.ConversationID{in.flows[h.g[0]].Conv}}
 		if !h.isRun {
-			first, last := in.times[h.g[0]].first, in.times[h.g[len(h.g)-1]].first
+			first, last := in.times[h.g[0]].First, in.times[h.g[len(h.g)-1]].First
 			r.add(finding{kind: "scan.slow", grade: gradeBy(float64(h.n), float64(slowNeed)), subject: conv, members: h.g,
 				spans: []engine.Window{span(first, last)}, weight: int64(h.n),
 				nums: []num{{nTotalPorts, int64(h.n)}, {nDuration, int64(last - first)}, {nUnanswered, ppm(in.unansweredOf(h.g), int64(len(h.g)))}, {nMedian, med}}})
@@ -138,7 +138,7 @@ func (r *run) horizontal() {
 		if n < min(need, slowNeed) {
 			return
 		}
-		first, last := in.times[g[0]].first, in.times[g[len(g)-1]].first
+		first, last := in.times[g[0]].First, in.times[g[len(g)-1]].First
 		if res := in.slide(g, host, counts, win, need, un); res.peak > 0 {
 			cur.haveSweep = true
 			cur.members = append(cur.members, res.members...)

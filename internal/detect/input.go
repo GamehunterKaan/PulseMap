@@ -8,7 +8,8 @@ import (
 	"github.com/GamehunterKaan/PulseMap/internal/engine"
 )
 
-// input is what the flow-table detectors read: a capture's tables once indexing has ended.
+// input is what the flow-table detectors read: a capture's tables once indexing has ended. The
+// per-flow slices are the engine's, shared: never written.
 type input struct {
 	span      engine.Window
 	stats     engine.Stats
@@ -16,26 +17,22 @@ type input struct {
 	convs     []engine.Conversation
 	flows     []engine.Flow
 	totals    [][2]engine.Bucket                // per flow: [0] sent by its A (which sent its first packet), [1] by its B
-	times     []flowTime                        // per flow: its first and last packet, both directions (D124)
+	times     []engine.FlowTime                 // per flow: its first and last packet, both directions (D124)
+	facts     []engine.FlowFacts                // per flow, by direction as totals
 	scan      func(fn func(engine.Packet) bool) // every packet in time order until fn returns false
 }
 
-type flowTime struct{ first, last time.Duration }
-
-// load reads c's tables. Call it after c.Wait. Until the engine serves its per-flow totals
-// shared (M3-contract §10, D1) they come from FlowActivity over the whole span, a copy.
-func load(c *engine.Capture) *input {
+// load reads c's tables. Call it after c.Wait. It reports false if c was closed meanwhile: the
+// per-flow tables are then gone.
+func load(c *engine.Capture) (*input, bool) {
 	in := &input{span: c.Span(), stats: c.Stats(), endpoints: c.Endpoints(), convs: c.Conversations(), flows: c.Flows()}
-	in.totals = make([][2]engine.Bucket, len(in.flows))
-	in.times = make([]flowTime, len(in.flows))
-	for _, a := range c.FlowActivity(in.span) {
-		if int(a.Flow) < len(in.flows) {
-			in.totals[a.Flow] = [2]engine.Bucket{a.FromA, a.FromB}
-			in.times[a.Flow] = flowTime{a.First, a.Last}
-		}
+	in.totals, in.times = c.FlowTotals()
+	in.facts = c.FlowFacts()
+	if n := len(in.flows); len(in.totals) != n || len(in.times) != n || len(in.facts) != n {
+		return nil, false
 	}
 	in.scan = func(fn func(engine.Packet) bool) { c.Packets(in.span, fn) }
-	return in
+	return in, true
 }
 
 // answered reports whether f's B sent anything back.
@@ -69,7 +66,7 @@ func groups(in *input, ids []engine.FlowID, key func(engine.FlowID) uint64, fn f
 	}
 	ks := make([]keyed, len(ids))
 	for i, f := range ids {
-		ks[i] = keyed{key(f), in.times[f].first, f}
+		ks[i] = keyed{key(f), in.times[f].First, f}
 	}
 	slices.SortFunc(ks, func(a, b keyed) int {
 		if a.key != b.key {
@@ -137,14 +134,14 @@ func (in *input) slide(ids []engine.FlowID, key func(engine.FlowID) int, counts 
 		if !in.answered(f) {
 			nUnanswered++
 		}
-		for in.times[f].first-in.times[ids[l]].first > win {
+		for in.times[f].First-in.times[ids[l]].First > win {
 			drop(ids[l])
 			l++
 		}
 		if nDistinct < need || float64(nUnanswered) < unanswered*float64(i-l+1) {
 			continue
 		}
-		w := span(in.times[ids[l]].first, in.times[f].first)
+		w := span(in.times[ids[l]].First, in.times[f].First)
 		if n := len(r.hits); n > 0 && w.Start <= r.hits[n-1].End {
 			r.hits[n-1].End = max(r.hits[n-1].End, w.End)
 		} else {

@@ -161,7 +161,7 @@ func (r *run) records() {
 			return
 		}
 		w := peaks[at].spans[0]
-		if in.times[i].first < w.End && in.times[i].last >= w.Start {
+		if in.times[i].First < w.End && in.times[i].Last >= w.Start {
 			peaks[at].members = append(peaks[at].members, engine.FlowID(i))
 		}
 	}

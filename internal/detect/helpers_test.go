@@ -53,7 +53,8 @@ func (b *builder) flow(p engine.Proto, a string, ap uint16, bb string, bp uint16
 	id := engine.FlowID(len(b.in.flows))
 	b.in.flows = append(b.in.flows, engine.Flow{ID: id, Conv: b.conv(ea, eb), IPProto: protoNum[p], Proto: p, A: ea, B: eb, APort: ap, BPort: bp})
 	b.in.totals = append(b.in.totals, [2]engine.Bucket{{Packets: pa, Bytes: 100 * pa}, {Packets: pb, Bytes: 100 * pb}})
-	b.in.times = append(b.in.times, flowTime{at, at + time.Duration(pa+pb-1)*time.Millisecond})
+	b.in.times = append(b.in.times, engine.FlowTime{First: at, Last: at + time.Duration(pa+pb-1)*time.Millisecond})
+	b.in.facts = append(b.in.facts, engine.FlowFacts{})
 	b.in.span.End = max(b.in.span.End, at+time.Duration(pa+pb)*time.Millisecond)
 	return id
 }
@@ -123,7 +124,7 @@ func background(b *builder, d time.Duration) {
 }
 
 func (b *builder) times(f engine.FlowID, first, last time.Duration) {
-	b.in.times[f] = flowTime{first, last}
+	b.in.times[f] = engine.FlowTime{First: first, Last: last}
 	b.in.span.End = max(b.in.span.End, last+1)
 }
 
@@ -153,7 +154,7 @@ func (b *builder) pkts(f engine.FlowID, from, d time.Duration, rate int) {
 		at := from + time.Duration(int64(i)*int64(d)/int64(n))
 		b.recs = append(b.recs, engine.Packet{Offset: at, Size: 100, Flow: f, Conv: conv.ID, Proto: b.in.flows[f].Proto, AtoB: b.in.flows[f].A == conv.A})
 		b.in.span.End = max(b.in.span.End, at+1)
-		b.in.times[f].first, b.in.times[f].last = min(b.in.times[f].first, at), max(b.in.times[f].last, at)
+		b.in.times[f].First, b.in.times[f].Last = min(b.in.times[f].First, at), max(b.in.times[f].Last, at)
 	}
 }
 

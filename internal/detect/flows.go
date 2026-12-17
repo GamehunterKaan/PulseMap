@@ -15,9 +15,9 @@ const minSample = 10
 
 // spanOf is the time from the first to the last packet of ids.
 func (in *input) spanOf(ids []engine.FlowID) engine.Window {
-	first, last := in.times[ids[0]].first, in.times[ids[0]].last
+	first, last := in.times[ids[0]].First, in.times[ids[0]].Last
 	for _, f := range ids[1:] {
-		first, last = min(first, in.times[f].first), max(last, in.times[f].last)
+		first, last = min(first, in.times[f].First), max(last, in.times[f].Last)
 	}
 	return span(first, last)
 }
@@ -61,12 +61,12 @@ func (r *run) repeated() {
 		best, l := 0, 0
 		var hits []engine.Window
 		for i, f := range alike {
-			for in.times[f].first-in.times[alike[l]].first > win {
+			for in.times[f].First-in.times[alike[l]].First > win {
 				l++
 			}
 			if n := i - l + 1; n >= need {
 				best = max(best, n)
-				hits = append(hits, span(in.times[alike[l]].first, in.times[f].last))
+				hits = append(hits, span(in.times[alike[l]].First, in.times[f].Last))
 			}
 		}
 		if best == 0 {
@@ -161,7 +161,7 @@ func (r *run) beacons() {
 		}
 		gaps := make([]int64, len(g)-1)
 		for i := range gaps {
-			gaps[i] = int64(in.times[g[i+1]].first - in.times[g[i]].first)
+			gaps[i] = int64(in.times[g[i+1]].First - in.times[g[i]].First)
 		}
 		med := median(slices.Clone(gaps))
 		if time.Duration(med) < minGap {
@@ -194,11 +194,11 @@ func (r *run) longLived() {
 	need, minDur := s.get(kind, "share")/100, secs(s.get(kind, "seconds"))
 	for i := range in.flows {
 		t := in.times[i]
-		d := t.last - t.first
+		d := t.Last - t.First
 		if (float64(d) >= need*float64(whole) && d >= minDur) || d >= time.Hour {
 			f := engine.FlowID(i)
 			r.add(finding{kind: kind, grade: low, subject: engine.Selection{Flows: []engine.FlowID{f}}, members: []engine.FlowID{f},
-				spans: []engine.Window{span(t.first, t.last)}, weight: int64(d),
+				spans: []engine.Window{span(t.First, t.Last)}, weight: int64(d),
 				nums: []num{{nDuration, int64(d)}, {nShare, ppm(int64(d), int64(whole))}, {nPackets, in.packets(f)}}})
 		}
 	}

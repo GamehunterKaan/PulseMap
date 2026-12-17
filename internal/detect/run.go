@@ -112,7 +112,11 @@ func (r *Run) pass(ctx context.Context, p, prev *pass, cfg Config, rerun bool) {
 	if rerun {
 		progress(0, len(steps))
 	}
-	fs, omitted, err := detectCtx(ctx, load(r.c), s, progress)
+	in, ok := load(r.c)
+	if !ok {
+		return // closed: nothing left to set
+	}
+	fs, omitted, err := detectCtx(ctx, in, s, progress)
 	if err != nil {
 		return // stopped or superseded: whoever did that set the phase
 	}
