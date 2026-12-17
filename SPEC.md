@@ -825,7 +825,8 @@ mentions (closed or open) opens at its default place.
 - [x] `cmd/pmgen` generates pcap and pcapng captures (IPv4, IPv6, TCP, UDP, ICMP, malformed
       frames); small ones committed to `testdata/`. Its TCP carries a running sequence each way,
       acknowledging the other, with ACK (PSH with data) and a 64,240 window, so health counts
-      nothing on it (the committed fixtures predate this and still hold zeroed TCP headers).
+      nothing on it (net-small is regenerated with it; small, flows and malformed predate it and
+      still hold zeroed TCP headers).
 - [x] Engine reads pcap and pcapng and decodes Ethernet, IPv4, IPv6, TCP, UDP and ICMP; malformed
       packets counted, never fatal; first fuzz tests (D25).
 - [x] Engine–UI contract written into §2 (Q-1).
