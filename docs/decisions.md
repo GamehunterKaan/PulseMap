@@ -1097,6 +1097,20 @@ token, and a `not finding` view showing everything before the list comes would e
 early (D90). *The price:* a watch-free capture's `not finding` view is empty for the length of a
 first detection pass.
 
+**D152. An uncached `Open` keeps its records in a temporary file (track A, 2026-12-17; the
+fallback provisional).** An uncached `Open` (the app's when the index cache can't be used, #12)
+kept its records in memory, 24 bytes a packet and unbounded: on CTU-13 #42 (71.8 M packets) the
+heap peaked at 6,281 MiB and kept 2,110 MiB, against D15 and D201. The Advisor ruled it a technical
+fix restoring both. *Decision:* (1) the records, and only they, go to a randomly named file in the
+temp folder, not the cache folder; (2) it is opened delete-on-close on Windows and unlinked at once
+elsewhere, so a crash or kill leaves nothing (a test kills a child process holding one); (3) read
+back with the same block checks (D25); (4) a full disk stops indexing as D66(4) says, never copying
+back into memory; (5) *provisional, for the product owner's review:* if the file can't be created
+the records stay in memory as before and the bar warns "index kept in memory" and why. Measured
+after: a 683 MiB peak, 206 MiB kept, on the same capture. *The price:* an uncached open writes as
+much to the temp folder's disk as the cache would (1.7 GB for that capture), and the fallback
+keeps the unbounded case when both folders are unusable.
+
 **D160. Logs: one file per run; the crash dialog from a monitor process (track B, 2026-12-17).**
 Provisional (advisor). *Decision:* (1) Each run logs to its own file in
 `%LOCALAPPDATA%\PulseMap\logs`, `pulsemap-<YYYYMMDD-HHMMSS>-<pid>.log`; at launch all but the

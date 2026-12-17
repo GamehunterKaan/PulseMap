@@ -149,7 +149,13 @@ type Capture struct {
 	once   sync.Once
 	path   string   // the capture file, for Export; "" if not opened from a file
 	key    [32]byte // the file's D23 key when opened, to refuse exporting a changed file
+	memErr error    // why an uncached Open keeps its index in memory, if it does
 }
+
+// IndexInMemory says why an uncached Open keeps the capture's index in memory, which costs about
+// 24 bytes a packet: the temporary records file couldn't be created. Nil when the index is on
+// disk, as it is through the cache or in a temporary file.
+func (c *Capture) IndexInMemory() error { return c.memErr }
 
 // View is a capture's queries: the capture's own, a filtered one from Capture.Filter, or a
 // selection view from View.Select. Queries never return errors: a failed read sets
@@ -199,7 +205,9 @@ func (v *View) mask() (flowSet, func(ci int) []protoTotals) {
 // Open checks that path is a pcap or pcapng file and starts indexing it in the background. Before
 // returning it reads only the file's first 64 KiB, for its key (D23, D122(3)), and the magic and
 // fixed header (D62); anything wrong later in the file ends as Stats().Damaged, an I/O failure as
-// Progress().Err.
+// Progress().Err. The index's records go to a temporary file deleted when the capture closes (or
+// the process ends), so memory stays bounded (D15, D201); if that file can't be created they stay
+// in memory and IndexInMemory says why. A full disk then stops indexing, as through the cache.
 func Open(path string) (*Capture, error) {
 	f, err := os.Open(path)
 	if err != nil {
@@ -218,12 +226,20 @@ func Open(path string) (*Capture, error) {
 		f.Close()
 		return nil, err
 	}
-	c, err := open(f, f, info.Size())
+	var records backing
+	rf, memErr := tempRecords()
+	if memErr == nil {
+		records = rf
+	} else {
+		records = &memBacking{}
+	}
+	c, err := start(f, f, info.Size(), records, nil)
 	if err != nil {
+		records.Close()
 		f.Close()
 		return nil, err
 	}
-	c.path, c.key = path, key
+	c.path, c.key, c.memErr = path, key, memErr
 	return c, nil
 }
 

@@ -178,6 +178,9 @@ func (v *View) status() (string, colorRole) {
 	if v.atNote != "" && v.message == "" && v.opening == "" && v.capture != nil {
 		s, role = s+" · "+v.atNote, roleWarning
 	}
+	if v.memNote != "" && v.message == "" && v.opening == "" && v.capture != nil {
+		s, role = s+" · "+v.memNote, roleWarning
+	}
 	if v.cacheNote == "" || v.message != "" || v.opening != "" {
 		return s, role
 	}

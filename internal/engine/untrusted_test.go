@@ -93,11 +93,17 @@ func TestExportBoundsFrameNumbers(t *testing.T) {
 	if len(x.chunks) == 0 {
 		t.Fatal("the records are still in the tail")
 	}
-	m := x.file.(*memBacking)
 	ch := &x.chunks[0]
 	n := ch.count(0) * recordSize
-	binary.LittleEndian.PutUint64(m.b[ch.pos+8:], 1<<30) // the first record's frame number
-	ch.blocks[0].crc = crc32.Checksum(m.b[ch.pos:ch.pos+int64(n)], castagnoli)
+	b := make([]byte, n)
+	if _, err := x.file.ReadAt(b, ch.pos); err != nil {
+		t.Fatal(err)
+	}
+	binary.LittleEndian.PutUint64(b[8:], 1<<30) // the first record's frame number
+	if _, err := x.file.WriteAt(b, ch.pos); err != nil {
+		t.Fatal(err)
+	}
+	ch.blocks[0].crc = crc32.Checksum(b, castagnoli)
 	x.cache = blockCache{}
 	_, err := c.Export(context.Background(), filepath.Join(t.TempDir(), "out.pcap"), c.View, everything, ExportOptions{})
 	if !errors.Is(err, errIndexDamaged) {

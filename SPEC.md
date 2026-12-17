@@ -61,7 +61,7 @@ M2's E2 (c629425, 9ac3ad3, dc2edbe, 6856706, 315c5b1, 58b9e41).
 
 | Name | Meaning |
 |---|---|
-| `Open(path) (*Capture, error)` | Uncached. Refuses a path that isn't a regular file (a folder, pipe, console or device) before reading it. Before returning reads only the first 64 KiB (the capture's key, D23, kept for `Export`) and the magic and fixed header (`ErrNotCapture` otherwise), then indexes in the background; never blocks on the rest of the file (D62). |
+| `Open(path) (*Capture, error)`; `(*Capture).IndexInMemory() error` | Uncached: the records go to a temporary file deleted at `Close` (§4, D152); `IndexInMemory` says why they are in memory instead, nil when on disk. Refuses a path that isn't a regular file (a folder, pipe, console or device) before reading it. Before returning reads only the first 64 KiB (the capture's key, D23, kept for `Export`) and the magic and fixed header (`ErrNotCapture` otherwise), then indexes in the background; never blocks on the rest of the file (D62). |
 | `OpenCache(dir, capBytes) (*Cache, error)`; `(*Cache).Open(path)`, `Clear()` | The per-user index cache (D23, D66): the app passes `%LOCALAPPDATA%\PulseMap\index`. `Open` refuses what `Open` refuses, reuses a valid entry; `Clear` skips entries in use. Each fails if the cache's lock file can't be locked (#12); the capture can still open uncached. |
 | `(*Capture).Cancel()` | Stops indexing; what is indexed stays queryable; `Progress().Cancelled` (D24, D41's cancel button). |
 | `(*Capture).Close() error`, `Wait()` | Close stops indexing and releases the file and the index: queries afterwards return empty. A findings file write under way finishes before Close returns, and none starts after (#38). Wait blocks until indexing ends. |
@@ -234,8 +234,13 @@ SYNs sent again to no one stay `conn.failed`'s or a flood's. Not yet landed: UDP
     at their largest, the most IDs: about 32.5 MiB at the caps); a file failing any check, or
     another format version, is deleted, never the index. Written through a temporary file and
     a rename under the cache's lock, never recreating a deleted entry; counted against the cap.
-  - Decoded blocks are kept in a bounded cache (2,048 blocks, 48 MiB). An uncached `Open` keeps
-    the same file in memory.
+  - Decoded blocks are kept in a bounded cache (2,048 blocks, 48 MiB). An uncached `Open` writes
+    the same records file, with the same checks on reading back (D25), to a randomly named file in
+    the temp folder, opened delete-on-close (unlinked at once off Windows), so a crash or kill
+    leaves nothing behind (D152). Only if that file can't be created do the records stay in memory
+    (about 24 bytes a packet, unbounded; provisional, D152) and the bar says "index kept in memory"
+    and why. A full disk stops indexing as through the cache (D66(4)); the records never move back
+    into memory.
 - **Bounded tables** (D34, D75): distinct endpoints, conversations and flows are capped at 1,048,576,
   1,572,864 and 3,145,728: spike S17 measured the heap while indexing at about 138, 87 and 213
   bytes each. With M3's per-flow facts and the 40 bytes per flow of TCP state kept while indexing, the heap
@@ -393,7 +398,8 @@ dir       = "src" | "dst"
   place; the abandoned open's result is dropped and its capture closed when it comes (an open
   stuck on a stalled share, #18). Captures open through the index
   cache (§4, #11); if its folder can't be created or used, the capture opens uncached and the bar
-  adds "opened without the index cache" and why.
+  adds "opened without the index cache" and why. If the uncached index has to stay in memory (no
+  usable temp folder), the bar adds "index kept in memory" and why, as a warning (D152).
 - **Docking** (D40): tabs show a × to close; a press moved 6 dp starts a drag; the outer quarter of
   a stack on each side is that side's zone, the middle the centre; a release outside every stack or
   Escape cancels. The default layout (D121): Graph, Matrix, Lanes and Flows as tabs in the main stack,
@@ -729,6 +735,7 @@ dir       = "src" | "dst"
 | Layout | `%APPDATA%\PulseMap\layout.json` | Kept on uninstall (D18). Versioned JSON (D68): the dock tree (splits with fractions, stacks with tab order and active tab), the closed panes, the window's size in dp and whether it is maximised. Written through a temporary file and a rename once a change has been still for 1 s, and at exit |
 | Settings | `%APPDATA%\PulseMap\settings.json` | Kept on uninstall. Versioned JSON: `theme` ("follow", "dark", "light"; D73), `lanesScale` ("linear", "lane", "log"; D126(4); unknown or missing reads "linear"). "Reset layout" never touches it |
 | Index cache | `%LOCALAPPDATA%\PulseMap\index\` | 10 GB cap, clearable (D23). Every capture opens through it; a folder that can't be used means uncached opens, said in the bar (#11) |
+| Uncached records | `%TEMP%\pulsemap-<random>.records` | Only when a capture opens uncached (§4, D152): the index's records, nothing else, no capture path in the name; deleted when the capture closes or the process ends |
 | Logs | `%LOCALAPPDATA%\PulseMap\logs\` | Rotated by run (D18, D160): one file per run, `pulsemap-<local time>-<pid>.log`, whose first line names the version, OS, architecture, Go release and pid; the 10 newest kept (one another instance holds open is skipped); at most 10 MB a run, then one line saying so and later lines on stderr only; a crash is appended past the cap. Everything logged also goes to stderr. No usable folder: stderr only, and the app runs on |
 
 A layout or settings file that can't be read, or has another version, is renamed to `*.bad`, one

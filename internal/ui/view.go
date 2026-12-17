@@ -121,6 +121,7 @@ type View struct {
 	pendingAt     *atTime
 	pendingFilter *string
 	atNote        string // a bad or clamped --at, after the bar's status until another capture opens
+	memNote       string // why the capture's index is in memory, if it is (provisional, D152)
 	commands      []command
 	palette       palette
 	prefs         prefs
@@ -270,6 +271,10 @@ func (v *View) receive() {
 		v.message = ""
 		if v.cache != nil || r.note != "" {
 			v.cacheNote, v.cacheFault = r.note, r.note != ""
+		}
+		v.memNote = ""
+		if err := r.c.IndexInMemory(); err != nil {
+			v.memNote = "index kept in memory: " + err.Error()
 		}
 		for _, k := range paneKinds {
 			if p := v.panes[k]; p != nil {

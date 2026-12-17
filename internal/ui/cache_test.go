@@ -126,3 +126,21 @@ func TestOpenUncachedWhenCacheFails(t *testing.T) {
 		t.Fatalf("err %v, message %q", err, v.message)
 	}
 }
+
+// With no usable temp folder an uncached capture's index stays in memory, and the bar says so
+// (provisional, D152).
+func TestIndexInMemoryNote(t *testing.T) {
+	gone := filepath.Join(t.TempDir(), "no such folder")
+	for _, e := range []string{"TMP", "TEMP", "TMPDIR"} {
+		t.Setenv(e, gone)
+	}
+	v := NewView(NewTheme(DarkPalette))
+	t.Cleanup(v.Close)
+	if err := v.Open("../../testdata/small.pcap"); err != nil {
+		t.Fatal(err)
+	}
+	v.capture.Wait()
+	if s, role := v.status(); !strings.Contains(s, " · index kept in memory: ") || role != roleWarning {
+		t.Fatalf("status %q, role %v", s, role)
+	}
+}
