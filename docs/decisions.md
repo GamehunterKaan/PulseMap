@@ -1622,3 +1622,14 @@ give no gap for a threshold. *The price:* a capture taken on an infected host sh
 only as a low finding; a client's resets are never findings; mDNS floods aren't DNS-volume
 findings.
 
+**D210. How the update question and notice look (the product owner, 2026-12-18).** Round M3-C4,
+track C's proposal for D19 and D193. *Decision:* (1) the first-launch question is a strip along the
+window's top, not a dialog, so a capture opened from Explorer shows at once: "Check GitHub once a
+day for a newer PulseMap? It sends nothing about you or your captures.", [Check daily] and [No
+thanks]; unanswered, it asks again next launch; (2) the command "Check for updates daily", ticked
+when on, changes the answer (D19's "changeable in settings"); (3) the notice is the same strip,
+"PulseMap <version> is out.", with [Open release page], opening in the default browser the link
+`internal/update` builds from a checked `v` and three numbers tag, and [Dismiss], hiding it until
+a newer version; (4) the strip pushes the panes down while shown, and every pane keeps its place.
+*The price:* PulseMap's first call that opens a browser; the strip takes a row while it shows.
+

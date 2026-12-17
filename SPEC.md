@@ -874,6 +874,13 @@ by hand (D172).
   release yet is a 404, a rate limit a 403 or 429) is returned for the log and never shown. A
   release is offered only if newer: 1.0.0 to a 1.0.0-rc.1 build, never an equal or older one. The
   gate fails if any package but `internal/update` imports `net/http`.
+  In the window (D210): at first launch a strip along the window's top, not a dialog, asks "Check
+  GitHub once a day for a newer PulseMap? It sends nothing about you or your captures." with
+  [Check daily] and [No thanks]; closing the window unanswered asks again at the next launch. The
+  command "Check for updates daily", ticked when on, changes the answer. A newer release shows in
+  the same strip, "PulseMap <version> is out.", with [Open release page], which opens the link
+  `internal/update` built in the default browser, and [Dismiss], which hides it until a newer
+  version appears. The strip pushes the panes down by its height; every pane keeps its place.
 - **Uninstall:** the MSI removes the program; settings stay.
 
 ## 12. Platforms and build (D5)
