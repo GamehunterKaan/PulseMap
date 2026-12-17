@@ -150,8 +150,8 @@ least the threshold's stretch (from the later first message to the earlier last 
 `mac.change` a MAC first seen after the one before it stopped, those two being exclusive for a
 pair of MACs; `mac.gratuitous` sums a MAC's gratuitous messages over every address it claimed,
 its rate holding only when they reach it and are at least half the MAC's messages, the table's
-per-second peak counting every message; `mac.sweep` holds the distinct addresses asked for on
-average over the sender's first to last message, or the window if shorter. Each names its rows of
+per-second peak counting every message; `mac.sweep` holds the most addresses the sender first asked for
+within any 60 s (`PeakNewTargets`, D185(5)). Each names its rows of
 the table (at most 16), carries their frames (at most 16), selects the address's IP endpoint when
 there is one (none otherwise, the rows telling such findings apart), and, from neighbour
 discovery, has the ICMPv6 flows its endpoints sent those messages in. `header.ttl` takes a way's

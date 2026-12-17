@@ -279,7 +279,7 @@ func (d describer) summary() string {
 		if sd := d.sender(); sd != nil {
 			who = macString(sd.MAC)
 		}
-		s = fmt.Sprintf("%s asked for %d addresses over %s, up to %d messages a second", who, n(nHosts), dur(n(nDuration)), n(nPeak))
+		s = fmt.Sprintf("%s asked for %d addresses over %s, %d of them new within a minute, up to %d messages a second", who, n(nHosts), dur(n(nDuration)), n(nCount), n(nPeak))
 	case "watch":
 		s = fmt.Sprintf("%d packets matching the rule, in %s", n(nPackets), plural(n(nFlows), "flow"))
 	case "context.table-full":

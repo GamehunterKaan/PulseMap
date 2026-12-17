@@ -249,15 +249,11 @@ func (r *run) gratuitous(t *engine.MACTable, row int, rows []int, nd map[engine.
 func (r *run) sweep(t *engine.MACTable, row int, rows []int, nd map[engine.EndpointID][]engine.FlowID) {
 	const kind = "mac.sweep"
 	s := &t.Senders[row]
-	need, win := r.s.get(kind, "targets"), r.s.get(kind, "seconds")*float64(time.Second)
-	if float64(s.Targets) < need {
+	need := r.s.get(kind, "targets")
+	if float64(s.PeakNewTargets) < need { // the most addresses first asked for within 60 s
 		return
 	}
 	d := s.Last - s.First
-	scaled := float64(s.Targets) * win / max(float64(d), win)
-	if scaled < need {
-		return
-	}
 	var eps []engine.EndpointID
 	isND := false
 	for _, er := range rows {
@@ -281,9 +277,9 @@ func (r *run) sweep(t *engine.MACTable, row int, rows []int, nd map[engine.Endpo
 	for _, er := range rows[:min(len(rows), maxRows)] {
 		entries = append(entries, uint32(er))
 	}
-	r.add(finding{kind: kind, grade: gradeBy(scaled, need), subject: sel, members: members, more: more, spans: []engine.Window{span(s.First, s.Last)},
+	r.add(finding{kind: kind, grade: gradeBy(float64(s.PeakNewTargets), need), subject: sel, members: members, more: more, spans: []engine.Window{span(s.First, s.Last)},
 		weight: int64(s.Targets), frames: pickFrames(s.Frames), macEntries: sortedIDs(entries), macSenders: []uint32{uint32(row)},
-		nums: []num{{nHosts, int64(s.Targets)}, {nDuration, int64(d)}, {nPeak, int64(s.PeakPerSecond)}}})
+		nums: []num{{nHosts, int64(s.Targets)}, {nDuration, int64(d)}, {nCount, int64(s.PeakNewTargets)}, {nPeak, int64(s.PeakPerSecond)}}})
 }
 
 // pickFrames takes an even share of maxRows frames from each list, sorted and distinct.

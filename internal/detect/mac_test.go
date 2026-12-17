@@ -132,24 +132,30 @@ func TestMACSenders(t *testing.T) {
 	b.entry(tab, 0, "10.0.2.5", false, bind(mac(0x25), 0, 10, 0, 0))
 	b.entry(tab, 0, "10.0.2.6", false, bind(mac(0x26), 0, 10, 0, 0))
 	b.entry(tab, 0, "10.0.0.254", false, bind(mac(0x27), 0, 3600, 0, 0))
-	sender := func(m engine.MAC, last float64, targets, peak uint32) {
-		tab.Senders = append(tab.Senders, engine.MACSender{MAC: m, Last: time.Duration(last * float64(time.Second)), Targets: targets, Requests: targets, PeakPerSecond: peak,
+	sender := func(m engine.MAC, last float64, targets, peak uint32, newIn60 ...uint32) {
+		pn := min(targets, 60*peak) // within 60 s unless given
+		if len(newIn60) > 0 {
+			pn = newIn60[0]
+		}
+		tab.Senders = append(tab.Senders, engine.MACSender{MAC: m, Last: time.Duration(last * float64(time.Second)), Targets: targets, Requests: targets, PeakPerSecond: peak, PeakNewTargets: pn,
 			Frames: []engine.MACFrame{{Frame: uint64(m[5]), At: 0}}})
 	}
 	sender(mac(0x21), 10, 0, 50)
 	sender(mac(0x22), 1, 0, 3)
 	sender(mac(0x23), 9, 0, 15)
 	sender(mac(0x24), 3600, 0, 20)
-	sender(mac(0x25), 10, 254, 26)   // a /24 in 10 s
-	sender(mac(0x26), 10, 10, 2)     // asks for 10
-	sender(mac(0x27), 3600, 254, 20) // a gateway asking for every host over an hour
+	sender(mac(0x25), 10, 254, 26)      // a /24 in 10 s
+	sender(mac(0x26), 10, 10, 2)        // asks for 10
+	sender(mac(0x27), 3600, 254, 20, 6) // a gateway asking for every host over an hour, 6 new in a minute at most
+	b.entry(tab, 0, "10.0.2.7", false, bind(mac(0x28), 0, 600, 0, 0))
+	sender(mac(0x28), 600, 300, 10, 200) // 300 over 10 minutes, 200 of them in one: D183's gap
 	in := b.done()
 	in.macs = tab
 
 	grat := macFindings(t, in, "mac.gratuitous")
 	check(t, in, grat, "mac.gratuitous", map[string]bool{"10.0.3.1": true, "10.0.3.2": false, "10.0.3.3": true, "10.0.3.4": false, "10.0.2.5": false})
 	sweeps := macFindings(t, in, "mac.sweep")
-	check(t, in, sweeps, "mac.sweep", map[string]bool{"10.0.2.5": true, "10.0.2.6": false, "10.0.0.254": false, "10.0.3.1": false})
+	check(t, in, sweeps, "mac.sweep", map[string]bool{"10.0.2.5": true, "10.0.2.6": false, "10.0.0.254": false, "10.0.3.1": false, "10.0.2.7": true})
 	for _, f := range append(grat, sweeps...) {
 		if len(f.macSenders) != 1 || len(f.frames) == 0 {
 			t.Errorf("%s: senders %v, frames %v", f.kind, f.macSenders, f.frames)

@@ -7,7 +7,7 @@ package detect
 // Version names the detector set, the thresholds' meanings and the evidence keys. It is part of
 // the findings key, so any change to a detector's logic, a default or a key's meaning bumps it
 // and cached findings are recomputed rather than misread.
-const Version = 6
+const Version = 7
 
 // Threshold is one adjustable number of a detector, as the settings pane shows it.
 type Threshold struct {
@@ -129,8 +129,8 @@ var detectors = []Detector{
 		seconds("seconds", "Both seen over at least", 10, 1, 3600)}},
 	{"mac.gratuitous", "Gratuitous announcements", "Many unsolicited ARP or neighbour announcements from one MAC.", true, []Threshold{
 		count("rate", "A second at least", "/s", 10, 1, 1<<20), count("total", "Or in all at least", "frames", 100, 1, 1<<30)}},
-	{"mac.sweep", "Address sweep", "One sender asking for many addresses (ARP requests or neighbour solicitations), on average within the time given.", true, []Threshold{
-		count("targets", "Addresses at least", "addresses", 50, 3, 65535), seconds("seconds", "Within", 60, 1, 3600)}},
+	{"mac.sweep", "Address sweep", "One sender asking for many new addresses (ARP requests or neighbour solicitations) within a minute.", true, []Threshold{
+		count("targets", "New addresses in a minute at least", "addresses", 50, 3, 65535)}},
 
 	{"context.table-full", "Tables full", "The capture had more endpoints, conversations or flows than PulseMap keeps; later traffic was counted but not indexed.", true, nil},
 	{"context.gap", "Gap in time", "A stretch with no packets.", true, []Threshold{

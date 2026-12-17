@@ -1316,7 +1316,11 @@ of the flows that carried them, and a windowed finding's `nWindow` is that span.
 **`health.resent` needs an answer**: a way's resent segments count only if the other way sent a
 SYN-ACK, an ACK or data. Since the engine counts a SYN sent again with the same ISN as resent
 (4f8bfd9), an unanswered SYN flood from one port read as 100 % resent (IoT-23: 4 → 12, now 2;
-Neris 75 → 86, now 80); those are `conn.failed`'s and `conn.syn-flood`'s. `Version` 6.
+Neris 75 → 86, now 80); those are `conn.failed`'s and `conn.syn-flood`'s. (5) **A sweep is
+counted per minute**: `mac.sweep` holds the engine's `PeakNewTargets` (the most addresses first
+asked for within any 60 s) against its threshold, and its "within" seconds threshold is gone: an
+average over the sender's first to last message missed a host that swept a /24 in a minute
+during 10 minutes of ARP. `Version` 7.
 *The price:* (1) a rule matching thousands of conversations gives thousands of findings, of which
 1,000 are kept (D25), and a rule whose filter matches only part of a flow's packets counts the
 whole direction (filters are per flow, D191(6)); (3) a flow that also carried other ICMP widens
