@@ -2,6 +2,7 @@ package ui
 
 import (
 	"testing"
+	"time"
 
 	"github.com/GamehunterKaan/PulseMap/internal/engine"
 )
@@ -59,5 +60,55 @@ func TestPulseRing(t *testing.T) {
 	}
 	if _, ok := r.slices[k]; ok && r.slices[k].pulses != nil && &r.slices[k].pulses[0] == &kept.pulses[0] {
 		t.Fatal("a new width reused the old slices")
+	}
+}
+
+// A filter's pass that restarts and finishes between two frames (a `finding` filter when the list
+// changes, D196 R4) moves Changes() without the ring ever seeing Done false: the ring starts
+// again rather than keep the old list's pulses.
+func TestPulseRingPassRestarts(t *testing.T) {
+	c, err := engine.Open("../../testdata/small.pcap")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	c.Wait()
+	fs := standInFindings(t, c)
+	standIn(t, c, fs[:1])
+	f, err := engine.ParseFilter("finding")
+	if err != nil {
+		t.Fatal(err)
+	}
+	v := c.Filter(f)
+	defer v.Release()
+	waitDone := func() {
+		for deadline := time.Now().Add(5 * time.Second); !v.Progress().Done; time.Sleep(time.Millisecond) {
+			if time.Now().After(deadline) {
+				t.Fatal("the pass never finished")
+			}
+		}
+	}
+	span := c.Span()
+	width := (span.End - span.Start) / 40
+	count := func(r *pulseRing) (n int64) {
+		r.cover(v, width, span.Start, span.End, v.Progress().Done, func(_ int, s ringSlice) {
+			for _, p := range s.pulses {
+				n += p.Packets
+			}
+		})
+		return n
+	}
+	waitDone()
+	var r pulseRing
+	before := count(&r)
+	standIn(t, c, fs)
+	waitDone()
+	var fresh pulseRing
+	want := count(&fresh)
+	if want == before {
+		t.Fatalf("the new list matches as many packets (%d): the test proves nothing", want)
+	}
+	if got := count(&r); got != want {
+		t.Fatalf("after the list changed the ring counts %d packets, a fresh ring %d", got, want)
 	}
 }
