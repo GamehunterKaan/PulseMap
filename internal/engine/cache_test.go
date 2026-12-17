@@ -138,7 +138,7 @@ func TestCacheDiscardsCancelled(t *testing.T) {
 }
 
 func TestCacheRebuildsDamagedEntries(t *testing.T) {
-	for _, damage := range []string{"meta byte", "meta cut", "records cut", "records flow", "records time and size"} {
+	for _, damage := range []string{"meta byte", "meta cut", "meta older version", "records cut", "records flow", "records time and size"} {
 		t.Run(damage, func(t *testing.T) {
 			dir := t.TempDir()
 			k, _ := OpenCache(filepath.Join(dir, "index"), 1<<30)
@@ -155,6 +155,11 @@ func TestCacheRebuildsDamagedEntries(t *testing.T) {
 				os.WriteFile(meta, mb, 0o600)
 			case "meta cut":
 				os.WriteFile(meta, mb[:len(mb)-7], 0o600)
+			case "meta older version": // intact, but of the format before: rebuilt once
+				binary.LittleEndian.PutUint32(mb[4:], metaVersion-1)
+				sum := sha256.Sum256(mb[:len(mb)-32])
+				copy(mb[len(mb)-32:], sum[:])
+				os.WriteFile(meta, mb, 0o600)
 			case "records cut":
 				os.WriteFile(recs, rb[:len(rb)-24], 0o600)
 			case "records flow": // same length, a flow ID past the table: caught when read
@@ -167,6 +172,9 @@ func TestCacheRebuildsDamagedEntries(t *testing.T) {
 			}
 			c2 := openCached(t, k, path)
 			got := summarise(c2)
+			if strings.HasPrefix(damage, "meta ") && !built(c2) {
+				t.Fatal("the damaged entry was reused")
+			}
 			if strings.HasPrefix(damage, "records ") && !strings.HasSuffix(damage, "cut") {
 				// Found when the block is read: reported, and the entry is rebuilt at the next open.
 				if c2.Progress().Err == nil {
