@@ -1222,9 +1222,31 @@ Rounds M4-B4 to M4-B6 (#37; pictures in `PulseMap-notes\logo\`). *Decision:* Pul
 and app icon is mark C5a: a filled hub and four endpoints sized by traffic, joined by edges
 weighted by traffic, a warm pulse on the busiest edge, and the Graph's finding ring (D198) around
 one endpoint. Below 32 px it is redrawn as three filled endpoints with the ring and the pulse, so
-the small sizes stay sharp. It sits on the dark Observatory plate (D52) in both Windows themes.
-The light version is for light backgrounds, such as the README. All of it was drawn from scratch
-for PulseMap. *The price:* the small drawings are kept in step with the large one by hand.
+the small sizes stay sharp. It sits on the dark Observatory plate (D52) in both Windows themes,
+and the README shows the same icon. All of it was drawn from scratch for PulseMap. *The price:* the small drawings are kept in step with the large one by hand.
+
+**D167. How the icon is made and embedded (track B, 2026-12-17).**
+Provisional (advisor), on D166 (#37). *Decision:* (1) `scripts/icon` (`go run ./scripts/icon`)
+holds the mark as circles, lines and rounded rectangles and draws every size with
+`golang.org/x/image/vector`. This makes `x/image`, already in the module graph through Gio, a direct
+requirement in go.mod; no new module. It writes the SVGs, `pulsemap.ico` (16, 20 and 24 px from the
+small drawing; 32, 40, 48, 64 and 256 px from the full one; 32-bit bitmaps with their mask below
+256, PNG at 256), `pulsemap-256.png` for the README, `social-preview.png` (1280×640) and
+`cmd/pulsemap/rsrc_windows_amd64.syso` and `_arm64.syso`. (2) The `.syso` files are COFF objects
+written by the generator, not by an outside tool: one `.rsrc` section per architecture (Go's linker
+refuses a second) with the images as RT_ICON 1..n and RT_GROUP_ICON 1, the data entries relocated
+by `ADDR32NB`. They are committed, so every build, `go install` included (D10), has the icon and
+needs no tool; no cgo (D5), nothing at run time (D13). (3) Gio's window loads icon resource 1
+(gioui.org v0.10.3, `app/os_windows.go`), so the window and title bar use the same icon with no
+change to `internal/ui`. (4) The MSI's Add/Remove Programs entry uses the `.ico`
+(`ARPPRODUCTICON`). The shortcut gets no icon of its own: it shows the exe's. (5) Tests: the
+committed files are what the generator makes (pixels for PNGs, bytes for bitmaps, SVGs and the
+objects), on amd64 and arm64; each architecture's built exe carries exactly the `.ico`'s images,
+read back through its resource directory; the MSI test checks the Add/Remove Programs icon. Every
+rasterizer stays at 512 px or less, where `x/image/vector` uses fixed-point math, so the pixels
+match across architectures. *The price:* about 500 lines of generator to keep; the small drawing is
+kept in step with the large one by hand; uploading the social preview to the repository's settings
+is the product owner's hand step.
 
 **D180. How detection reads a flow's facts (track D, 2026-12-17).**
 Provisional (advisor), on D196's per-flow facts; to be tuned on real captures (D148(9)).

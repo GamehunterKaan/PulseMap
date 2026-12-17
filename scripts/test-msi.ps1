@@ -45,6 +45,12 @@ function Test-Installed([string]$Version) {
     if ($e.Count -ne 1 -or $e[0].DisplayVersion -ne $Version -or $e[0].Publisher -ne 'GamehunterKaan' -or $e[0].URLInfoAbout -ne 'https://github.com/GamehunterKaan/PulseMap') {
         throw "test-msi: Add/Remove Programs has $($e.Count) PulseMap entries: $($e | ForEach-Object { "$($_.DisplayVersion) $($_.URLInfoAbout)" })"
     }
+    # Its icon is the logo's .ico, kept by Windows Installer (D167).
+    $icon = $e[0].DisplayIcon
+    if (-not $icon -or -not (Test-Path -LiteralPath $icon) -or
+        (Get-FileHash -LiteralPath $icon).Hash -ne (Get-FileHash -LiteralPath (Join-Path $PSScriptRoot 'icon/pulsemap.ico')).Hash) {
+        throw "test-msi: Add/Remove Programs icon is '$icon', not scripts/icon/pulsemap.ico"
+    }
     # --nope is refused before the crash monitor starts (D160), so no second process holds the exe.
     # The exe is windowed (D197(3)): only a waiting start sees its exit code.
     $p = Start-Process $exe -ArgumentList '--nope' -Wait -PassThru

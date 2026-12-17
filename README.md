@@ -1,3 +1,5 @@
+<img src="scripts/icon/pulsemap-256.png" alt="" width="96" align="right">
+
 # PulseMap
 
 A native Windows desktop app that shows how traffic moves in a packet capture: who talks to whom,

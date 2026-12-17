@@ -778,6 +778,11 @@ mentions (closed or open) opens at its default place.
   PATH, a Start-menu shortcut, publisher "GamehunterKaan". Each MSI upgrades the one before it and
   refuses an older one. The release workflow installs, upgrades, refuses the downgrade and
   uninstalls each on its own architecture before the draft release is made.
+- **Icon** (D166, D167): the logo, a constellation with a ringed endpoint on the dark plate, is
+  drawn by `scripts/icon` (`go run ./scripts/icon`), which writes its SVGs, a `.ico` of 16, 20, 24,
+  32, 40, 48, 64 and 256 px (16–24 px a simpler drawing), the README and social-preview PNGs, and
+  `cmd/pulsemap/rsrc_windows_<arch>.syso`, the exe's icon resource, which Gio's window also uses.
+  The MSI's Add/Remove Programs entry shows the `.ico`; its shortcut shows the exe's icon.
 - **winget** (D164): the release workflow writes the manifest for `GamehunterKaan.PulseMap`
   pointing at the release's MSIs; it is submitted by hand, on the product owner's word.
 - **Logs and crashes** (D18, D160): rotated logs (§9). At launch the app starts a second copy of

@@ -14,6 +14,10 @@
     <MediaTemplate EmbedCab="yes" />
     <Property Id="ARPURLINFOABOUT" Value="https://github.com/GamehunterKaan/PulseMap" />
     <Property Id="ARPHELPLINK" Value="https://github.com/GamehunterKaan/PulseMap/issues" />
+    <!-- The Add/Remove Programs icon (D167). The shortcut needs none: it points at the exe, whose
+         own icon it shows. -->
+    <Icon Id="PulseMap.ico" SourceFile="$(Root)\scripts\icon\pulsemap.ico" />
+    <Property Id="ARPPRODUCTICON" Value="PulseMap.ico" />
 
     <StandardDirectory Id="ProgramFiles6432Folder">
       <Directory Id="INSTALLFOLDER" Name="PulseMap">
