@@ -76,9 +76,10 @@ type Findings struct {
 	sortBtn                widget.Clickable
 	inWindow, matching     widget.Bool
 	sortBy                 int
-	kindsAt, sortAt, strAt image.Point // where the menus open, as last drawn
-	bodyTop                int         // where the rows start, as last drawn
-	toolH                  int         // the toolbar's height, as last drawn: its controls wrap
+	kindsAt, sortAt, strAt image.Point    // where the menus open, as last drawn
+	controlAt              [4]image.Point // each toolbar control's top left, as last drawn
+	bodyTop                int            // where the rows start, as last drawn
+	toolH                  int            // the toolbar's height, as last drawn: its controls wrap
 	bold, small            cellText
 	copy                   *string // a finding's text for the clipboard, written on the next frame
 	focusSearch            bool    // give the search field the caret on the next frame
@@ -519,6 +520,7 @@ func (p *Findings) toolbar(gtx layout.Context, th *Theme) {
 			x, y = pad, y+dp(28)
 		}
 		at[i] = placed{x, y}
+		p.controlAt[i] = image.Pt(x, y)
 		x += c.w + dp(8)
 	}
 	h := y + dp(30)
@@ -758,7 +760,7 @@ func (p *Findings) commands() []command {
 		command{title: "Search findings", keys: []key.Filter{{Name: "F", Required: ctrl | key.ModShift}}, ok: listed,
 			run: func() { p.front(); p.focusSearch = true }},
 		command{title: "Findings strength…", ok: listed, run: func() { p.front(); p.later = p.strengthMenu }},
-		command{title: "Finding kinds…", ok: listed, run: func() { p.front(); p.later = p.kindsMenu }},
+		command{title: "Findings kinds…", ok: listed, run: func() { p.front(); p.later = p.kindsMenu }},
 		command{title: "Findings in window only (on or off)", ok: listed, run: func() { p.inWindow.Value = !p.inWindow.Value }},
 		command{title: "Findings matching filter only (on or off)", ok: listed, run: func() { p.matching.Value = !p.matching.Value }},
 	)

@@ -425,7 +425,7 @@ dir       = "src" | "dst"
   findings are marked nowhere. Rings and marks follow the pane's Strength and Kinds choices: a
   finding they hide is neither ringed nor marked (D203); search and the two toggles narrow the
   list only. Every control is also a command (D42): "Search findings"
-  (Ctrl+Shift+F; Escape leaves the field), "Findings strength…", "Finding kinds…" and the two
+  (Ctrl+Shift+F; Escape leaves the field), "Findings strength…", "Findings kinds…" and the two
   toggles; each brings the pane to the front first. Where the toolbar is too narrow its controls wrap to a further line. While a rerun
   runs the footer says "updating…"; after a rerun that failed or was stopped, with the previous
   list still shown, it says "the last run failed" or "was stopped". The selected finding follows

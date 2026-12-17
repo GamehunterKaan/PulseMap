@@ -433,7 +433,7 @@ func TestFindingsCommands(t *testing.T) {
 	h.v.dock.Move(PaneFindings, h.v.dock.Root.stackOf(PaneDetails), ZoneCentre)
 	h.v.dock.Show(PaneDetails)
 	h.frame()
-	h.run("Finding kinds…")
+	h.run("Findings kinds…")
 	h.frame()
 	if s := h.v.dock.Root.stackOf(PaneFindings); s.Tabs[s.Active] != PaneFindings || !h.v.menu.open ||
 		h.v.menu.titles()[0] != "Show every kind" {
@@ -458,7 +458,7 @@ func TestFindingsCommands(t *testing.T) {
 	if p.s.choice.minGrade != engine.GradeHigh || len(p.shown) != 2 {
 		t.Fatalf("min grade %v, %d shown", p.s.choice.minGrade, len(p.shown))
 	}
-	h.run("Finding kinds…")
+	h.run("Findings kinds…")
 	if !h.v.menu.open {
 		t.Fatal("no kinds menu")
 	}
