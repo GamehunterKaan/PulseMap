@@ -150,6 +150,10 @@ func TestFindingFilter(t *testing.T) {
 		}
 	}
 	want("new list", 2, 4, 0)
+	waitDone(t, sel)
+	if n := packets(c, sel); n != 0 { // flows 0 and 1, now outside the finding view
+		t.Errorf("selection after the new list: %d packets", n)
+	}
 	if c.Changes() == ch {
 		t.Error("Changes didn't move")
 	}

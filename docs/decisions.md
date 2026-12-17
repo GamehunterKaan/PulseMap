@@ -1085,6 +1085,18 @@ more than a byte of data and the same IPv4 identification, so duplicate ACKs and
 count; (3) `FindingsState.Gen` moves on `SetFindings` only, so a rerun with the list unchanged
 restarts no `finding` view. *The price:* a doubled capture of pure ACKs gives no repeats.
 
+**D151. `finding context` is an error; a waiting `finding` view matches nothing (track A,
+2026-12-17; provisional).** M3-contract.md §4.3 lets NAME be any kind or family of §3.1, and the
+`context` kinds have no flows. *Decision:* (1) `finding context` and `finding context.<kind>` are
+errors at the name ("findings have no flows to match"), not filters that match nothing; (2) while
+detection is Expected or Running and no list has been set, a view whose filter uses `finding`
+evaluates no flow at all, so `not finding x` matches nothing too, and its pass is built for a
+findings identity (the list's `Gen` and whether one is awaited) and starts again from nothing when
+that moves. *Why:* a filter that can never match anything is a mistake worth naming at the
+token, and a `not finding` view showing everything before the list comes would export everything
+early (D90). *The price:* a watch-free capture's `not finding` view is empty for the length of a
+first detection pass.
+
 **D160. Logs: one file per run; the crash dialog from a monitor process (track B, 2026-12-17).**
 Provisional (advisor). *Decision:* (1) Each run logs to its own file in
 `%LOCALAPPDATA%\PulseMap\logs`, `pulsemap-<YYYYMMDD-HHMMSS>-<pid>.log`; at launch all but the
