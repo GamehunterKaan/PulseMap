@@ -2,9 +2,11 @@ package ui
 
 import (
 	"image"
+	"time"
 
 	"gioui.org/io/key"
 	"gioui.org/layout"
+	"gioui.org/op"
 )
 
 // The Graph on the pane seam (D88): what the window needs to draw it and the commands it offers.
@@ -25,7 +27,29 @@ func (p graphPane) layout(gtx layout.Context, th *Theme) {
 		hint(gtx, th, "No capture open. Open one with Ctrl+O.")
 		return
 	}
-	v.graph.Layout(gtx, th, v.view(), v.window(), v.playhead, v.travel())
+	v.graph.Layout(gtx, th, v.view(), v.window(), p.pulseClock(gtx), v.travel())
+}
+
+// pulseClock is the time the pulses are drawn at: the playhead, but once the playhead is at the
+// end of a capture indexed to its end, it runs on at the playing speed for one crossing, so the
+// pulses in flight finish their trip and then none is left (D146). A pause elsewhere freezes it.
+func (p graphPane) pulseClock(gtx layout.Context) time.Duration {
+	v, g := p.v, &p.v.graph
+	if v.playhead < v.capture.Span().End || !v.capture.Progress().Done {
+		g.endAt = time.Time{}
+		return v.playhead
+	}
+	if g.endAt.IsZero() {
+		g.endAt = gtx.Now
+	}
+	over := time.Duration(float64(gtx.Now.Sub(g.endAt)) * v.speed())
+	travel := v.travel()
+	last := travel + travel/pulseSlicesPerTravel // a pulse leaves mid-slice, up to half a slice past the end
+	if over < last {
+		gtx.Execute(op.InvalidateCmd{})
+		return v.playhead + over
+	}
+	return v.playhead + last
 }
 
 func (p graphPane) reset() {

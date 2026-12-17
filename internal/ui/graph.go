@@ -82,6 +82,7 @@ type Graph struct {
 	tvOn      []bool
 	tvReach   []bool
 	lastPress time.Duration // the last press's time, for double-clicks
+	endAt     time.Time     // when the playhead was first seen at the capture's end, for pulseClock
 
 	fitData *graphData // the folding the fitted view shows: fine node → its node
 	fitRoom int
