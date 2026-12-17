@@ -90,7 +90,6 @@ type valueSetting struct {
 	t     detect.Threshold
 	ed    widget.Editor
 	reset widget.Clickable
-	note  string // why the value used isn't the text: not a number, or kept in range
 	// As last drawn, in the pane; empty when not: for tests.
 	fieldAt, resetAt image.Rectangle
 }
@@ -103,6 +102,7 @@ const (
 	settingsTwoH   = unit.Dp(54)
 	settingsWideDp = unit.Dp(460) // the least width for a threshold on one line
 	settingsIndent = unit.Dp(30)
+	settingsLineH  = unit.Dp(18) // a line of a wrapped warning
 	settingsFieldW = unit.Dp(72)
 )
 
@@ -169,7 +169,6 @@ func (s *Settings) load(cfg detect.Config) {
 				v = vs.t.Default
 			}
 			vs.ed.SetText(numberText(v, vs.t.Integer))
-			vs.note = ""
 		}
 	}
 	s.rules = s.rules[:0]
@@ -218,8 +217,7 @@ func (s *Settings) config() detect.Config {
 			cfg.Off = append(cfg.Off, k.d.Name)
 		}
 		for _, vs := range k.vals {
-			v, note := vs.value()
-			vs.note = note
+			v, _ := vs.value()
 			if v == vs.t.Default {
 				continue
 			}
@@ -322,7 +320,8 @@ func (s *Settings) layout(gtx layout.Context, th *Theme) {
 	if two {
 		valueH = gtx.Dp(settingsTwoH)
 	}
-	for _, k := range s.kinds { // as drawn this frame
+	noteW := size.X - bw - 2*gtx.Dp(12) - gtx.Dp(settingsIndent) // a threshold's note, under its field
+	for _, k := range s.kinds {                                  // as drawn this frame
 		k.boxAt, k.foldAt = image.Rectangle{}, image.Rectangle{}
 		for _, vs := range k.vals {
 			vs.fieldAt, vs.resetAt = image.Rectangle{}, image.Rectangle{}
@@ -341,7 +340,11 @@ func (s *Settings) layout(gtx layout.Context, th *Theme) {
 			if r == s.reveal {
 				revealAt = len(rows)
 			}
-			rows = append(rows, row{ruleH(gtx, wide), func(gtx layout.Context) { s.ruleRow(gtx, th, r, wide) },
+			h := ruleH(gtx, wide)
+			if msg, warn := r.message(); warn {
+				h += (len(s.lines(gtx, th, msg, size.X-bw-2*gtx.Dp(12))) - 1) * gtx.Dp(settingsLineH)
+			}
+			rows = append(rows, row{h, func(gtx layout.Context) { s.ruleRow(gtx, th, r, wide) },
 				[]event.Tag{&r.name, &r.gradeBtn, &r.least, &r.filter, &r.del}})
 		}
 		var addTags []event.Tag
@@ -367,11 +370,23 @@ func (s *Settings) layout(gtx layout.Context, th *Theme) {
 				if v, note := vs.value(); v != vs.t.Default || note != "" {
 					vt = append(vt, &vs.reset)
 				}
-				rows = append(rows, row{valueH, func(gtx layout.Context) { s.valueRow(gtx, th, vs, two) }, vt})
+				h := valueH
+				if _, note := vs.value(); note != "" {
+					h += len(s.lines(gtx, th, "! "+note, noteW)) * gtx.Dp(settingsLineH)
+				}
+				rows = append(rows, row{h, func(gtx layout.Context) { s.valueRow(gtx, th, vs, two) }, vt})
 			}
 		}
 		if k.d.Name == watchKind {
 			addRules()
+		}
+	}
+	// Rows are drawn whole: one taller than the pane (a long warning, wrapped) can't be shown.
+	for _, r := range rows {
+		if r.h > size.Y {
+			s.small = true
+			hint(gtx, th, "Too small for the settings: make the pane larger.")
+			return
 		}
 	}
 	// The last first row: the one from which the rest all fit.
@@ -629,10 +644,11 @@ func (s *Settings) valueRow(gtx layout.Context, th *Theme, vs *valueSetting, two
 		return
 	}
 	vs.fieldAt = field.Add(s.origin)
+	v, note := vs.value()
 	fillRect(gtx.Ops, field, th.Surface)
 	border, bw := th.Divider, max(gtx.Dp(1), 1)
 	switch {
-	case vs.note != "":
+	case note != "":
 		border, bw = th.Playhead, gtx.Dp(2)
 	case gtx.Focused(&vs.ed):
 		border, bw = th.NodeStroke, gtx.Dp(2) // the focus ring
@@ -648,17 +664,15 @@ func (s *Settings) valueRow(gtx layout.Context, th *Theme, vs *valueSetting, two
 	x = field.Max.X + gtx.Dp(6)
 	rest := w - pad - x
 	after := vs.t.Unit
-	if v, _ := vs.value(); v != vs.t.Default {
+	if v != vs.t.Default {
 		after = strings.TrimSpace(after + " · default " + numberText(vs.t.Default, vs.t.Integer))
 	}
-	if vs.note != "" {
-		after = "! " + vs.note
+	if note != "" { // a warning: under the field, on as many lines as it needs
+		nx := pad + gtx.Dp(settingsIndent)
+		s.wrapped(gtx, th, "! "+note, nx, y+gtx.Dp(30), w-pad-nx, th.Playhead)
 	}
 	c := th.TextMuted
-	if vs.note != "" {
-		c = th.Playhead
-	}
-	if v, _ := vs.value(); v != vs.t.Default || vs.note != "" {
+	if v != vs.t.Default || note != "" {
 		bw := plainButtonWidth(gtx, th, "Reset")
 		if bw <= rest/2 {
 			s.button(gtx, th, &vs.reset, "Reset", w-pad-bw, y+gtx.Dp(3), true)
@@ -672,19 +686,7 @@ func (s *Settings) valueRow(gtx layout.Context, th *Theme, vs *valueSetting, two
 // text draws str at (x, y) at sp, shortened to w with "…" (or not at all), records it, and
 // returns its size.
 func (s *Settings) text(gtx layout.Context, th *Theme, str string, x, y, w int, sp unit.Sp, c color.NRGBA, bold bool) image.Point {
-	measure := func(t string) image.Point {
-		l := material.Label(th.M, sp, t)
-		l.MaxLines = 1
-		if bold {
-			l.Font.Weight = font.Bold
-		}
-		g := gtx
-		g.Constraints = layout.Constraints{Max: image.Pt(1<<20, 1<<20)}
-		m := op.Record(gtx.Ops)
-		d := l.Layout(g)
-		m.Stop()
-		return d.Size
-	}
+	measure := func(t string) image.Point { return s.measure(gtx, th, t, sp, bold) }
 	t := shorten(str, w, func(t string) int { return measure(t).X })
 	if t == "" {
 		return image.Point{}
@@ -694,6 +696,33 @@ func (s *Settings) text(gtx layout.Context, th *Theme, str string, x, y, w int, 
 	at := s.origin.Add(image.Pt(x, y))
 	logText(t, str, image.Rectangle{Min: at, Max: at.Add(sz)}, image.Rectangle{Min: at, Max: at.Add(image.Pt(w, sz.Y))})
 	return sz
+}
+
+// measure is how big t is drawn at sp.
+func (s *Settings) measure(gtx layout.Context, th *Theme, t string, sp unit.Sp, bold bool) image.Point {
+	l := material.Label(th.M, sp, t)
+	l.MaxLines = 1
+	if bold {
+		l.Font.Weight = font.Bold
+	}
+	g := gtx
+	g.Constraints = layout.Constraints{Max: image.Pt(1<<20, 1<<20)}
+	m := op.Record(gtx.Ops)
+	d := l.Layout(g)
+	m.Stop()
+	return d.Size
+}
+
+// lines is str wrapped to w at 12 sp.
+func (s *Settings) lines(gtx layout.Context, th *Theme, str string, w int) []string {
+	return wrap(str, w, func(t string) int { return s.measure(gtx, th, t, 12, false).X })
+}
+
+// wrapped draws str at (x, y) in c, wrapped to w on as many lines as it needs, each recorded.
+func (s *Settings) wrapped(gtx layout.Context, th *Theme, str string, x, y, w int, c color.NRGBA) {
+	for i, l := range s.lines(gtx, th, str, w) {
+		s.text(gtx, th, l, x, y+i*gtx.Dp(settingsLineH), w, 12, c, false)
+	}
 }
 
 // button is plainButton in a row, its words recorded, its place kept for the focus ring.

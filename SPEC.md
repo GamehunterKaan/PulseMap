@@ -517,7 +517,10 @@ dir       = "src" | "dst"
   focused pane. Space or Enter presses a box or button; while a control has the keyboard the
   window's plain-key shortcuts pause as for a field. A button with the keyboard has a 2 dp ring,
   a field a 2 dp border, in the focus colour. A button that goes when pressed hands the keyboard
-  on: Reset to its field, Reset all to the first box, Delete to Add rule.
+  on: Reset to its field, Reset all to the first box, Delete to Add rule. A warning (a rule's
+  error, a threshold's note) is never shortened: it wraps onto as many lines as it needs, under
+  its field, and its row grows; help and hints may end in "…". A row taller than the pane makes
+  it say it is too small.
 - **Small panes** (#36, #39): no text overlaps another or is cut mid-word; a text that has no
   room shortens with "…" or is left out. Lanes' names take at most what leaves a few bars beside
   them and "Scale:" gives way before the chips; the Flows table's headers and cells shorten to

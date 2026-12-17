@@ -137,12 +137,12 @@ func TestSettingsEdit(t *testing.T) {
 		t.Fatalf("typed 35, kept %v (%v)", got, saved().Thresholds)
 	}
 	set("2")
-	if got := saved().Thresholds[k.d.Name][vs.t.Key]; got != vs.t.Min || vs.note == "" {
-		t.Fatalf("typed 2 under %v: kept %v, note %q", vs.t.Min, got, vs.note)
+	if got, note := saved().Thresholds[k.d.Name][vs.t.Key], noteOf(vs); got != vs.t.Min || note == "" {
+		t.Fatalf("typed 2 under %v: kept %v, note %q", vs.t.Min, got, note)
 	}
 	set(numberText(vs.t.Default, vs.t.Integer))
-	if len(saved().Thresholds) != 0 || vs.note != "" {
-		t.Fatalf("the default typed is still an override: %v, note %q", saved().Thresholds, vs.note)
+	if len(saved().Thresholds) != 0 || noteOf(vs) != "" {
+		t.Fatalf("the default typed is still an override: %v, note %q", saved().Thresholds, noteOf(vs))
 	}
 	set("40")
 	h.clickSettings(mid(vs.resetAt))
@@ -438,5 +438,52 @@ func TestSettingsKeyboard(t *testing.T) {
 				t.Fatal(`"Add rule" has the keyboard but wasn't scrolled into view`)
 			}
 		})
+	}
+}
+
+// noteOf is what a threshold's field says about its text, if anything.
+func noteOf(vs *valueSetting) string {
+	_, note := vs.value()
+	return note
+}
+
+// A warning is never shortened (a help sentence may be): a broken rule's error and a threshold's
+// note wrap onto as many lines as they need, at the default narrow place and narrower.
+func TestSettingsWarningsWhole(t *testing.T) {
+	msg := (&ruleSetting{err: &engine.FilterError{Msg: "expression ends too early"}}).message
+	want, _ := msg()
+	for _, width := range []int{1280, 1200} {
+		h := newHarness(t, DarkPalette, "../../testdata/small.pcap", image.Pt(width, 800), 0.5)
+		h.v.dock = newDock()
+		h.v.dock.Show(PaneSettings)
+		h.frame()
+		p := h.v.panes[PaneSettings].(*Settings)
+		h.frame()
+		p.kinds[0].open = true
+		p.kinds[0].vals[0].ed.SetText("2")
+		p.rules = []*ruleSetting{newRule(detect.WatchRule{Name: "Broken", Filter: "host 10.0.0.1 and", Grade: "low"})}
+		var texts []shownText
+		textLog = &texts
+		for _, at := range []int{0, 1 << 20} { // the threshold at the top, then the rule at the end
+			texts = texts[:0]
+			p.first = at
+			h.frame()
+			var warn []string
+			for _, x := range texts {
+				if x.s != x.whole && (strings.HasPrefix(x.whole, "!") || strings.Contains(x.whole, "is used")) {
+					t.Errorf("%d px: a warning shortened: %q from %q", width, x.s, x.whole)
+				}
+				if strings.Contains(want, x.s) && x.s != "" {
+					warn = append(warn, x.s)
+				}
+			}
+			if at != 0 && strings.Join(warn, " ") != want {
+				t.Errorf("%d px: the rule's error reads %q, want %q", width, strings.Join(warn, " "), want)
+			}
+		}
+		textLog = nil
+		if p.small {
+			t.Errorf("%d px: too small", width)
+		}
 	}
 }

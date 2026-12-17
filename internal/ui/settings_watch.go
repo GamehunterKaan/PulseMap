@@ -218,13 +218,23 @@ func (s *Settings) ruleRow(gtx layout.Context, th *Theme, r *ruleSetting, wide b
 		y = line(3)
 	}
 	r.filterAt = s.field(gtx, th, &r.filter, "Filter: host 10.0.0.1 and tcp port 443", image.Rect(pad, y+gtx.Dp(3), w-pad, y+gtx.Dp(27)), r.err)
+	switch msg, warn := r.message(); {
+	case warn: // what to fix: on as many lines as it needs
+		s.wrapped(gtx, th, msg, pad, y+gtx.Dp(31), w-2*pad, th.Playhead)
+	case msg != "": // a hint: shortened if it must be
+		s.text(gtx, th, msg, pad, y+gtx.Dp(31), w-2*pad, 12, th.TextMuted, false)
+	}
+}
+
+// message is what the rule says under its filter, and whether it is a warning.
+func (r *ruleSetting) message() (string, bool) {
 	switch {
 	case r.err != nil:
-		msg := "! " + r.err.Msg + ": this rule is left out until it is fixed"
-		s.text(gtx, th, msg, pad, y+gtx.Dp(31), w-2*pad, 12, th.Playhead, false)
+		return "! " + r.err.Msg + ": this rule is left out until it is fixed", true
 	case strings.TrimSpace(r.filter.Text()) == "":
-		s.text(gtx, th, "Type a filter: until then the rule finds nothing.", pad, y+gtx.Dp(31), w-2*pad, 12, th.TextMuted, false)
+		return "Type a filter: until then the rule finds nothing.", false
 	}
+	return "", false
 }
 
 // field draws ed in box with hint, its fault underlined in the warning colour when err is set,

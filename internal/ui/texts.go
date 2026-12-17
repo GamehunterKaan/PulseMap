@@ -42,6 +42,37 @@ func counted(n int, one, many string) string {
 	return fmt.Sprint(n, " ", many)
 }
 
+// wrap breaks s into lines at most w wide with width, between words, and inside a word only
+// when the word alone is wider: a warning is never cut, however narrow (#39).
+func wrap(s string, w int, width func(string) int) []string {
+	var lines []string
+	line := ""
+	for _, word := range strings.Fields(s) {
+		if t := strings.TrimSpace(line + " " + word); width(t) <= w || line == "" && width(word) <= w {
+			line = t
+			continue
+		}
+		if line != "" {
+			lines = append(lines, line)
+			line = ""
+		}
+		for width(word) > w { // a word wider than the line: as much as fits, at least a rune
+			r := []rune(word)
+			n := len(r) - 1
+			for n > 1 && width(string(r[:n])) > w {
+				n--
+			}
+			lines = append(lines, string(r[:n]))
+			word = string(r[n:])
+		}
+		line = word
+	}
+	if line != "" {
+		lines = append(lines, line)
+	}
+	return lines
+}
+
 // shorten is s cut with "…" to measure at most w wide with width, or "" when only "…" would be
 // left: a lone ellipsis says nothing.
 func shorten(s string, w int, width func(string) int) string {
