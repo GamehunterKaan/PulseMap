@@ -269,10 +269,12 @@ func TestTableCaps(t *testing.T) {
 		eps, convs, flows     int
 		wantIP, wantUntracked int64
 		wantFlows             int
+		wantCapped            uint8
+		wantAt                time.Duration
 	}{
-		{"endpoints", 2, 100, 100, 5, 1, 3}, // .3 doesn't fit: packet 3 untracked
-		{"conversations", 100, 1, 100, 5, 1, 3},
-		{"flows", 100, 100, 2, 4, 2, 2}, // icmp and the fragment don't fit
+		{"endpoints", 2, 100, 100, 5, 1, 3, CappedEndpoints, 2 * time.Millisecond}, // .3 doesn't fit: packet 3 untracked
+		{"conversations", 100, 1, 100, 5, 1, 3, CappedConversations, 2 * time.Millisecond},
+		{"flows", 100, 100, 2, 4, 2, 2, CappedFlows, 4 * time.Millisecond}, // icmp and the fragment don't fit
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			tableCaps.endpoints, tableCaps.conversations, tableCaps.flows = tc.eps, tc.convs, tc.flows
@@ -283,6 +285,9 @@ func TestTableCaps(t *testing.T) {
 			}
 			if s.Frames != s.IP+s.NonIP+s.Untracked+s.MalformedTotal() {
 				t.Fatalf("frames don't add up: %+v", s)
+			}
+			if s.Capped != tc.wantCapped || s.CappedAt != tc.wantAt {
+				t.Errorf("capped %d at %v, want %d at %v", s.Capped, s.CappedAt, tc.wantCapped, tc.wantAt)
 			}
 			var n int64
 			for _, a := range c.FlowActivity(c.Span()) {

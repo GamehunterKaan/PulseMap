@@ -56,15 +56,16 @@ type index struct {
 	convs      []Conversation
 	flows      []Flow
 	flowTotals [][2]Bucket // per flow and direction (0: sent by the flow's A)
-	flowTimes  []flowTime  // per flow: its first and last packet so far (D124)
+	flowTimes  []FlowTime  // per flow: its first and last packet so far (D124)
+	facts      []FlowFacts // per flow, set when indexing ends (D196)
 	finished   bool
 	err        error
 
 	findings findingsStore // D196: the findings detect set
 }
 
-// flowTime is one flow's first and last packet offset, both directions (D124).
-type flowTime struct{ first, last int64 }
+// FlowTime is one flow's first and last packet, both directions (D124).
+type FlowTime struct{ First, Last time.Duration }
 
 // tableCaps bound the distinct endpoints, conversations and flows of one capture (D34). Spike
 // S17 measured the heap while indexing at about 138 B per endpoint, 87 B per conversation and
@@ -102,8 +103,17 @@ func (x *index) run(ctx context.Context, fr frameReader) {
 		delta    = map[uint32]Bucket{} // this batch's traffic per flow and direction
 		stats    Stats
 		d        decoded // reused: decodeTo overwrites it whole
+		facts    pages[FlowFacts]
+		states   pages[flowState] // freed when indexing ends
+		lastTS   int64
 	)
 	publish := func(final bool, err error) {
+		var flat []FlowFacts
+		if final { // the state goes first, so the copy's peak is the facts alone
+			states = pages[flowState]{}
+			flat = facts.flat()
+			facts = pages[FlowFacts]{}
+		}
 		x.mu.Lock()
 		defer x.mu.Unlock()
 		x.start, x.span, x.stats = start, span, stats
@@ -121,15 +131,16 @@ func (x *index) run(ctx context.Context, fr frameReader) {
 		}
 		clear(delta)
 		for len(x.flowTimes) < len(x.flows) { // a new flow's first packet is in this batch
-			x.flowTimes = append(x.flowTimes, flowTime{math.MaxInt64, math.MinInt64})
+			x.flowTimes = append(x.flowTimes, FlowTime{math.MaxInt64, math.MinInt64})
 		}
 		for _, r := range recs {
 			t := &x.flowTimes[r.flow&flowMask]
-			t.first, t.last = min(t.first, r.off), max(t.last, r.off)
+			off := time.Duration(r.off)
+			t.First, t.Last = min(t.First, off), max(t.Last, off)
 		}
 		recs, newEps, newConvs, newFlows = recs[:0], newEps[:0], newConvs[:0], newFlows[:0]
 		if final {
-			x.finished, x.err = true, err
+			x.finished, x.err, x.facts = true, err, flat
 		}
 		x.changes.Add(1)
 	}
@@ -209,12 +220,28 @@ func (x *index) run(ctx context.Context, fr frameReader) {
 			if !dstOK && d.dst != d.src {
 				needEps++
 			}
-			if len(epIDs)+needEps > tableCaps.endpoints || (!convOK && len(convIDs) >= tableCaps.conversations) ||
-				(!flowOK && len(flowIDs) >= tableCaps.flows) {
+			var capped uint8
+			if len(epIDs)+needEps > tableCaps.endpoints {
+				capped |= CappedEndpoints
+			}
+			if !convOK && len(convIDs) >= tableCaps.conversations {
+				capped |= CappedConversations
+			}
+			if !flowOK && len(flowIDs) >= tableCaps.flows {
+				capped |= CappedFlows
+			}
+			if capped != 0 {
+				if stats.Untracked == 0 {
+					stats.Capped, stats.CappedAt = capped, time.Unix(0, f.ts).Sub(start)
+				}
 				stats.Untracked++
 				continue
 			}
 			ts := time.Unix(0, f.ts)
+			if stats.IP > 0 && f.ts < lastTS {
+				stats.Backwards++
+			}
+			lastTS = f.ts
 			stats.IP++
 			if !started {
 				start, started = ts, true
@@ -238,10 +265,15 @@ func (x *index) run(ctx context.Context, fr frameReader) {
 				flowIDs[fkey()] = flow
 				newFlows = append(newFlows, Flow{ID: flow, Conv: conv, IPProto: d.ipProto, Proto: d.proto,
 					A: src, B: dst, APort: d.sport, BPort: d.dport})
+				facts.add()
+				states.add()
 			}
 			dir := uint32(0)
 			if fl := x.flowAt(flow, newFlows); src != fl.A || d.sport != fl.APort {
 				dir = 1
+			}
+			if observe(facts.at(int(flow)), states.at(int(flow)), &d, int(dir), f.ts) {
+				stats.Repeats++
 			}
 			t := delta[uint32(flow)|dir<<31]
 			t.Packets++
@@ -299,7 +331,7 @@ func (x *index) release() error {
 	x.closed.Store(true)
 	x.mu.Lock()
 	defer x.mu.Unlock()
-	x.chunks, x.tail, x.endpoints, x.convs, x.flows, x.flowTotals, x.flowTimes = nil, nil, nil, nil, nil, nil, nil
+	x.chunks, x.tail, x.endpoints, x.convs, x.flows, x.flowTotals, x.flowTimes, x.facts = nil, nil, nil, nil, nil, nil, nil, nil
 	x.span = Window{}
 	x.changes.Add(1)
 	if x.file == nil {

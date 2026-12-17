@@ -99,7 +99,20 @@ type Stats struct {
 	Untracked int64 // IP packets past a table's cap: counted, not indexed (D34)
 	Malformed [numMalformed]int64
 	Damaged   bool // the file ended in a damaged record; everything before it is indexed
+
+	// Outside the Frames sum (D196).
+	Backwards int64         // indexed packets timestamped earlier than the previous indexed packet (file order)
+	Repeats   int64         // TCP packets equal to their direction's previous packet within 10 ms
+	CappedAt  time.Duration // the first untracked packet's offset; valid when Capped != 0
+	Capped    uint8         // which tables were full then: CappedEndpoints, CappedConversations, CappedFlows
 }
+
+// Capped bits.
+const (
+	CappedEndpoints = 1 << iota
+	CappedConversations
+	CappedFlows
+)
 
 // MalformedTotal is the number of frames skipped as malformed.
 func (s Stats) MalformedTotal() (n int64) {
@@ -334,6 +347,31 @@ func (v *View) Endpoints() []Endpoint {
 	return v.x.endpoints[:len(v.x.endpoints):len(v.x.endpoints)]
 }
 
+// FlowFacts returns each flow's facts, indexed by flow ID, once indexing has ended (after a
+// cancel, of what was indexed); nil before. Shared and read-only, never filtered, counted in file
+// order (D196).
+func (v *View) FlowFacts() []FlowFacts {
+	v.x.mu.RLock()
+	defer v.x.mu.RUnlock()
+	if !v.x.finished {
+		return nil
+	}
+	return v.x.facts[:len(v.x.facts):len(v.x.facts)]
+}
+
+// FlowTotals returns each flow's packets and bytes per direction (0: sent by the flow's A) and
+// its first and last packet, indexed by flow ID, for the whole capture, once indexing has ended;
+// nil before. Shared and read-only, never filtered (D196).
+func (v *View) FlowTotals() ([][2]Bucket, []FlowTime) {
+	x := v.x
+	x.mu.RLock()
+	defer x.mu.RUnlock()
+	if !x.finished {
+		return nil, nil
+	}
+	return x.flowTotals[:len(x.flowTotals):len(x.flowTotals)], x.flowTimes[:len(x.flowTimes):len(x.flowTimes)]
+}
+
 // Conversations returns the conversations seen so far, indexed by ID; shared, as Endpoints.
 func (v *View) Conversations() []Conversation {
 	v.x.mu.RLock()
@@ -449,12 +487,12 @@ func (v *View) FlowActivityCtx(ctx context.Context, w Window) []FlowActivity {
 	var out []FlowActivity
 	for id, a := range acc {
 		if n := a[0].Packets + a[1].Packets; n > 0 {
-			var ft flowTime
+			var ft FlowTime
 			if id < len(x.flowTimes) { // not released meanwhile
 				ft = x.flowTimes[id]
 			}
 			out = append(out, FlowActivity{Flow: FlowID(id), Packets: n, Bytes: a[0].Bytes + a[1].Bytes, FromA: a[0], FromB: a[1],
-				First: time.Duration(ft.first), Last: time.Duration(ft.last)})
+				First: ft.First, Last: ft.Last})
 		}
 	}
 	return out

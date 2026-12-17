@@ -343,13 +343,13 @@ func TestPulsesSampled(t *testing.T) {
 func TestFlowTimes(t *testing.T) {
 	b, _, _ := shuffledCapture(t, 3*chunkLen+777, 40*time.Millisecond)
 	c := openBytes(t, b)
-	want := map[FlowID]flowTime{}
+	want := map[FlowID]FlowTime{}
 	c.Packets(c.Span(), func(p Packet) bool {
 		ft, ok := want[p.Flow]
 		if !ok {
-			ft = flowTime{int64(p.Offset), int64(p.Offset)}
+			ft = FlowTime{p.Offset, p.Offset}
 		}
-		want[p.Flow] = flowTime{min(ft.first, int64(p.Offset)), max(ft.last, int64(p.Offset))}
+		want[p.Flow] = FlowTime{min(ft.First, p.Offset), max(ft.Last, p.Offset)}
 		return true
 	})
 	var key [32]byte
@@ -369,7 +369,7 @@ func TestFlowTimes(t *testing.T) {
 			t.Fatalf("flow %d: %+v, walked %+v, reread %+v", id, ft, want[FlowID(id)], x.flowTimes[id])
 		}
 	}
-	x.flowTimes[0].first = int64(x.span.Start) - 1 // outside the span: a damaged entry
+	x.flowTimes[0].First = x.span.Start - 1 // outside the span: a damaged entry
 	if _, err := readMeta(writeMeta(x, key), key, c.x.fileEnd); err == nil {
 		t.Fatal("a flow time outside the span was accepted")
 	}

@@ -243,6 +243,10 @@ own and must pass before it closes.
 | The findings state: phases, `Gen`, `Changes()`, a list kept through a rerun, failed and stopped, `Partial` after a cancel, nothing after `Close` (`TestFindingsState`, `TestFindingsPartialAfterCancel`) | D196 | **LOCAL**; CI |
 | `SetFindings` refuses each broken bound whole and keeps the list served; the kinds that may carry a rule, a protocol or frames; two watch rules on one flow set; the totals (10,000 findings, 1,000 a kind, 1,048,576 flow IDs) (`TestSetFindingsRefuses`, `TestSetFindingsTotalBounds`) | D25, D196 | **LOCAL**; CI |
 | Marks per view: the capture's view, a filter through a finding's flows and a cut finding's subject, a direction with no packets, a selection view, a released view (`TestFindingsMarks`) | D196 | **LOCAL**; CI |
+| The Seen bits per TCP flag set and per ICMP and ICMPv6 type and code (`TestTCPSeen`, `TestICMPSeen`) | D196 | **LOCAL**; CI |
+| TCP health each way: resent and out of order, keep-alives left out, a sequence wrap, zero windows, RFC 5681 duplicate ACKs, a reused tuple starting afresh, repeats within 10 ms, TTL and RST ranges, saturation, fragments and ICMP (`TestHealth`) | D7, D196 | **LOCAL**; CI |
+| `FlowFacts`, `FlowTotals`, `Backwards` and `Repeats` from an indexed capture, nil before indexing ends, the same after a meta round-trip; meta refuses each broken fact (`TestFlowFactsIndexed`, `TestMetaRefusesBadFacts`) | D66, D196 | **LOCAL**; CI |
+| `Capped` and `CappedAt` name the table that filled first and when (`TestTableCaps`) | D34, D196 | **LOCAL**; CI |
 
 ### M3 track D: detection (D196)
 

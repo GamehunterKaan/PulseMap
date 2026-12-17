@@ -15,10 +15,10 @@ import (
 
 const (
 	metaMagic   = "PMIX"
-	metaVersion = 4 // 4: per-flow first and last packet (D124)
+	metaVersion = 5 // 4: per-flow first and last packet (D124); 5: per-flow facts and the Stats fields of D196
 	// blockMetaSize is one block's entry: its first and last offsets, per-protocol totals and CRC.
 	blockMetaSize = 16 + 16*int(ProtoICMP+1) + 4
-	flowMetaSize  = 17 + 32 + 16 // a flow's fields, its totals per direction, its first and last packet
+	flowMetaSize  = 17 + 32 + 16 + 28 // a flow's fields, its totals per direction, its first and last packet, its facts
 	chunkMetaSize = 28
 	maxWireSize   = 1<<32 - 1 // a record's size is a uint32
 )
@@ -45,6 +45,10 @@ func writeMeta(x *index, key [32]byte) []byte {
 	} else {
 		b = append(b, 0)
 	}
+	i64(s.Backwards)
+	i64(s.Repeats)
+	i64(int64(s.CappedAt))
+	b = append(b, s.Capped)
 	u32(uint32(len(x.endpoints)))
 	for _, e := range x.endpoints {
 		a := e.Addr.AsSlice()
@@ -67,8 +71,18 @@ func writeMeta(x *index, key [32]byte) []byte {
 			i64(t.Packets)
 			i64(t.Bytes)
 		}
-		i64(x.flowTimes[i].first)
-		i64(x.flowTimes[i].last)
+		i64(int64(x.flowTimes[i].First))
+		i64(int64(x.flowTimes[i].Last))
+		ff := &x.facts[i]
+		for _, d := range ff.Dir {
+			b = binary.LittleEndian.AppendUint16(b, d.Seen)
+			b = append(b, d.SYNs, d.RSTs, d.TTLMin, d.TTLMax, d.RSTTTLMin, d.RSTTTLMax)
+		}
+		for _, h := range ff.Health {
+			b = binary.LittleEndian.AppendUint16(b, h.Resent)
+			b = binary.LittleEndian.AppendUint16(b, h.ZeroWindow)
+			b = binary.LittleEndian.AppendUint16(b, h.DupACK)
+		}
 	}
 	u32(uint32(len(x.chunks)))
 	for _, c := range x.chunks {
@@ -141,6 +155,11 @@ func readMeta(b []byte, key [32]byte, fileSize int64) (*index, error) {
 		s.Malformed[i] = r.i64()
 	}
 	s.Damaged = r.take(1)[0] == 1
+	s.Backwards, s.Repeats, s.CappedAt, s.Capped = r.i64(), r.i64(), time.Duration(r.i64()), r.take(1)[0]
+	if s.Backwards < 0 || s.Backwards > s.IP || s.Repeats < 0 || s.Repeats > s.IP || s.Capped > CappedEndpoints|CappedConversations|CappedFlows ||
+		(s.Capped != 0 && s.Untracked == 0) || (s.Capped == 0 && s.CappedAt != 0) {
+		return nil, errBadMeta
+	}
 	// Every count is checked against its total before it is added, so a crafted file can't wrap
 	// a sum around to the right value (overflow).
 	frames := s.Frames
@@ -173,7 +192,7 @@ func readMeta(b []byte, key [32]byte, fileSize int64) (*index, error) {
 		x.convs[i] = c
 	}
 	nFlows := r.count(flowMetaSize, int(maxFlows))
-	x.flows, x.flowTotals, x.flowTimes = make([]Flow, nFlows), make([][2]Bucket, nFlows), make([]flowTime, nFlows)
+	x.flows, x.flowTotals, x.flowTimes, x.facts = make([]Flow, nFlows), make([][2]Bucket, nFlows), make([]FlowTime, nFlows), make([]FlowFacts, nFlows)
 	left := s.IP // packets the flow totals have yet to account for
 	for i := range x.flows {
 		f := Flow{ID: FlowID(i), Conv: ConversationID(r.u32()), IPProto: r.take(1)[0], A: EndpointID(r.u32()), B: EndpointID(r.u32()), APort: r.u16(), BPort: r.u16()}
@@ -190,11 +209,22 @@ func readMeta(b []byte, key [32]byte, fileSize int64) (*index, error) {
 			x.flowTotals[i][d] = t
 			left -= t.Packets
 		}
-		ft := flowTime{r.i64(), r.i64()}
-		if ft.first > ft.last || ft.first < int64(x.span.Start) || ft.last >= int64(x.span.End) {
+		ft := FlowTime{time.Duration(r.i64()), time.Duration(r.i64())}
+		if ft.First > ft.Last || ft.First < x.span.Start || ft.Last >= x.span.End {
 			return nil, errBadMeta
 		}
 		x.flowTimes[i] = ft
+		ff := &x.facts[i]
+		for d := range ff.Dir {
+			ff.Dir[d] = DirFacts{Seen: r.u16(), SYNs: r.take(1)[0], RSTs: r.take(1)[0], TTLMin: r.take(1)[0], TTLMax: r.take(1)[0],
+				RSTTTLMin: r.take(1)[0], RSTTTLMax: r.take(1)[0]}
+		}
+		for d := range ff.Health {
+			ff.Health[d] = Health{Resent: r.u16(), ZeroWindow: r.u16(), DupACK: r.u16()}
+		}
+		if !factsValid(ff, f.Proto, &x.flowTotals[i]) {
+			return nil, errBadMeta
+		}
 	}
 	if left != 0 || s.IP > fileSize/recordSize {
 		return nil, errBadMeta
@@ -265,4 +295,33 @@ func protoOf(ipProto uint8) Proto {
 		return ProtoICMP
 	}
 	return ProtoOther
+}
+
+// factsValid checks a flow's facts against its protocol and its packets each way: a damaged or
+// crafted meta file can't give a fact the flow couldn't have (D66).
+func factsValid(ff *FlowFacts, p Proto, totals *[2]Bucket) bool {
+	for d, df := range ff.Dir {
+		n, h := totals[d].Packets, ff.Health[d]
+		if n == 0 {
+			if df != (DirFacts{}) || h != (Health{}) {
+				return false
+			}
+			continue
+		}
+		if df.Seen&^seenMask(p) != 0 || df.TTLMin > df.TTLMax || int64(df.SYNs) > n || int64(df.RSTs) > n ||
+			int64(h.Resent) > n || int64(h.ZeroWindow) > n || int64(h.DupACK) > n {
+			return false
+		}
+		if p != ProtoTCP {
+			if df.SYNs != 0 || df.RSTs != 0 || df.RSTTTLMin != 0 || df.RSTTTLMax != 0 || h != (Health{}) {
+				return false
+			}
+			continue
+		}
+		if (df.SYNs > 0) != (df.Seen&SeenSYN != 0) || (df.RSTs > 0) != (df.Seen&SeenRST != 0) ||
+			df.RSTTTLMin > df.RSTTTLMax || (df.RSTs == 0 && (df.RSTTTLMin != 0 || df.RSTTTLMax != 0)) {
+			return false
+		}
+	}
+	return true
 }
