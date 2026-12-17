@@ -61,11 +61,13 @@ session the same afternoon.
   blank (#28, auto-check 1's 05b). Draw marks as shapes; check a new symbol with
   `sfnt.Parse(goregular.TTF)` and `GlyphIndex` (0: missing) before using it. The Go fonts' hyphen
   is drawn wide, like an en dash: that is the font, not the text.
-- **The test harness's `h.frame()` is dated one fixed time, so the Graph's easing never moves**
-  (#41): the view stayed where it was put, and a bug that only shows once the view eases or is
-  left manual went unseen by every headless walkthrough. Test easing with `h.frameAt(now)`, `now`
-  only ever advancing; one `h.frame()` between them goes back in time and makes the easing step
-  negative (the scale ran to NaN, and once the test hung). Pick and click before the dated frames.
+- **A walkthrough that never zooms, pans or clicks the Graph never leaves the fitted view** (#41):
+  the view stays manual after any drag, even a click's few pixels of jitter, and no headless test
+  filtered after one, so a filter leaving the endpoints off-pane went unseen until the owner's look.
+  Put the user's earlier gestures into such tests. Also: `h.frame()` is dated one fixed time, so
+  easing never moves under it; test easing with `h.frameAt(now)`, `now` only ever advancing. One
+  `h.frame()` between them goes back in time and makes the easing step negative (the scale ran to
+  NaN, and once the test hung): pick and click before the dated frames.
 
 ### Packet libraries
 - **`gopacket/pcap` loads `wpcap.dll` in `init()` and ignores the failure** (read in
