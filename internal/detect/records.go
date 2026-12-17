@@ -68,7 +68,9 @@ func (p perID) typical(id int) int64 {
 
 // records reads every packet once, in time order (D148(3)'s shared scan), and finds rate spikes
 // for the whole capture, per protocol, per endpoint, per conversation and to broadcast or
-// multicast addresses, and gaps in time.
+// multicast addresses, gaps in time, ICMP messages and small fragments. If the scan fails (the
+// index damaged, the capture closed, the pass stopped) it finds nothing: counts over part of the
+// capture would mislead.
 func (r *run) records() {
 	in := r.in
 	if in.scan == nil || in.span.End <= in.span.Start {
@@ -89,38 +91,40 @@ func (r *run) records() {
 	gapNeed := secs(r.s.get("context.gap", "seconds"))
 	var gaps []engine.Window
 	var longest time.Duration
-	last, seen, count := time.Duration(0), false, 0
-	in.scan(func(p engine.Packet) bool {
-		if count++; count&0xffff == 0 && r.ctx.Err() != nil {
-			return false
-		}
-		if int(p.Conv) >= len(in.convs) {
-			return true
-		}
-		if seen && p.Offset-last >= gapNeed {
-			gaps = append(gaps, engine.Window{Start: last, End: p.Offset})
-			longest = max(longest, p.Offset-last)
-		}
-		last, seen = max(last, p.Offset), true
-		b := int32(min(max((p.Offset-in.span.Start)/width, 0), time.Duration(n-1)))
-		total[b]++
-		if int(p.Proto) < len(proto) {
-			proto[p.Proto][b]++
-		}
-		cv := in.convs[p.Conv]
-		src, dst := cv.A, cv.B
-		if !p.AtoB {
-			src, dst = dst, src
-		}
-		eps.add(int(src), b)
-		eps.add(int(dst), b)
-		convs.add(int(p.Conv), b)
-		if group[dst] {
-			dsts.add(int(dst), b)
+	msgs := newMessages(r)
+	last, seen := time.Duration(0), false
+	err := in.scan(r.ctx, func(batch []engine.Packet) bool {
+		for i := range batch {
+			p := &batch[i]
+			if int(p.Conv) >= len(in.convs) || int(p.Flow) >= len(in.flows) {
+				continue
+			}
+			if seen && p.Offset-last >= gapNeed {
+				gaps = append(gaps, engine.Window{Start: last, End: p.Offset})
+				longest = max(longest, p.Offset-last)
+			}
+			last, seen = max(last, p.Offset), true
+			b := int32(min(max((p.Offset-in.span.Start)/width, 0), time.Duration(n-1)))
+			total[b]++
+			if int(p.Proto) < len(proto) {
+				proto[p.Proto][b]++
+			}
+			cv := &in.convs[p.Conv]
+			src, dst := cv.A, cv.B
+			if !p.AtoB {
+				src, dst = dst, src
+			}
+			eps.add(int(src), b)
+			eps.add(int(dst), b)
+			convs.add(int(p.Conv), b)
+			if group[dst] {
+				dsts.add(int(dst), b)
+			}
+			msgs.add(in, p, src, dst)
 		}
 		return true
 	})
-	if r.ctx.Err() != nil {
+	if err != nil {
 		return
 	}
 	eps.closeAll()
@@ -180,6 +184,7 @@ func (r *run) records() {
 		r.add(finding{kind: "context.gap", grade: low, spans: gaps, weight: int64(longest),
 			nums: []num{{nDuration, int64(longest)}, {nCount, int64(len(gaps))}}})
 	}
+	msgs.findings(r)
 }
 
 func isGroup(a netip.Addr) bool {

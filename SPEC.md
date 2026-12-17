@@ -135,8 +135,11 @@ How the detectors decide (D148(2), D180): a flow's opener is the side that alone
 no SYN and data both ways, the side off a well-known port; else the first sender (D31). A TCP
 probe answered by RST alone is refused and counts as unanswered. Each kind keeps its heaviest
 1,000 findings (grade, then weight), 10,000 in all, the rest counted as omitted; while a pass runs
-a kind holds at most 4,000 (D25). Not yet landed: the ICMP message rates and `header.fragments`
-(on `ScanPackets`), `mac.*` (on `MACs`), watch rules and `CheckWatch` (on `MatchFlows` and
+a kind holds at most 4,000 (D25). The shared record scan reads `ScanPackets` in batches; ICMP
+messages are counted per endpoint in a window counted in half-window slices, so a burst within
+the window is always seen and one up to 1.5 times as long may be (D181). If the scan fails (a
+damaged index, the capture closed) its kinds find nothing. Not yet landed: `mac.*` (on `MACs`),
+UDP probes refused by ICMP port unreachable, watch rules and `CheckWatch` (on `MatchFlows` and
 `UsesFindings`), and the cached findings.
 
 ## 3. Captures and decoding

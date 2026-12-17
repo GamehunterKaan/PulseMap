@@ -112,8 +112,8 @@ var detectors = []Detector{
 
 	{"header.odd-address", "Odd addresses", "Packets from a multicast, broadcast, loopback or reserved address, or to themselves.", true, nil},
 	{"header.ip-proto", "Unusual IP protocols", "IP protocols other than TCP, UDP, ICMP and common infrastructure (IGMP, OSPF, PIM, VRRP).", true, nil},
-	{"header.fragments", "Fragments", "Many IP fragments from one source, or unusually small ones.", true, []Threshold{
-		count("fragments", "Fragments at least", "packets", 50, 1, 1<<30), count("size", "Or mean size below", "bytes", 100, 8, 1500)}},
+	{"header.fragments", "Small fragments", "Many small IP fragments from one source, a way to slip past filters.", true, []Threshold{
+		count("fragments", "Later fragments at least", "packets", 50, 1, 1<<30), count("size", "Mean size below", "bytes", 100, 8, 1500)}},
 	{"header.ttl", "TTL changes", "One way of a TCP connection arriving with widely varying TTLs, as when RSTs are injected by someone else.", true, []Threshold{
 		count("spread", "TTL spread at least", "hops", 10, 2, 255)}},
 

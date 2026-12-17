@@ -1187,6 +1187,21 @@ high ports seen mid-connection keep D31's guess; a probe without data is never t
 a one-way capture's connections look completed, never failed, once data flows. (7) two findings
 that would merge by identity can, past 4,000, be counted apart.
 
+**D181. ICMP messages and fragments in the shared scan (track D, 2026-12-17).**
+Provisional (advisor), on D196's header byte and `ScanPackets`. *Decision:* (1) The record scan
+reads `ScanPackets` in batches: M3-E4 measured it no slower than `Packets` (2M packets, 50–65 ms
+either way) and it keeps detection out of the block cache. (2) Burst, unreachable and
+time-exceeded messages are counted per endpoint, as sender and as receiver, in slices of half the
+window, the last three summed: 24 bytes an endpoint, no per-message state; a burst within the
+window is always seen, one up to 1.5 windows long may be. A burst is the rate times the seconds
+within the seconds. (3) ICMP types are read by the sender's address family (unreachable v4 3, v6
+1; time exceeded 11, 3; redirect 5, 137). (4) `header.fragments` is many later fragments from one
+source with a small mean size (50 and under 100 B on the wire by default), not either: full-size
+fragments of large datagrams are ordinary. A later fragment is a TCP or ICMP packet without its
+header byte, or a UDP packet on a flow without ports. (5) If the scan fails, its kinds find
+nothing rather than counts over part of the capture. *The price:* (2) the window shown is 1.5
+times the threshold's; (4) a flood of full-size fragments is not found.
+
 **D190. M3's file ownership and the findings cache (main session, 2026-12-17).**
 From the advisor's M3 decisions ahead (PulseMap-notes\advisor-m3-decisions-ahead.md, section 0),
 refining D149. *Decision:* (1) Track C owns all of `internal/ui` in M3, the shared files included

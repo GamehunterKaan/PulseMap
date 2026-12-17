@@ -2,6 +2,7 @@ package detect
 
 import (
 	"cmp"
+	"context"
 	"net/netip"
 	"slices"
 	"testing"
@@ -162,12 +163,16 @@ func (b *builder) pkts(f engine.FlowID, from, d time.Duration, rate int) {
 func (b *builder) scanReady() *input {
 	recs := b.recs
 	slices.SortStableFunc(recs, func(x, y engine.Packet) int { return cmp.Compare(x.Offset, y.Offset) })
-	b.in.scan = func(fn func(engine.Packet) bool) {
-		for _, p := range recs {
-			if !fn(p) {
-				return
+	b.in.scan = func(ctx context.Context, fn func([]engine.Packet) bool) error {
+		for i := 0; i < len(recs); i += 4096 {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			if !fn(slices.Clone(recs[i:min(i+4096, len(recs))])) {
+				return nil
 			}
 		}
+		return nil
 	}
 	return b.in
 }

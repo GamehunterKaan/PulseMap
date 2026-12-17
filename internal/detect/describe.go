@@ -127,19 +127,32 @@ func (d describer) summary() string {
 			s = fmt.Sprintf("reached %d hosts over %s, %s unanswered or refused, never many at once", n(nTotalHosts), dur(n(nDuration)), pct(n(nUnanswered)))
 		}
 	case "scan.odd-flags":
-		s = fmt.Sprintf("sent %d probes with %s to %d hosts, answered by RST or nothing", n(nFlows), oddNames(n(nReason)), n(nHosts))
+		s = fmt.Sprintf("sent %d probes with %s to %s, answered by RST or nothing", n(nFlows), oddNames(n(nReason)), plural(n(nHosts), "host"))
 	case "scan.ping":
 		s = fmt.Sprintf("sent echo requests to %d hosts in %s, %s unanswered", n(nHosts), dur(n(nWindow)), pct(n(nUnanswered)))
 	case "conn.syn-flood":
-		s = fmt.Sprintf("%d new connections a second at the peak to port %d for %s, %s never completed, from %d sources",
-			n(nPeak), n(nPort), dur(n(nDuration)), pct(n(nShare)), n(nSources))
+		s = fmt.Sprintf("%d new connections a second at the peak to port %d for %s, %s never completed, from %s",
+			n(nPeak), n(nPort), dur(n(nDuration)), pct(n(nShare)), plural(n(nSources), "source"))
 	case "conn.failed":
-		s = fmt.Sprintf("%d of %d connection attempts to port %d failed (%s unanswered, the rest refused), from %d sources",
-			n(nFlows), n(nCount), n(nPort), pct(n(nUnanswered)), n(nSources))
+		s = fmt.Sprintf("%d of %d connection attempts to port %d failed (%s unanswered, the rest refused), from %s",
+			n(nFlows), n(nCount), n(nPort), pct(n(nUnanswered)), plural(n(nSources), "source"))
 	case "conn.half-open":
-		s = fmt.Sprintf("%d connections to port %d answered and then left by their opener, from %d sources", n(nFlows), n(nPort), n(nSources))
+		s = fmt.Sprintf("%d connections to port %d answered and then left by their opener, from %s", n(nFlows), n(nPort), plural(n(nSources), "source"))
 	case "conn.resets":
 		s = fmt.Sprintf("%d of %d connections to port %d carry RST", n(nFlows), n(nCount), n(nPort))
+	case "icmp-msg.burst":
+		s = fmt.Sprintf("sent %d ICMP packets within %s", n(nCount), dur(n(nWindow)))
+	case "icmp-msg.unreachable", "icmp-msg.time-exceeded":
+		what := map[string]string{"icmp-msg.unreachable": "destination-unreachable", "icmp-msg.time-exceeded": "time-exceeded"}[d.f.Kind.String()]
+		if n(nSide) == 0 {
+			s = fmt.Sprintf("sent %d %s messages within %s, to %s", n(nCount), what, dur(n(nWindow)), plural(n(nPeers), "host"))
+		} else {
+			s = fmt.Sprintf("received %d %s messages within %s, from %s", n(nCount), what, dur(n(nWindow)), plural(n(nPeers), "source"))
+		}
+	case "icmp-msg.redirect":
+		s = fmt.Sprintf("sent %d ICMP redirects", n(nCount))
+	case "header.fragments":
+		s = fmt.Sprintf("sent %d later fragments of %s on average", n(nCount), size(n(nBytes)))
 	case "icmp-msg.router-adv":
 		s = fmt.Sprintf("%d sources sent router advertisements", n(nSources))
 	case "header.ttl":
@@ -258,6 +271,13 @@ func oddNames(bits int64) string {
 		}
 	}
 	return strings.Join(ns, ", ")
+}
+
+func plural(v int64, word string) string {
+	if v == 1 {
+		return "1 " + word
+	}
+	return fmt.Sprintf("%d %ss", v, word)
 }
 
 func pct(v int64) string {

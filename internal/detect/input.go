@@ -2,6 +2,7 @@ package detect
 
 import (
 	"cmp"
+	"context"
 	"slices"
 	"time"
 
@@ -16,10 +17,10 @@ type input struct {
 	endpoints []engine.Endpoint
 	convs     []engine.Conversation
 	flows     []engine.Flow
-	totals    [][2]engine.Bucket                // per flow: [0] sent by its A (which sent its first packet), [1] by its B
-	times     []engine.FlowTime                 // per flow: its first and last packet, both directions (D124)
-	facts     []engine.FlowFacts                // per flow, by direction as totals
-	scan      func(fn func(engine.Packet) bool) // every packet in time order until fn returns false
+	totals    [][2]engine.Bucket                                             // per flow: [0] sent by its A (which sent its first packet), [1] by its B
+	times     []engine.FlowTime                                              // per flow: its first and last packet, both directions (D124)
+	facts     []engine.FlowFacts                                             // per flow, by direction as totals
+	scan      func(ctx context.Context, fn func([]engine.Packet) bool) error // every packet in time order, in batches, until fn returns false
 }
 
 // load reads c's tables. Call it after c.Wait. It reports false if c was closed meanwhile: the
@@ -31,7 +32,7 @@ func load(c *engine.Capture) (*input, bool) {
 	if n := len(in.flows); len(in.totals) != n || len(in.times) != n || len(in.facts) != n {
 		return nil, false
 	}
-	in.scan = func(fn func(engine.Packet) bool) { c.Packets(in.span, fn) }
+	in.scan = func(ctx context.Context, fn func([]engine.Packet) bool) error { return c.ScanPackets(ctx, in.span, fn) }
 	return in, true
 }
 
