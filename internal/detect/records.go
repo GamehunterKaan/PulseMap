@@ -125,6 +125,9 @@ func (r *run) records() {
 		return true
 	})
 	if err != nil {
+		if r.ctx.Err() == nil {
+			r.scanErr = err
+		}
 		return
 	}
 	eps.closeAll()

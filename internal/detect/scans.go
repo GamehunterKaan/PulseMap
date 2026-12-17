@@ -18,6 +18,7 @@ type run struct {
 	perKind map[string]int     // findings of each kind in out
 	dropped map[string]int     // findings of each kind dropped while running, to keep out bounded
 	floor   map[string]finding // per compacted kind, the lightest it kept: anything lighter can't be kept
+	scanErr error              // why the record scan failed, if it did (not a stop)
 }
 
 // pending is how many findings of one kind out may hold before the lightest are dropped: well

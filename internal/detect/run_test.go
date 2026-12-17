@@ -1,6 +1,13 @@
 package detect
 
 import (
+	"context"
+	"io/fs"
+	"log"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -136,5 +143,139 @@ func TestEveryDetectorKindIsTheEngines(t *testing.T) {
 		if k.String() != detectors[i].Name {
 			t.Errorf("kind %d: engine %q, detect %q", i, k, detectors[i].Name)
 		}
+	}
+}
+
+// Reopened through the index cache with the same settings, the kept set is handed back without a
+// pass; other settings run one.
+func TestCachedFindings(t *testing.T) {
+	cache, err := engine.OpenCache(t.TempDir(), 1<<30)
+	if err != nil {
+		t.Fatal(err)
+	}
+	open := func() (*engine.Capture, chan struct{}) {
+		c, err := cache.Open("../../testdata/net-small.pcapng")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c, make(chan struct{}, 1)
+	}
+	kinds := func(c *engine.Capture) []string {
+		list, _, _ := c.Findings()
+		var ks []string
+		for _, f := range list {
+			ks = append(ks, f.Kind.String())
+		}
+		return ks
+	}
+	c, ch := open()
+	Start(c, Config{}, signal(ch))
+	if st := waitFinal(t, c, ch); st.Phase != engine.FindingsDone {
+		t.Fatalf("first pass: phase %d, err %v", st.Phase, st.Err)
+	}
+	first := kinds(c)
+	deadline := time.Now().Add(10 * time.Second) // the set is written once the index entry is kept
+	for _, _, st := c.Findings(); st.NotKept; _, _, st = c.Findings() {
+		if time.Now().After(deadline) {
+			t.Fatal("the findings were never kept")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	c.Close()
+
+	c, ch = open()
+	defer c.Close()
+	before := passesRun.Load()
+	Start(c, Config{}, signal(ch))
+	st := waitFinal(t, c, ch)
+	if st.Phase != engine.FindingsDone || st.NotKept {
+		t.Fatalf("reopened: phase %d, not kept %v, err %v", st.Phase, st.NotKept, st.Err)
+	}
+	if n := passesRun.Load() - before; n != 0 {
+		t.Errorf("%d passes run on a cached set", n)
+	}
+	if got := kinds(c); !slices.Equal(got, first) {
+		t.Errorf("cached list %v, want %v", got, first)
+	}
+
+	r := Start(c, Config{Off: []string{"scan.sweep"}}, signal(ch))
+	defer r.Stop()
+	time.Sleep(10 * time.Millisecond)
+	waitFinal(t, c, ch)
+	if passesRun.Load()-before != 1 || slices.Contains(kinds(c), "scan.sweep") {
+		t.Errorf("other settings: %d passes, kinds %v", passesRun.Load()-before, kinds(c))
+	}
+}
+
+// A damaged block in a cached index: the record scan fails, its kinds are reported unread and
+// logged, and the pass still ends done with the other detectors' findings.
+func TestDamagedIndex(t *testing.T) {
+	dir := t.TempDir()
+	cache, err := engine.OpenCache(filepath.Join(dir, "index"), 1<<30)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := cache.Open("../../testdata/net-small.pcapng")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.Wait()
+	c.Close()
+	var recs string
+	filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+		if err == nil && d.Name() == "records" {
+			recs = p
+		}
+		return nil
+	})
+	b, err := os.ReadFile(recs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b[16] ^= 0x40 // a record's time: only the block's checksum tells
+	if err := os.WriteFile(recs, b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	c, err = cache.Open("../../testdata/net-small.pcapng")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	c.Wait()
+	in, ok := load(c)
+	if !ok {
+		t.Fatal("tables not loaded")
+	}
+	res, err := detectCtx(context.Background(), in, resolve(Config{}), nil)
+	if err != nil || res.scanErr == nil {
+		t.Fatalf("err %v, scan error %v; want the damaged block reported", err, res.scanErr)
+	}
+	if !slices.Equal(res.unread, recordKinds) {
+		t.Errorf("unread %v, want %v", res.unread, recordKinds)
+	}
+	sweeps := 0
+	for _, f := range res.findings {
+		if slices.Contains(recordKinds, f.kind) {
+			t.Errorf("%s found from a failed scan", f.kind)
+		}
+		if f.kind == "scan.sweep" {
+			sweeps++
+		}
+	}
+	if sweeps == 0 {
+		t.Error("the flow-table detectors' findings were lost too")
+	}
+
+	var logged strings.Builder
+	log.SetOutput(&logged)
+	defer log.SetOutput(os.Stderr)
+	ch := make(chan struct{}, 1)
+	Start(c, Config{}, signal(ch))
+	if st := waitFinal(t, c, ch); st.Phase != engine.FindingsDone {
+		t.Fatalf("phase %d, err %v", st.Phase, st.Err)
+	}
+	if !strings.Contains(logged.String(), "pulsemap: detection: reading the packets failed") {
+		t.Errorf("not logged: %q", logged.String())
 	}
 }

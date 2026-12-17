@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
+	"strings"
 	"sync"
 	"sync/atomic"
 
@@ -103,6 +105,10 @@ func (r *Run) pass(ctx context.Context, p, prev *pass, cfg Config, rerun bool) {
 	case <-waited:
 	}
 	s := resolve(cfg)
+	if set, ok := r.c.CachedFindings(); ok && set.Key == s.key() {
+		r.hand(p, set) // the same detectors and settings on the same capture: nothing to redo
+		return
+	}
 	progress := func(done, total int) {
 		if p.state.Load() == running {
 			r.c.FindingsProgress(int64(done), int64(total))
@@ -116,11 +122,18 @@ func (r *Run) pass(ctx context.Context, p, prev *pass, cfg Config, rerun bool) {
 	if !ok {
 		return // closed: nothing left to set
 	}
-	fs, omitted, err := detectCtx(ctx, in, s, progress)
+	res, err := detectCtx(ctx, in, s, progress)
 	if err != nil {
 		return // stopped or superseded: whoever did that set the phase
 	}
-	set := toSet(fs, omitted, s.key(), len(r.c.Flows()))
+	if res.scanErr != nil {
+		log.Printf("pulsemap: detection: reading the packets failed (%v); not looked for: %s", res.scanErr, strings.Join(res.unread, ", "))
+	}
+	r.hand(p, toSet(res.findings, res.omitted, s.key(), len(r.c.Flows())))
+}
+
+// hand gives set to the capture unless p was stopped or superseded meanwhile.
+func (r *Run) hand(p *pass, set engine.FindingSet) {
 	if !p.state.CompareAndSwap(running, setting) {
 		return
 	}

@@ -3,6 +3,7 @@ package detect
 import (
 	"context"
 	"strings"
+	"sync/atomic"
 
 	"github.com/GamehunterKaan/PulseMap/internal/engine"
 )
@@ -39,20 +40,37 @@ var steps = []func(r *run){
 	},
 }
 
+// passesRun counts the detection passes run, for tests: a cached set must skip them.
+var passesRun atomic.Int64
+
 // detect runs every detector on in with the settings s and returns the findings in their order,
 // capped (D25), with what each kind lost to the caps.
 func detect(in *input, s *settings) ([]finding, map[string]int) {
-	fs, om, _ := detectCtx(context.Background(), in, s, nil)
-	return fs, om
+	res, _ := detectCtx(context.Background(), in, s, nil)
+	return res.findings, res.omitted
 }
+
+// result is a pass's outcome: the findings, what each kind lost to the caps, and the kinds the
+// record scan couldn't look for because reading the packets failed (with why).
+type result struct {
+	findings []finding
+	omitted  map[string]int
+	unread   []string
+	scanErr  error
+}
+
+// recordKinds are the kinds the shared record scan finds: lost together if it fails.
+var recordKinds = []string{"spike.capture", "spike.protocol", "spike.endpoint", "spike.conversation", "spike.broadcast",
+	"icmp-msg.burst", "icmp-msg.unreachable", "icmp-msg.redirect", "icmp-msg.time-exceeded", "header.fragments", "context.gap"}
 
 // detectCtx is detect, stopping between detectors once ctx is done (returning its error) and
 // calling progress, if set, after each.
-func detectCtx(ctx context.Context, in *input, s *settings, progress func(done, total int)) ([]finding, map[string]int, error) {
+func detectCtx(ctx context.Context, in *input, s *settings, progress func(done, total int)) (result, error) {
+	passesRun.Add(1)
 	r := &run{ctx: ctx, in: in, s: s}
 	for i, step := range steps {
 		if err := ctx.Err(); err != nil {
-			return nil, nil, err
+			return result{}, err
 		}
 		step(r)
 		if progress != nil {
@@ -63,7 +81,15 @@ func detectCtx(ctx context.Context, in *input, s *settings, progress func(done, 
 	for k, n := range r.dropped {
 		om[k] += n
 	}
-	return fs, om, nil
+	res := result{findings: fs, omitted: om, scanErr: r.scanErr}
+	if r.scanErr != nil {
+		for _, k := range recordKinds {
+			if s.on(k) {
+				res.unread = append(res.unread, k)
+			}
+		}
+	}
+	return res, nil
 }
 
 // qualifyOneWay grades scans, SYN floods and failed or half-open connections down a step when the capture

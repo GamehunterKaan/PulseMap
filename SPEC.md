@@ -123,7 +123,7 @@ The UI uses only these exported names of package `internal/detect`. As landed (8
 
 | Name | Meaning |
 |---|---|
-| `Start(c, cfg, onChange) *Run` | Attaches detection to `c`: calls `ExpectFindings` at once (a `finding` filter then waits), waits off the caller for indexing to end, runs every detector switched on in `cfg` and hands the list to `c` with `SetFindings`, reporting `FindingsProgress` after each detector. `onChange`, if set, is called off the caller whenever the findings' state changes and must not block. Every way out reaches a final phase: done, failed (a panic included, with `EndFindings`) or stopped. A capture closed meanwhile ends it quietly. |
+| `Start(c, cfg, onChange) *Run` | Attaches detection to `c`: calls `ExpectFindings` at once (a `finding` filter then waits), waits off the caller for indexing to end, then hands `c` its kept findings unchanged if `CachedFindings` has a set with this pass's key (the same `Version`, settings and rules on the same capture), or runs every detector switched on in `cfg` and hands the list to `c` with `SetFindings`, reporting `FindingsProgress` after each detector. `onChange`, if set, is called off the caller whenever the findings' state changes and must not block. Every way out reaches a final phase: done, failed (a panic included, with `EndFindings`) or stopped. A capture closed meanwhile ends it quietly. |
 | `(*Run).Rerun(cfg)`, `Stop()` | `Rerun` supersedes the running pass (which returns without setting anything) and runs again with `cfg`, keeping the earlier list served meanwhile (D196). `Stop` ends a running pass as stopped and never blocks; a pass already handing its list over finishes. |
 | `Config{Off, Thresholds, Watch}`, `WatchRule{Name, Filter, Grade, MinPackets}`, `(*Config).Normalize()` | The user's overrides, kept in settings.json as `findings` (S2): kinds switched off, values by kind and threshold key, at most 32 watch rules. A missing entry means the default. `Normalize` drops unknown kinds and keys and non-numbers, clamps each value to its threshold's range (rounding whole ones), sorts and dedupes `Off`, keeps the first 32 rules and gives a rule without a valid grade `medium`; one bad entry never discards the rest. Watch rules are kept but not run until the engine's `MatchFlows` lands. The findings key, which the cache will compare, covers `Version`, every detector's on-state and values and the rules. |
 | `Detectors() []Detector`; `Detector{Name, Title, Help, On, Thresholds}`, `Threshold{Key, Label, Unit, Default, Min, Max, Step, Integer}` | Every kind in the engine's order (D192), for the settings pane: its kept name, title, one-line help, whether it is on by default, and its adjustable numbers. Every default is provisional until tuned on real captures (D148(9)). Shared, read-only. |
@@ -139,9 +139,10 @@ probe answered by RST alone is refused and counts as unanswered. Each kind keeps
 a kind holds at most 4,000, and the record scan's counts become findings only for the heaviest 1,000 of a kind (D25, D182). Flows of later fragments only are no connections (D182(1)). The shared record scan reads `ScanPackets` in batches; ICMP
 messages are counted per endpoint in a window counted in half-window slices, so a burst within
 the window is always seen and one up to 1.5 times as long may be (D181). If the scan fails (a
-damaged index, the capture closed) its kinds find nothing. Not yet landed: `mac.*` (on `MACs`),
+damaged block) its kinds find nothing and the error is logged ("pulsemap: detection: reading the
+packets failed"); the findings state is to name them (M3-contract, the `Unread` proposal). Not yet landed: `mac.*` (on `MACs`),
 UDP probes refused by ICMP port unreachable, watch rules and `CheckWatch` (on `MatchFlows` and
-`UsesFindings`), and the cached findings.
+`UsesFindings`).
 
 ## 3. Captures and decoding
 
