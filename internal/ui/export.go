@@ -187,11 +187,11 @@ func (v *View) startExport(handoff bool) {
 			j.picking.Store(false)
 		}
 		if r.err == nil && r.dst != "" {
-			r.res, r.err = c.Export(ctx, r.dst, view, win, func(read, total int64) {
+			r.res, r.err = c.Export(ctx, r.dst, view, win, engine.ExportOptions{Progress: func(read, total int64) {
 				j.read.Store(read)
 				j.total.Store(total)
 				wake()
-			})
+			}})
 		}
 		if handoff && r.err != nil && r.dst != "" {
 			os.Remove(r.dst) // the empty file made for it

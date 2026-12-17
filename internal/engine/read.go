@@ -92,6 +92,8 @@ type copier struct {
 	w       *bufio.Writer
 	keep    bool // copy the record just read when it is passed
 	secrets bool // a decryption-secrets block was copied
+
+	withoutSecrets bool // leave decryption-secrets blocks out (D147(5))
 }
 
 // pass moves past the n bytes of the record just read: copied to out if it keeps them, else
@@ -306,7 +308,7 @@ func (n *ngReader) block() (*frame, error) {
 			n.out.keep = true
 		}
 	case blockDSB:
-		if n.out != nil {
+		if n.out != nil && !n.out.withoutSecrets {
 			n.out.keep, n.out.secrets = true, true
 		}
 	case blockEPB, blockPB:

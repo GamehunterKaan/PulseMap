@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -76,7 +77,7 @@ func TestExportRefusesDamagedIndex(t *testing.T) {
 	}
 	defer c.Close()
 	dst := filepath.Join(dir, "out.pcap")
-	res, err := c.Export(context.Background(), dst, c.View, everything, nil)
+	res, err := c.Export(context.Background(), dst, c.View, everything, ExportOptions{})
 	if !errors.Is(err, errIndexDamaged) {
 		t.Fatalf("exported %d packets of 3000, err %v", res.Packets, err)
 	}
@@ -98,7 +99,7 @@ func TestExportBoundsFrameNumbers(t *testing.T) {
 	binary.LittleEndian.PutUint64(m.b[ch.pos+8:], 1<<30) // the first record's frame number
 	ch.blocks[0].crc = crc32.Checksum(m.b[ch.pos:ch.pos+int64(n)], castagnoli)
 	x.cache = blockCache{}
-	_, err := c.Export(context.Background(), filepath.Join(t.TempDir(), "out.pcap"), c.View, everything, nil)
+	_, err := c.Export(context.Background(), filepath.Join(t.TempDir(), "out.pcap"), c.View, everything, ExportOptions{})
 	if !errors.Is(err, errIndexDamaged) {
 		t.Fatalf("err %v", err)
 	}
@@ -112,7 +113,7 @@ func TestExportRefusesChangeDuringPass(t *testing.T) {
 	c := openFile(t, dir, "a.pcap", b)
 	path := filepath.Join(dir, "a.pcap")
 	once, refused := false, false
-	_, err := c.Export(context.Background(), filepath.Join(dir, "out.pcap"), c.View, everything, func(read, total int64) {
+	_, err := c.Export(context.Background(), filepath.Join(dir, "out.pcap"), c.View, everything, ExportOptions{Progress: func(read, total int64) {
 		if once {
 			return
 		}
@@ -126,7 +127,7 @@ func TestExportRefusesChangeDuringPass(t *testing.T) {
 		rec := int64(16 + len(udpFrame))
 		f.WriteAt([]byte("AAAA"), 24+30000*rec+rec-4) // the last payload bytes of frame 30,001
 		f.Close()
-	})
+	}})
 	switch {
 	case runtime.GOOS == "windows" && !refused:
 		t.Fatal("another program could open the capture for writing during the pass")
@@ -143,7 +144,7 @@ func TestExportCancelStopsReading(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	var read atomic.Int64
 	r := countingReader{ctxReader{ctx, bytes.NewReader(data)}, &read}
-	_, _, err := copyFrames(ctx, r, io.Discard, func(uint64) bool { return true }, 4000, cancel)
+	_, _, err := copyFrames(ctx, r, io.Discard, func(uint64) bool { return true }, 4000, cancel, false)
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("err %v", err)
 	}
@@ -177,7 +178,7 @@ func TestCopySmallSectionHeaders(t *testing.T) {
 			t.Fatalf("%d headers: the indexer reads %d frames, ends %v", k, len(in), end)
 		}
 		var out bytes.Buffer
-		n, _, err := copyFrames(context.Background(), bytes.NewReader(data), &out, func(uint64) bool { return true }, 2, nil)
+		n, _, err := copyFrames(context.Background(), bytes.NewReader(data), &out, func(uint64) bool { return true }, 2, nil, false)
 		if err != nil || n != 2 {
 			t.Fatalf("%d headers: %d packets, err %v", k, n, err)
 		}
@@ -201,7 +202,7 @@ func TestCopyCutLargeRecord(t *testing.T) {
 	if len(in) != 2 || !errors.Is(end, errDamaged) {
 		t.Fatalf("the indexer reads %d frames, ends %v", len(in), end)
 	}
-	_, _, err := copyFrames(context.Background(), bytes.NewReader(b), io.Discard, func(uint64) bool { return true }, 2, nil)
+	_, _, err := copyFrames(context.Background(), bytes.NewReader(b), io.Discard, func(uint64) bool { return true }, 2, nil, false)
 	if err == nil || strings.Contains(err.Error(), "changed") || !strings.Contains(err.Error(), "frame 2") {
 		t.Fatalf("err %v", err)
 	}
@@ -219,5 +220,43 @@ func TestOpenRefusesNotAFile(t *testing.T) {
 	}
 	if _, err := k.Open(dir); err == nil || !strings.Contains(err.Error(), "not a file") {
 		t.Errorf("a folder, through the cache: %v", err)
+	}
+}
+
+// ngBlockTypes lists a little-endian pcapng's block types in order.
+func ngBlockTypes(b []byte) (types []uint32) {
+	for len(b) >= 12 {
+		n := binary.LittleEndian.Uint32(b[4:])
+		types = append(types, binary.LittleEndian.Uint32(b))
+		if n < 12 || int(n) > len(b) {
+			break
+		}
+		b = b[n:]
+	}
+	return types
+}
+
+// D147(5). An export can leave out decryption-secrets blocks; the packets are the same.
+func TestExportWithoutSecrets(t *testing.T) {
+	b := newNg(1)
+	b.epb(0, y2020, udpFrame)
+	b.block(blockDSB, make([]byte, 8))
+	b.epb(0, y2020, udpFrame)
+	dir := t.TempDir()
+	c := openFile(t, dir, "a.pcapng", b.Bytes())
+	for _, without := range []bool{false, true} {
+		dst := filepath.Join(dir, "out.pcapng")
+		res, err := c.Export(context.Background(), dst, c.View, everything, ExportOptions{WithoutSecrets: without})
+		if err != nil || res.Packets != 2 || res.Secrets == without {
+			t.Fatalf("without secrets %v: %d packets, secrets %v, err %v", without, res.Packets, res.Secrets, err)
+		}
+		out, err := os.ReadFile(dst)
+		if err != nil {
+			t.Fatal(err)
+		}
+		types := ngBlockTypes(out)
+		if slices.Contains(types, blockDSB) == without || len(slices.DeleteFunc(types, func(t uint32) bool { return t != blockEPB })) != 2 {
+			t.Fatalf("without secrets %v: blocks %x", without, ngBlockTypes(out))
+		}
 	}
 }

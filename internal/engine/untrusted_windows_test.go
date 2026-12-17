@@ -53,12 +53,12 @@ func TestExportRefusesCaptureInUse(t *testing.T) {
 		t.Fatal(err)
 	}
 	dst := filepath.Join(dir, "out.pcap")
-	_, err = c.Export(context.Background(), dst, c.View, everything, nil)
+	_, err = c.Export(context.Background(), dst, c.View, everything, ExportOptions{})
 	w.Close()
 	if !errors.Is(err, ErrCaptureInUse) {
 		t.Fatalf("err %v", err)
 	}
-	if res, err := c.Export(context.Background(), dst, c.View, everything, nil); err != nil || res.Packets != 10 {
+	if res, err := c.Export(context.Background(), dst, c.View, everything, ExportOptions{}); err != nil || res.Packets != 10 {
 		t.Fatalf("after the writer closed: %d packets, err %v", res.Packets, err)
 	}
 }
@@ -73,7 +73,7 @@ func TestExportLongPath(t *testing.T) {
 		t.Fatal(err)
 	}
 	c := openFile(t, dir, "a.pcap", nPcap(10, 0))
-	if res, err := c.Export(context.Background(), filepath.Join(dir, "out.pcap"), c.View, everything, nil); err != nil || res.Packets != 10 {
+	if res, err := c.Export(context.Background(), filepath.Join(dir, "out.pcap"), c.View, everything, ExportOptions{}); err != nil || res.Packets != 10 {
 		t.Fatalf("%d packets, err %v", res.Packets, err)
 	}
 }

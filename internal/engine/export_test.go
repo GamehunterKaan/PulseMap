@@ -35,7 +35,7 @@ func readFrames(b []byte) (frames []frame, end error) {
 func copyAll(t *testing.T, b []byte, want func(uint64) bool, last uint64) ([]byte, int64, bool) {
 	t.Helper()
 	var out bytes.Buffer
-	n, secrets, err := copyFrames(context.Background(), bytes.NewReader(b), &out, want, last, nil)
+	n, secrets, err := copyFrames(context.Background(), bytes.NewReader(b), &out, want, last, nil, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -153,15 +153,15 @@ func TestCopyFramesBlocks(t *testing.T) {
 func TestCopyFramesRefusesShortCaptureAndStops(t *testing.T) {
 	b := mustRead(t, "../../testdata/small.pcap")
 	all := func(uint64) bool { return true }
-	if _, _, err := copyFrames(context.Background(), bytes.NewReader(b), io.Discard, all, 501, nil); err == nil {
+	if _, _, err := copyFrames(context.Background(), bytes.NewReader(b), io.Discard, all, 501, nil, false); err == nil {
 		t.Fatal("frame 501 of 500 copied")
 	}
-	if _, _, err := copyFrames(context.Background(), bytes.NewReader(b[:len(b)-10]), io.Discard, all, 500, nil); err == nil {
+	if _, _, err := copyFrames(context.Background(), bytes.NewReader(b[:len(b)-10]), io.Discard, all, 500, nil, false); err == nil {
 		t.Fatal("a capture cut inside its last frame copied")
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if _, _, err := copyFrames(ctx, bytes.NewReader(b), io.Discard, all, 500, nil); !errors.Is(err, context.Canceled) {
+	if _, _, err := copyFrames(ctx, bytes.NewReader(b), io.Discard, all, 500, nil, false); !errors.Is(err, context.Canceled) {
 		t.Fatalf("cancelled copy: %v", err)
 	}
 }
@@ -184,7 +184,7 @@ func FuzzCopyFrames(f *testing.F) {
 			return
 		}
 		var out bytes.Buffer
-		n, _, err := copyFrames(context.Background(), bytes.NewReader(data), &out, func(f uint64) bool { return f%2 == 1 }, uint64(len(in)), nil)
+		n, _, err := copyFrames(context.Background(), bytes.NewReader(data), &out, func(f uint64) bool { return f%2 == 1 }, uint64(len(in)), nil, false)
 		if err != nil {
 			if ended == io.EOF { // the indexer read the file to its end: so must export
 				t.Fatalf("%d frames read in to a clean end; export: %v", len(in), err)

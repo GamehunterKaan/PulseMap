@@ -89,7 +89,7 @@ func TestExportRoundTrip(t *testing.T) {
 		}
 		for i, tc := range views {
 			dst := filepath.Join(dir, strings.Join([]string{cp.name, "out", string(rune('a' + i)), filepath.Ext(cp.name)}, ""))
-			res, err := c.Export(context.Background(), dst, tc.v, tc.w, nil)
+			res, err := c.Export(context.Background(), dst, tc.v, tc.w, ExportOptions{})
 			want := seenIn(c, tc.v, tc.w)
 			if len(want) == 0 {
 				if err == nil {
@@ -155,7 +155,7 @@ func TestExportRefuses(t *testing.T) {
 		if v == nil {
 			v = tc.c.View
 		}
-		if _, err := tc.c.Export(tc.ctx, tc.dst, v, Window{0, time.Hour}, nil); err == nil {
+		if _, err := tc.c.Export(tc.ctx, tc.dst, v, Window{0, time.Hour}, ExportOptions{}); err == nil {
 			t.Errorf("%s: exported", tc.name)
 		}
 	}
@@ -163,7 +163,7 @@ func TestExportRefuses(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "other.pcap"), append(b, 0), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := other.Export(ctx, dst, other.View, Window{0, time.Hour}, nil); err == nil || !strings.Contains(err.Error(), "changed") {
+	if _, err := other.Export(ctx, dst, other.View, Window{0, time.Hour}, ExportOptions{}); err == nil || !strings.Contains(err.Error(), "changed") {
 		t.Errorf("a changed capture: %v", err)
 	}
 	if got, _ := os.ReadFile(filepath.Join(dir, "src.pcap")); !slices.Equal(got, b) {
@@ -181,14 +181,14 @@ func TestExportProgressAndCancel(t *testing.T) {
 	b := flowCapture(t)
 	c := openFile(t, dir, "src.pcap", b)
 	var last, total int64
-	if _, err := c.Export(context.Background(), filepath.Join(dir, "out.pcap"), c.View, c.Span(), func(r, n int64) { last, total = r, n }); err != nil {
+	if _, err := c.Export(context.Background(), filepath.Join(dir, "out.pcap"), c.View, c.Span(), ExportOptions{Progress: func(r, n int64) { last, total = r, n }}); err != nil {
 		t.Fatal(err)
 	}
 	if total != int64(len(b)) || last <= 0 || last > total {
 		t.Errorf("progress %d of %d, file %d bytes", last, total, len(b))
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	_, err := c.Export(ctx, filepath.Join(dir, "cancelled.pcap"), c.View, c.Span(), func(int64, int64) { cancel() })
+	_, err := c.Export(ctx, filepath.Join(dir, "cancelled.pcap"), c.View, c.Span(), ExportOptions{Progress: func(int64, int64) { cancel() }})
 	if err == nil {
 		t.Fatal("cancelled mid-copy: exported")
 	}

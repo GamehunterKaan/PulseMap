@@ -22,15 +22,23 @@ type ExportResult struct {
 	Secrets bool  // decryption-secrets blocks were copied: the file is as sensitive as the keys
 }
 
+// ExportOptions are an export's choices beyond what and where.
+type ExportOptions struct {
+	// Progress, if set, is called on Export's goroutine every few thousand frames with the
+	// capture's bytes read and its size.
+	Progress func(read, total int64)
+	// WithoutSecrets leaves out pcapng decryption-secrets blocks (D147(5)); Secrets is then false.
+	WithoutSecrets bool
+}
+
 // Export writes the packets of v (its filter and selection) in w to a new capture file at dst
 // (D122). It first waits, cancellable by ctx, until indexing has ended and v's Progress is Done,
-// so it never writes too few packets (D90). progress, if set, is called on Export's goroutine
-// every few thousand frames with the capture's bytes read and its size. It refuses dst being the
+// so it never writes too few packets (D90). It refuses dst being the
 // capture itself, an empty result, a damaged index and a capture file changed since it was opened
 // or while it is exported (by size or modification time); it writes a temporary file in dst's
 // folder and renames it to dst, leaving nothing behind on failure. Unlike queries it returns an
 // error: a write failure, a refusal, a released view or ctx's.
-func (c *Capture) Export(ctx context.Context, dst string, v *View, w Window, progress func(read, total int64)) (ExportResult, error) {
+func (c *Capture) Export(ctx context.Context, dst string, v *View, w Window, opt ExportOptions) (ExportResult, error) {
 	switch {
 	case c.path == "":
 		return ExportResult{}, errors.New("export: the capture was not opened from a file")
@@ -80,12 +88,12 @@ func (c *Capture) Export(ctx context.Context, dst string, v *View, w Window, pro
 	}
 	var read atomic.Int64
 	report := func() {
-		if progress != nil {
-			progress(read.Load(), info.Size())
+		if opt.Progress != nil {
+			opt.Progress(read.Load(), info.Size())
 		}
 	}
 	has := func(f uint64) bool { return f>>6 < uint64(len(want)) && want[f>>6]&(1<<(f&63)) != 0 }
-	packets, secrets, err := copyFrames(ctx, countingReader{ctxReader{ctx, src}, &read}, tmp, has, last, report)
+	packets, secrets, err := copyFrames(ctx, countingReader{ctxReader{ctx, src}, &read}, tmp, has, last, report, opt.WithoutSecrets)
 	// On Windows no other program can write the capture during the pass (openForExport); elsewhere
 	// this is the check, best effort: a write that keeps the size and the time is not seen.
 	if now, e := src.Stat(); e == nil && (now.Size() != info.Size() || !now.ModTime().Equal(info.ModTime())) {
@@ -197,15 +205,16 @@ const exportCheckEvery = 4096
 // copyFrames reads the capture r and writes to w every record whose frame number want marks, up
 // to frame last, with what makes them readable: a pcap's file header; a pcapng's section headers
 // (their length rewritten to unknown), interface, name-resolution and decryption-secrets blocks.
-// Statistics, custom and damaged blocks are dropped. It returns the packet records written and
+// Statistics, custom and damaged blocks are dropped, and decryption-secrets blocks too if
+// withoutSecrets. It returns the packet records written and
 // whether decryption secrets were copied. A capture that ends before frame last has changed
 // since it was indexed.
-func copyFrames(ctx context.Context, r io.Reader, w io.Writer, want func(frame uint64) bool, last uint64, progress func()) (packets int64, secrets bool, err error) {
+func copyFrames(ctx context.Context, r io.Reader, w io.Writer, want func(frame uint64) bool, last uint64, progress func(), withoutSecrets bool) (packets int64, secrets bool, err error) {
 	fr, err := newFrameReader(r)
 	if err != nil {
 		return 0, false, err
 	}
-	out := &copier{w: bufio.NewWriterSize(w, 1<<20)}
+	out := &copier{w: bufio.NewWriterSize(w, 1<<20), withoutSecrets: withoutSecrets}
 	var finish func() error // passes the last record read, copying it if kept
 	switch fr := fr.(type) {
 	case *pcapReader:
