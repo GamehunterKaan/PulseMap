@@ -244,6 +244,17 @@ func median(xs []int64) int64 {
 }
 
 // sortedIDs is ids sorted and without repeats, in a new slice.
+// increasing reports whether ids are sorted and distinct already, so a list several findings
+// share needn't be copied for each.
+func increasing[T cmp.Ordered](ids []T) bool {
+	for i := 1; i < len(ids); i++ {
+		if ids[i] <= ids[i-1] {
+			return false
+		}
+	}
+	return true
+}
+
 func sortedIDs[T cmp.Ordered](ids []T) []T {
 	ids = slices.Clone(ids)
 	slices.Sort(ids)

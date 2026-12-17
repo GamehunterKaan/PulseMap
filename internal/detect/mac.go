@@ -66,13 +66,22 @@ func (r *run) ndFlows() map[engine.EndpointID][]engine.FlowID {
 	return out
 }
 
-// ndMembers is the flows the endpoints of sel sent neighbour discovery in.
-func ndMembers(nd map[engine.EndpointID][]engine.FlowID, sel engine.Selection) []engine.FlowID {
-	var ms []engine.FlowID
-	for _, e := range sel.Endpoints {
-		ms = append(ms, nd[e]...)
+// ndMembers is the flows the endpoints of sel sent neighbour discovery in, and how many were left
+// out. One endpoint's list is shared, never copied, so findings about one address in many VLANs or
+// from many MACs cost nothing each; for several endpoints at most maxIDs are gathered (D25).
+func ndMembers(nd map[engine.EndpointID][]engine.FlowID, sel engine.Selection) ([]engine.FlowID, int) {
+	if len(sel.Endpoints) == 1 {
+		return nd[sel.Endpoints[0]], 0
 	}
-	return ms
+	var ms []engine.FlowID
+	more := 0
+	for _, e := range sel.Endpoints {
+		l := nd[e]
+		n := min(len(l), max(maxIDs-len(ms), 0))
+		ms = append(ms, l[:n]...)
+		more += len(l) - n
+	}
+	return ms, more
 }
 
 // macEntry finds, for one address, two MACs claiming it over the same stretch (mac.two-macs) and
@@ -90,7 +99,7 @@ func (r *run) macEntry(t *engine.MACTable, row int, nd map[engine.EndpointID][]e
 	}
 	var members []engine.FlowID
 	if e.Addr.Is6() {
-		members = ndMembers(nd, sel)
+		members, _ = ndMembers(nd, sel)
 	}
 	var msgs int64
 	for _, b := range bs {
@@ -114,21 +123,25 @@ func (r *run) macEntry(t *engine.MACTable, row int, nd map[engine.EndpointID][]e
 	}
 	if len(both) > 0 {
 		var lists [][]engine.MACFrame
+		var bits int64
 		for i, b := range bs {
 			if inTwo[i] {
 				lists = append(lists, b.Frames)
+				bits |= 1 << i
 			}
 		}
 		r.add(finding{kind: "mac.two-macs", grade: gradeBy(float64(longest), float64(need)), subject: sel, members: members,
 			spans: both, weight: int64(longest), frames: pickFrames(lists...), macEntries: entries,
-			nums: []num{{nCount, int64(len(lists))}, {nWindow, int64(longest)}}})
+			nums: []num{{nCount, int64(len(lists))}, {nWindow, int64(longest)}, {nBindings, bits}}})
 	}
 
 	var handovers []engine.Window
+	var bits int64 // the bindings of the handovers
 	for i := 1; i < len(bs); i++ {
 		a, b := &bs[i-1], &bs[i]
 		if min(a.Last, b.Last)-max(a.First, b.First) < need {
 			handovers = append(handovers, span(min(a.Last, b.First), max(a.Last, b.First)))
+			bits |= 3 << (i - 1)
 		}
 	}
 	if len(handovers) == 0 && e.MoreMACs == 0 {
@@ -136,6 +149,7 @@ func (r *run) macEntry(t *engine.MACTable, row int, nd map[engine.EndpointID][]e
 	}
 	if len(handovers) == 0 { // only MACs past the four kept came later
 		handovers = append(handovers, span(bs[0].First, bs[len(bs)-1].Last))
+		bits = 1<<len(bs) - 1
 	}
 	g := low
 	switch {
@@ -144,11 +158,13 @@ func (r *run) macEntry(t *engine.MACTable, row int, nd map[engine.EndpointID][]e
 	case len(bs) == 3:
 		g = medium
 	}
-	lists := make([][]engine.MACFrame, len(bs))
+	var lists [][]engine.MACFrame
 	for i, b := range bs {
-		lists[i] = b.Frames
+		if bits&(1<<i) != 0 {
+			lists = append(lists, b.Frames)
+		}
 	}
-	nums := []num{{nCount, int64(len(bs))}}
+	nums := []num{{nCount, int64(len(lists))}, {nBindings, bits}}
 	if e.MoreMACs > 0 {
 		nums = append(nums, num{nMoreMACs, int64(e.MoreMACs)})
 	}
@@ -217,10 +233,11 @@ func (r *run) gratuitous(t *engine.MACTable, row int, rows []int, nd map[engine.
 		sel.Endpoints = eps[:min(len(eps), maxIDs)]
 	}
 	var members []engine.FlowID
+	var more int
 	if isND {
-		members = ndMembers(nd, sel)
+		members, more = ndMembers(nd, sel)
 	}
-	r.add(finding{kind: kind, grade: g, subject: sel, members: members, spans: []engine.Window{span(s.First, s.Last)}, weight: grat,
+	r.add(finding{kind: kind, grade: g, subject: sel, members: members, more: more, spans: []engine.Window{span(s.First, s.Last)}, weight: grat,
 		frames: pickFrames(s.Frames, claims[0].b.Frames), macEntries: sortedIDs(entries), macSenders: []uint32{uint32(row)},
 		nums: []num{{nCount, grat}, {nPeak, int64(s.PeakPerSecond)}, {nHosts, int64(len(claims))}}})
 }
@@ -256,10 +273,11 @@ func (r *run) sweep(t *engine.MACTable, row int, rows []int, nd map[engine.Endpo
 		sel.Endpoints = eps[:min(len(eps), maxIDs)]
 	}
 	var members []engine.FlowID
+	var more int
 	if isND {
-		members = ndMembers(nd, sel)
+		members, more = ndMembers(nd, sel)
 	}
-	r.add(finding{kind: kind, grade: gradeBy(scaled, need), subject: sel, members: members, spans: []engine.Window{span(s.First, s.Last)},
+	r.add(finding{kind: kind, grade: gradeBy(scaled, need), subject: sel, members: members, more: more, spans: []engine.Window{span(s.First, s.Last)},
 		weight: int64(s.Targets), frames: pickFrames(s.Frames), macSenders: []uint32{uint32(row)},
 		nums: []num{{nHosts, int64(s.Targets)}, {nDuration, int64(d)}, {nPeak, int64(s.PeakPerSecond)}}})
 }

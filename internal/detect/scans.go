@@ -34,7 +34,9 @@ func (r *run) add(f finding) {
 		r.dropped[f.kind]++
 		return
 	}
-	f.members = sortedIDs(f.members)
+	if !increasing(f.members) {
+		f.members = sortedIDs(f.members)
+	}
 	var more int
 	f.spans, more = mergeSpans(f.spans)
 	if more > 0 {

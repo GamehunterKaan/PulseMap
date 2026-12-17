@@ -177,7 +177,7 @@ func toSet(fs []finding, omitted map[string]int, key [32]byte, nflows int) engin
 				set.KindFlows[k].Set(id)
 			}
 			n := min(len(f.members), maxIDs, budget)
-			e.Flows, e.More = f.members[:n], uint32(len(f.members)-n)
+			e.Flows, e.More = f.members[:n], uint32(len(f.members)-n+f.more)
 			budget -= n
 		}
 		for _, nm := range f.nums[:min(len(f.nums), maxNums)] {

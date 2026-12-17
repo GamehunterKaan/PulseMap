@@ -56,11 +56,13 @@ func vlan(v uint16) string {
 	return fmt.Sprintf(" (VLAN %d)", v)
 }
 
-// macs names the MACs of an entry's bindings, joined by sep.
-func macNames(e *engine.MACEntry, sep string) string {
+// macNames names the MACs of the entry's bindings in bits, joined by sep.
+func macNames(e *engine.MACEntry, bits int64, sep string) string {
 	var ns []string
-	for _, b := range e.Bindings {
-		ns = append(ns, macString(b.MAC))
+	for i, b := range e.Bindings {
+		if bits&(1<<i) != 0 {
+			ns = append(ns, macString(b.MAC))
+		}
 	}
 	return strings.Join(ns, sep)
 }
@@ -256,7 +258,7 @@ func (d describer) summary() string {
 	case "mac.change":
 		s = fmt.Sprintf("bound to %d MACs one after another", n(nCount))
 		if e := d.entry(); e != nil {
-			s += ": " + macNames(e, ", then ")
+			s += ": " + macNames(e, n(nBindings), ", then ")
 		}
 		if d.has(nMoreMACs) {
 			s += fmt.Sprintf("; %d more messages for further MACs", n(nMoreMACs))
@@ -264,7 +266,7 @@ func (d describer) summary() string {
 	case "mac.two-macs":
 		s = fmt.Sprintf("claimed by %d MACs at once, together for %s", n(nCount), dur(n(nWindow)))
 		if e := d.entry(); e != nil {
-			s = fmt.Sprintf("claimed by %s at once, together for %s", macNames(e, " and "), dur(n(nWindow)))
+			s = fmt.Sprintf("claimed by %s at once, together for %s", macNames(e, n(nBindings), " and "), dur(n(nWindow)))
 		}
 	case "mac.gratuitous":
 		from := ""

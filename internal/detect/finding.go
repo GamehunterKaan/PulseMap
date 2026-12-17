@@ -70,6 +70,7 @@ const (
 	nRSTMin          // the least TTL of the RSTs that way
 	nRSTMax          // the most TTL of the RSTs that way
 	nMoreMACs        // messages for an address's MACs past the four the MAC table keeps
+	nBindings        // which of an entry's bindings a MAC finding is about: bit i for binding i
 )
 
 type num struct {
@@ -90,7 +91,8 @@ type finding struct {
 	grade   grade
 	subject engine.Selection // one kind set (D89(1))
 	proto   engine.Proto     // spike.protocol only
-	members []engine.FlowID  // every flow it is made of, sorted, uncut
+	members []engine.FlowID  // every flow it is made of, sorted, uncut (may be shared: never modified)
+	more    int              // flows it is made of left out of members already
 	spans   []engine.Window
 	nums    []num
 	weight  int64 // ranks findings of one kind and grade: the busiest first
@@ -220,6 +222,7 @@ func merge(fs []finding) []finding {
 		}
 		g.grade = max(g.grade, f.grade)
 		g.members = sortedIDs(append(slices.Clone(g.members), f.members...))
+		g.more += f.more
 		var more int
 		g.spans, more = mergeSpans(append(slices.Clone(g.spans), f.spans...))
 		if more > 0 {

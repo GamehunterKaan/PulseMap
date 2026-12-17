@@ -5,6 +5,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -201,13 +202,17 @@ func (w *pcapWriter) frame(at time.Duration, data []byte) {
 	w.b = append(w.b, data...)
 }
 
-// arpReply is an ARP reply from m claiming spa, to tpa.
-func (w *pcapWriter) arpReply(at time.Duration, m engine.MAC, spa, tpa string) {
+// arp is an ARP message (op 1 request, 2 reply) from m claiming spa, about tpa.
+func (w *pcapWriter) arp(at time.Duration, op byte, m engine.MAC, spa, tpa string) {
 	d := append([]byte{0xff, 0xff, 0xff, 0xff, 0xff, 0xff}, m[:]...)
-	d = append(d, 0x08, 0x06, 0, 1, 0x08, 0, 6, 4, 0, 2)
+	d = append(d, 0x08, 0x06, 0, 1, 0x08, 0, 6, 4, 0, op)
 	s, t := netip.MustParseAddr(spa).As4(), netip.MustParseAddr(tpa).As4()
 	d = append(append(append(d, m[:]...), s[:]...), make([]byte, 6)...)
 	w.frame(at, append(d, t[:]...))
+}
+
+func (w *pcapWriter) arpReply(at time.Duration, m engine.MAC, spa, tpa string) {
+	w.arp(at, 2, m, spa, tpa)
 }
 
 // udp is a UDP packet between two IPv4 addresses.
@@ -220,12 +225,17 @@ func (w *pcapWriter) udp(at time.Duration, src, dst string) {
 	w.frame(at, append(append(d, ip...), udp...))
 }
 
-// A capture with real ARP bodies goes through the engine: the set is accepted, and the MAC
-// findings name their address, rows and frames.
-func TestMACFindingsOnACapture(t *testing.T) {
+// arpCapture writes a capture with real ARP bodies: 10.0.1.20 changing MAC at 100 s, two MACs
+// answering for 10.0.1.1 throughout, 10.0.2.5 (no IP traffic) asking for a /24 in 10 s, and one
+// MAC flooding gratuitous announcements for 10.0.3.1 and 10.0.3.2. Without IP, only the ARP.
+func arpCapture(t *testing.T, withIP bool) string {
 	w := newPcap()
 	for s := time.Duration(0); s <= 200*time.Second; s += 2 * time.Second {
-		w.udp(s, "10.0.1.20", "10.0.1.1")
+		if withIP {
+			w.udp(s, "10.0.1.20", "10.0.1.1")
+			w.udp(s, "10.0.3.1", "10.0.1.1")
+			w.udp(s, "10.0.3.2", "10.0.1.1")
+		}
 		m := mac(1)
 		if s > 100*time.Second {
 			m = mac(2)
@@ -233,34 +243,69 @@ func TestMACFindingsOnACapture(t *testing.T) {
 		if s%(10*time.Second) == 0 {
 			w.arpReply(s, m, "10.0.1.20", "10.0.1.1")
 		}
-		gw := mac(5) // two MACs answering for the gateway, alternately
+		gw := mac(5)
 		if s/(2*time.Second)%2 == 1 {
 			gw = mac(0x66)
 		}
 		w.arpReply(s+time.Millisecond, gw, "10.0.1.1", "10.0.1.20")
 	}
+	for i := range 254 {
+		w.arp(20*time.Second+time.Duration(i)*39*time.Millisecond, 1, mac(0x25), "10.0.2.5", netip.AddrFrom4([4]byte{10, 0, 2, byte(i + 1)}).String())
+	}
+	for i := range 150 {
+		a := "10.0.3.1"
+		if i%2 == 1 {
+			a = "10.0.3.2"
+		}
+		w.arpReply(30*time.Second+time.Duration(i)*20*time.Millisecond, mac(0x21), a, a)
+	}
 	path := filepath.Join(t.TempDir(), "arp.pcap")
 	if err := os.WriteFile(path, w.b, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	c, err := engine.Open(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer c.Close()
+	return path
+}
+
+// detectOn runs detection on c to the end and returns its list.
+func detectOn(t *testing.T, c *engine.Capture) []engine.Finding {
+	t.Helper()
 	ch := make(chan struct{}, 1)
 	Start(c, Config{}, signal(ch))
 	if st := waitFinal(t, c, ch); st.Phase != engine.FindingsDone || st.Err != nil {
 		t.Fatalf("phase %d, err %v", st.Phase, st.Err)
 	}
 	list, _, _ := c.Findings()
-	want := map[string]string{
-		"mac.change":   "10.0.1.20|bound to 2 MACs one after another: 02:00:00:00:00:01, then 02:00:00:00:00:02",
-		"mac.two-macs": "10.0.1.1|claimed by 02:00:00:00:00:05 and 02:00:00:00:00:66 at once",
+	return list
+}
+
+// A capture with real ARP bodies goes through the engine: the set is accepted, the MAC findings
+// name their address, rows and frames, and they come back the same through the index cache.
+func TestMACFindingsOnACapture(t *testing.T) {
+	cache, err := engine.OpenCache(t.TempDir(), 1<<30)
+	if err != nil {
+		t.Fatal(err)
 	}
+	path := arpCapture(t, true)
+	c, err := cache.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	list := detectOn(t, c)
+	want := map[string]string{
+		"mac.change":     "10.0.1.20|bound to 2 MACs one after another: 02:00:00:00:00:01, then 02:00:00:00:00:02",
+		"mac.two-macs":   "10.0.1.1|claimed by 02:00:00:00:00:05 and 02:00:00:00:00:66 at once",
+		"mac.sweep":      "02:00:00:00:00:25|02:00:00:00:00:25 asked for 253 addresses", // its own address is a gratuitous request, no target
+		"mac.gratuitous": "10.0.3.1 and 1 more|150 unsolicited announcements from 02:00:00:00:00:21 for 2 addresses",
+	}
+	var macs []engine.Finding
 	for _, f := range list {
+		if f.Kind.Family() != "mac" {
+			continue
+		}
+		macs = append(macs, f)
 		w, ok := want[f.Kind.String()]
 		if !ok {
+			t.Errorf("unexpected %s", f.Kind)
 			continue
 		}
 		delete(want, f.Kind.String())
@@ -269,11 +314,58 @@ func TestMACFindingsOnACapture(t *testing.T) {
 		if d.Subject != subject || !strings.HasPrefix(d.Summary, summary) {
 			t.Errorf("%s: %q, %q; want %q, %q…", f.Kind, d.Subject, d.Summary, subject, summary)
 		}
-		if len(f.Frames) == 0 || len(f.MACEntries) != 1 {
-			t.Errorf("%s: frames %v, entries %v", f.Kind, f.Frames, f.MACEntries)
+		if len(f.Frames) == 0 || len(f.MACEntries)+len(f.MACSenders) == 0 {
+			t.Errorf("%s: frames %v, entries %v, senders %v", f.Kind, f.Frames, f.MACEntries, f.MACSenders)
 		}
 	}
 	for k := range want {
 		t.Errorf("no %s", k)
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	for _, _, st := c.Findings(); st.NotKept; _, _, st = c.Findings() {
+		if time.Now().After(deadline) {
+			t.Fatal("the findings were never kept")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	c.Close()
+
+	c, err = cache.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	var again []engine.Finding
+	for _, f := range detectOn(t, c) {
+		if f.Kind.Family() == "mac" {
+			again = append(again, f)
+		}
+	}
+	if !reflect.DeepEqual(again, macs) {
+		t.Errorf("through the cache:\n%+v\nwant\n%+v", again, macs)
+	}
+}
+
+// A capture of ARP frames only (an "arp" capture filter): no IP endpoint, findings still accepted.
+func TestMACFindingsWithoutIP(t *testing.T) {
+	c, err := engine.Open(arpCapture(t, false))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	n := 0
+	for _, f := range detectOn(t, c) {
+		if f.Kind.Family() == "mac" {
+			n++
+			if len(f.Subject.Endpoints) != 0 {
+				t.Errorf("%s with subject %v", f.Kind, f.Subject)
+			}
+			if d := Describe(f, c); d.Subject == "the capture" {
+				t.Errorf("%s described as %q", f.Kind, d.Subject)
+			}
+		}
+	}
+	if n != 4 {
+		t.Errorf("%d MAC findings, want 4", n)
 	}
 }

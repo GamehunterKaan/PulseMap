@@ -1252,10 +1252,13 @@ distinct addresses asked for on average over the sender's first to last message,
 that is shorter. (5) Each finding names its table rows and up to 16 of their frames; it selects
 the address's IP endpoint when there is one, else nothing, its rows then telling findings apart
 (a finding's identity gains the rows); from neighbour discovery it also has the ICMPv6 flows its
-endpoints sent those messages in (D191(7)). `Version` 2. *The price:* (3) a short gratuitous burst
-inside a busy MAC's traffic can pass unseen; (4) a sweep inside a sender's long, otherwise quiet
-life is missed: the table has no per-window count (asked of track A); a sweep past the table's
-262,144 (sender, address) pairs is undercounted.
+endpoints sent those messages in (D191(7)), one endpoint's list shared by every finding naming it,
+several endpoints' gathered up to 4,096 and the rest counted in `More` (D25). `Version` 3. *The
+price:* (1) a failover and failback (A, then B, then A again) reads as two MACs; (3) a short
+gratuitous burst inside a busy MAC's traffic can pass unseen; (4) a sweep by a host present for
+more than about five minutes of ARP is missed (a /24 in 10 s averages under 50 a minute once its
+first and last messages are 5 minutes apart): the table has no per-window count, asked of track A;
+a sweep past the table's 262,144 (sender, address) pairs is undercounted.
 
 **D190. M3's file ownership and the findings cache (main session, 2026-12-17).**
 From the advisor's M3 decisions ahead (PulseMap-notes\advisor-m3-decisions-ahead.md, section 0),
