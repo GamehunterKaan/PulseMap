@@ -258,8 +258,15 @@ func start(r io.Reader, closer io.Closer, size int64, file backing, commit func(
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	c := &Capture{View: &View{x: x}, cancel: cancel, done: make(chan struct{}), closer: closer}
+	hold := indexHold.Load() // tests only: see HoldIndexingForTest
 	go func() {
 		defer close(c.done)
+		if hold != nil {
+			select {
+			case <-*hold:
+			case <-ctx.Done():
+			}
+		}
 		x.run(ctx, fr)
 		if commit != nil && ctx.Err() == nil && x.Progress().Err == nil {
 			commit(x)

@@ -62,10 +62,10 @@ Invoke-Step 'net/http only in internal/update (D199)' {
         Where-Object { $_ -match '(^| )net/http( |$)' -and $_ -notlike 'github.com/GamehunterKaan/PulseMap/internal/update:*' }
     if ($bad) { $bad | Write-Host; throw 'gate: a package other than internal/update imports net/http' }
 }
-# The engine's table caps are lowered only by tests (context.table-full's case).
-Invoke-Step 'SetTableCapsForTest only in tests' {
-    $bad = @(git ls-files '*.go' | Where-Object { $_ -notlike '*_test.go' -and $_ -ne 'internal/engine/testhook.go' -and (Select-String -Path $_ -Pattern 'SetTableCapsForTest' -SimpleMatch -Quiet) })
-    if ($bad) { $bad | Write-Host; throw 'gate: SetTableCapsForTest called outside a test' }
+# The engine's table caps are lowered, and its indexing held (#31), only by tests.
+Invoke-Step 'SetTableCapsForTest and HoldIndexingForTest only in tests' {
+    $bad = @(git ls-files '*.go' | Where-Object { $_ -notlike '*_test.go' -and $_ -ne 'internal/engine/testhook.go' -and (Select-String -Path $_ -Pattern 'SetTableCapsForTest', 'HoldIndexingForTest' -SimpleMatch -Quiet) })
+    if ($bad) { $bad | Write-Host; throw 'gate: SetTableCapsForTest or HoldIndexingForTest called outside a test' }
 }
 # D165: and only it talks to WinHTTP, the proxy lookup's unsafe code.
 Invoke-Step 'winhttp only in internal/update (D165)' {

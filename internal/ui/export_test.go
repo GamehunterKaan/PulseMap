@@ -336,7 +336,9 @@ func bigCapture(t *testing.T, n int) string {
 // No export or hand-off while indexing (D109): the commands aren't offered, and Details' line
 // says to wait and writes nothing.
 func TestNoExportWhileIndexing(t *testing.T) {
-	path := bigCapture(t, 2_000_000)
+	path := bigCapture(t, 20_000)
+	release := engine.HoldIndexingForTest() // indexing waits until checked, however fast the machine (#31)
+	defer release()
 	h := newHarness(t, DarkPalette, "", image.Pt(1000, 640), 0.5)
 	h.v.hooks.handoffDir = t.TempDir()
 	h.v.hooks.findWireshark = func() (string, []string) { return `C:\fake\Wireshark.exe`, nil }
@@ -350,8 +352,9 @@ func TestNoExportWhileIndexing(t *testing.T) {
 	for h.v.capture == nil {
 		h.frame()
 	}
+	time.Sleep(200 * time.Millisecond) // long enough to index it, were it not held
 	if !h.v.indexing() {
-		t.Skip("indexed before it could be checked")
+		t.Fatal("indexed while held")
 	}
 	for _, c := range h.v.commands {
 		if (strings.HasPrefix(c.title, "Export") || c.title == "Open in Wireshark") && c.available() && h.v.indexing() {
@@ -365,6 +368,7 @@ func TestNoExportWhileIndexing(t *testing.T) {
 	if ents, _ := os.ReadDir(h.v.hooks.handoffDir); len(ents) != 0 {
 		t.Errorf("%d files written while indexing", len(ents))
 	}
+	release()
 	h.v.capture.Wait()
 	if !h.v.exportable() {
 		t.Error("not exportable once indexed")
