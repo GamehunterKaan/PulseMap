@@ -55,10 +55,10 @@ func TestFlowTableDetectors(t *testing.T) {
 	b.flow(engine.ProtoTCP, "127.0.0.1", 44000, "10.0.0.36", 80, 70*s, 3, 0) // header.odd-address
 	b.flow(engine.ProtoUDP, "224.0.0.5", 44000, "10.0.0.37", 80, 70*s, 3, 0)
 	b.flow(engine.ProtoUDP, "10.0.1.14", 44000, "10.0.1.14", 80, 70*s, 3, 0)
-	b.flow(engine.ProtoUDP, "0.0.0.0", 68, "255.255.255.255", 67, 70*s, 1, 0)             // near miss: DHCP discover
-	b.ipProto(b.flow(engine.ProtoUDP, "10.0.1.15", 0, "198.18.2.7", 0, 80*s, 10, 10), 47) // header.ip-proto
-	b.ipProto(b.flow(engine.ProtoUDP, "10.0.1.16", 0, "224.0.0.22", 0, 80*s, 2, 0), 2)    // near miss: IGMP
-	b.times(ll, 1*s, b.in.span.End-s)                                                     // the whole capture, whatever the background's length
+	b.flow(engine.ProtoUDP, "0.0.0.0", 68, "255.255.255.255", 67, 70*s, 1, 0)            // near miss: DHCP discover
+	b.ipProto(b.flow(engine.ProtoUDP, "10.0.1.15", 0, "198.18.2.7", 0, 80*s, 10, 10), 4) // header.ip-proto: IP in IP
+	b.ipProto(b.flow(engine.ProtoUDP, "10.0.1.16", 0, "224.0.0.22", 0, 80*s, 2, 0), 2)   // near miss: IGMP
+	b.times(ll, 1*s, b.in.span.End-s)                                                    // the whole capture, whatever the background's length
 	in := b.done()
 	fs := detectAll(t, in)
 
@@ -66,7 +66,7 @@ func TestFlowTableDetectors(t *testing.T) {
 	check(t, in, fs, "outlier.fan-out", map[string]bool{"10.99.8.1": true, "10.99.8.2": false})
 	check(t, in, fs, "outlier.fan-in", map[string]bool{"10.0.0.30": true, "10.0.0.31": false})
 	check(t, in, fs, "beacon.connection", map[string]bool{"10.0.1.7": true, "10.0.1.70": false})
-	check(t, in, fs, "pattern.long-lived", map[string]bool{"10.0.1.8": true, "10.0.1.80": false})
+	check(t, in, fs, "pattern.long-lived", map[string]bool{"10.0.1.8": false, "10.0.1.80": false}) // a 12-minute capture: under an hour (TestLongLived)
 	check(t, in, fs, "pattern.amplification", map[string]bool{"10.0.1.9": true, "10.0.1.10": false})
 	check(t, in, fs, "pattern.dns-volume", map[string]bool{"10.0.1.11": true, "10.0.1.12": false})
 	check(t, in, fs, "pattern.asymmetric", map[string]bool{"10.0.1.13": true, "10.0.1.130": false})
@@ -129,5 +129,24 @@ func TestCaptureWideDetectors(t *testing.T) {
 		if len(ofKind(in, fs, k)) != 0 {
 			t.Errorf("%s found on its near miss", k)
 		}
+	}
+}
+
+// In a capture of hours: a flow over nearly all of it is long-lived, with its share right (hours in
+// nanoseconds times a million overflow int64); one reusing its ports 3 hours apart is not.
+func TestLongLived(t *testing.T) {
+	b := newBuilder()
+	background(b, 5*time.Hour)
+	long := b.flow(engine.ProtoTCP, "10.0.1.8", 34000, "10.0.0.35", 22, 0, 400, 400)
+	reused := b.flow(engine.ProtoTCP, "10.0.1.80", 34000, "10.0.0.35", 22, 0, 2, 2)
+	b.times(reused, time.Minute, 3*time.Hour)
+	b.times(long, b.in.span.Start+time.Minute, b.in.span.End-time.Minute)
+	in := b.done()
+	fs := detectAll(t, in)
+	check(t, in, fs, "pattern.long-lived", map[string]bool{"10.0.1.8": true, "10.0.1.80": false})
+	got := ofKind(in, fs, "pattern.long-lived", "10.0.1.8")
+	whole := in.span.End - in.span.Start
+	if v, _ := numOf(got[0], nShare); v <= 900_000 || v != ppm(int64(whole-2*time.Minute), int64(whole)) {
+		t.Errorf("share %d ppm of %v", v, whole)
 	}
 }

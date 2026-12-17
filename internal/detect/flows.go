@@ -195,7 +195,7 @@ func (r *run) longLived() {
 	for i := range in.flows {
 		t := in.times[i]
 		d := t.Last - t.First
-		if (float64(d) >= need*float64(whole) && d >= minDur) || d >= time.Hour {
+		if float64(d) >= need*float64(whole) && d >= minDur {
 			f := engine.FlowID(i)
 			r.add(finding{kind: kind, grade: low, subject: engine.Selection{Flows: []engine.FlowID{f}}, members: []engine.FlowID{f},
 				spans: []engine.Window{span(t.First, t.Last)}, weight: int64(d),
@@ -440,7 +440,7 @@ func (r *run) oddAddresses() {
 }
 
 // usualProtos are IP protocols not worth a finding: ICMP, IGMP, TCP, UDP, ICMPv6, OSPF, PIM, VRRP.
-var usualProtos = []uint8{1, 2, 6, 17, 58, 89, 103, 112}
+var usualProtos = []uint8{1, 2, 6, 17, 41, 47, 50, 51, 58, 89, 103, 112} // with IPv6 in IPv4, GRE, ESP and AH (D184(2))
 
 // ipProtos finds conversations using unusual IP protocols (header.ip-proto), one finding each.
 func (r *run) ipProtos() {

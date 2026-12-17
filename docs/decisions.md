@@ -1281,6 +1281,26 @@ more than about five minutes of ARP is missed (a /24 in 10 s averages under 50 a
 first and last messages are 5 minutes apart): the table has no per-window count, asked of track A;
 a sweep past the table's 262,144 (sender, address) pairs is undercounted.
 
+**D184. Defaults tuned on the public captures (track D, 2026-12-17).**
+Provisional (advisor), from the false-alarm runs on CTU-13 scenarios 1 and 42, IoT-23 34-1 and MAWI
+2010-06-01 (test-results). *Decision:* (1) **`header.ttl`** fires only when one way's TTLs start
+from one initial TTL (64, 128 or 255) and spread by the threshold, a path change, or when its RSTs
+all start from 255 and its other packets don't, RSTs sent by a firewall or router. A way mixing
+initial TTLs otherwise is left out: on MAWI 16,000 of 25,035 flagged flows mixed 64 and 128
+without RSTs, two hosts behind one NAT reusing a port pair, which a flow that never expires joins
+into one. (2) **`header.ip-proto`** counts IPv6 in IPv4 (41), GRE (47), ESP (50) and AH (51) as
+usual: 6to4 alone gave 9,057 findings on MAWI. (3) **`pattern.long-lived`** has no fixed "over an
+hour" clause (it flagged 751 flows of Neris, many a port pair reused hours apart with 4 packets);
+its minimum rises from 600 s to an hour, so a 15-minute capture's whole-length flows aren't
+findings. (4) Shares are worked out in floating point: hours in nanoseconds times a million
+overflow int64, and long flows showed negative shares. `Version` 4. *The price:* (1) RSTs injected
+with another starting TTL than 255, and injected packets other than RSTs, are missed; (2) a tunnel
+used to slip past a filter is no longer a finding; (3) a persistent connection in a capture under
+an hour is never long-lived. Left as they are, to judge on the product owner's captures: the
+health kinds on a lossy backbone (MAWI: 4,400 flows with duplicate ACKs, 5,099 resent), beaconing
+pollers (642 on MAWI), and long-lived flows on a 6-hour campus trace (38,031 on CTU-13 scenario
+42, graded low).
+
 **D190. M3's file ownership and the findings cache (main session, 2026-12-17).**
 From the advisor's M3 decisions ahead (PulseMap-notes\advisor-m3-decisions-ahead.md, section 0),
 refining D149. *Decision:* (1) Track C owns all of `internal/ui` in M3, the shared files included

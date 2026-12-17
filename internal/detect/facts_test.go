@@ -263,13 +263,19 @@ func TestTTLAndHealth(t *testing.T) {
 		return f
 	}
 	injected := flow("10.0.0.38")
-	b.in.facts[injected].Dir[1] = engine.DirFacts{Seen: synack | data | rst, TTLMin: 64, TTLMax: 120, RSTTTLMin: 120, RSTTTLMax: 120}
+	b.in.facts[injected].Dir[1] = engine.DirFacts{Seen: synack | data | rst, TTLMin: 116, TTLMax: 247, RSTTTLMin: 245, RSTTTLMax: 247}
 	steady := flow("10.0.0.39")
 	b.in.facts[steady].Dir[1].TTLMin, b.in.facts[steady].Dir[1].TTLMax = 63, 64
 	silent := flow("10.0.0.40") // no packets back: its zero TTLs mean nothing
 	b.in.totals[silent][1] = engine.Bucket{}
 	b.in.facts[silent].Dir[0].TTLMin, b.in.facts[silent].Dir[0].TTLMax = 64, 64
 	b.in.facts[silent].Dir[1].TTLMax = 200
+	moved := flow("10.0.0.41") // one starting TTL, 12 hops apart: the path changed
+	b.in.facts[moved].Dir[1].TTLMin, b.in.facts[moved].Dir[1].TTLMax = 40, 52
+	nat := flow("10.0.0.42") // a Linux and a Windows host behind one NAT, one port pair, no RST
+	b.in.facts[nat].Dir[1].TTLMin, b.in.facts[nat].Dir[1].TTLMax = 54, 117
+	natRST := flow("10.0.0.43") // the same, the Windows host ending with its own RST
+	b.in.facts[natRST].Dir[1] = engine.DirFacts{Seen: synack | data | rst, TTLMin: 54, TTLMax: 117, RSTTTLMin: 117, RSTTTLMax: 117}
 
 	health := func(src string, h engine.Health) { b.in.facts[flow(src)].Health[0] = h }
 	health("10.0.1.18", engine.Health{Resent: 200}) // 10 %
@@ -281,7 +287,7 @@ func TestTTLAndHealth(t *testing.T) {
 	in := b.done()
 	in.stats.IP = 100_000
 	fs := detectAll(t, in)
-	check(t, in, fs, "header.ttl", map[string]bool{"10.0.0.38": true, "10.0.0.39": false, "10.0.0.40": false})
+	check(t, in, fs, "header.ttl", map[string]bool{"10.0.0.38": true, "10.0.0.39": false, "10.0.0.40": false, "10.0.0.41": true, "10.0.0.42": false, "10.0.0.43": false})
 	check(t, in, fs, "health.resent", map[string]bool{"10.0.1.18": true, "10.0.1.19": false})
 	check(t, in, fs, "health.zero-window", map[string]bool{"10.0.1.20": true, "10.0.1.21": false})
 	check(t, in, fs, "health.dup-ack", map[string]bool{"10.0.1.22": true, "10.0.1.23": false})
@@ -362,7 +368,7 @@ func TestPerFlowKindsStayBounded(t *testing.T) {
 	b := newBuilder()
 	for i := range 10_000 {
 		f := b.tcp(host("10.30", i), 50000, "10.0.0.50", 443, time.Duration(i)*time.Millisecond, syn|data, synack|data)
-		b.in.facts[f].Dir[1].TTLMin, b.in.facts[f].Dir[1].TTLMax = 10, uint8(20+i%200)
+		b.in.facts[f].Dir[1].TTLMin, b.in.facts[f].Dir[1].TTLMax = 10, uint8(20+i%40)
 	}
 	in := b.done()
 	r := &run{ctx: context.Background(), in: in, s: resolve(Config{})}
@@ -376,7 +382,7 @@ func TestPerFlowKindsStayBounded(t *testing.T) {
 		t.Fatalf("kept %d, omitted %d; want %d and %d", len(got), om["header.ttl"], maxPerKind, 10_000-maxPerKind)
 	}
 	for _, f := range got {
-		if f.weight < 190 { // spreads run 10–209, 50 flows each: the widest 1,000 are 190 and up
+		if f.weight < 46 { // spreads run 10–49, 250 flows each: the widest 1,000 are 46 and up
 			t.Fatalf("kept a spread of %d", f.weight)
 		}
 	}

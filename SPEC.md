@@ -151,7 +151,10 @@ per-second peak counting every message; `mac.sweep` holds the distinct addresses
 average over the sender's first to last message, or the window if shorter. Each names its rows of
 the table (at most 16), carries their frames (at most 16), selects the address's IP endpoint when
 there is one (none otherwise, the rows telling such findings apart), and, from neighbour
-discovery, has the ICMPv6 flows its endpoints sent those messages in. Not yet landed: UDP probes
+discovery, has the ICMPv6 flows its endpoints sent those messages in. `header.ttl` takes a way's
+TTL spread only from one starting TTL (64, 128, 255) or with RSTs starting from 255 and other
+packets not; `header.ip-proto` counts IPv6 in IPv4, GRE, ESP and AH as usual; `pattern.long-lived`
+needs at least an hour (D184). Not yet landed: UDP probes
 refused by ICMP port unreachable, watch rules and `CheckWatch` (on `MatchFlows` and
 `UsesFindings`).
 

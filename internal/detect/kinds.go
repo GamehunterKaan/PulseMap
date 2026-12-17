@@ -7,7 +7,7 @@ package detect
 // Version names the detector set, the thresholds' meanings and the evidence keys. It is part of
 // the findings key, so any change to a detector's logic, a default or a key's meaning bumps it
 // and cached findings are recomputed rather than misread.
-const Version = 3
+const Version = 4
 
 // Threshold is one adjustable number of a detector, as the settings pane shows it.
 type Threshold struct {
@@ -99,8 +99,8 @@ var detectors = []Detector{
 	{"beacon.connection", "Beaconing", "Connections from one source to one service starting at evenly spaced times.", true, []Threshold{
 		count("flows", "Connections at least", "flows", 8, 3, 1<<20), seconds("seconds", "Spaced at least", 1, 1, 86400), share("jitter", "Jitter at most", 10)}},
 
-	{"pattern.long-lived", "Long-lived flow", "A flow lasting nearly the whole capture, or over an hour.", true, []Threshold{
-		share("share", "Of the capture at least", 90), seconds("seconds", "And at least", 600, 1, 86400*7)}},
+	{"pattern.long-lived", "Long-lived flow", "A flow lasting nearly the whole capture, and at least an hour.", true, []Threshold{
+		share("share", "Of the capture at least", 90), seconds("seconds", "And at least", 3600, 1, 86400*7)}},
 	{"pattern.amplification", "Amplification", "UDP from amplifier ports (19, 53, 123, 161, 389, 1900, 11211) bringing one destination far more bytes than it sent.", true, []Threshold{
 		factor("factor", "Bytes back times bytes sent at least", 10), count("bytes", "Bytes back at least", "bytes", 1<<20, 1024, 1<<40)}},
 	{"pattern.dns-volume", "Port 53 volume", "One source sending far more on ports 53, 5353 or 853 than the others, or unusually large queries.", true, []Threshold{
@@ -111,10 +111,10 @@ var detectors = []Detector{
 		factor("factor", "One way times the other at least", 50), count("bytes", "Bytes at least", "bytes", 1<<20, 1024, 1<<40), count("top", "Show at most", "flows", 20, 1, 1000)}},
 
 	{"header.odd-address", "Odd addresses", "Packets from a multicast, broadcast, loopback or reserved address, or to themselves.", true, nil},
-	{"header.ip-proto", "Unusual IP protocols", "IP protocols other than TCP, UDP, ICMP and common infrastructure (IGMP, OSPF, PIM, VRRP).", true, nil},
+	{"header.ip-proto", "Unusual IP protocols", "IP protocols other than TCP, UDP, ICMP, common infrastructure (IGMP, OSPF, PIM, VRRP) and common tunnels (IPv6 in IPv4, GRE, ESP, AH).", true, nil},
 	{"header.fragments", "Small fragments", "Many small IP fragments from one source, a way to slip past filters.", true, []Threshold{
 		count("fragments", "Later fragments at least", "packets", 50, 1, 1<<30), count("size", "Mean size below", "bytes", 100, 8, 1500)}},
-	{"header.ttl", "TTL changes", "One way of a TCP connection arriving with widely varying TTLs, as when RSTs are injected by someone else.", true, []Threshold{
+	{"header.ttl", "TTL changes", "One way of a TCP connection arriving with widely varying TTLs: from one starting TTL (the path changed), or RSTs starting from another than its other packets (injected by someone else).", true, []Threshold{
 		count("spread", "TTL spread at least", "hops", 10, 2, 255)}},
 
 	{"health.resent", "Resent or out of order", "TCP segments sent again or arriving out of order (one count; Wireshark splits it).", true, []Threshold{

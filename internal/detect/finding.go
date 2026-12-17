@@ -82,7 +82,7 @@ func ppm(part, whole int64) int64 {
 	if whole <= 0 {
 		return 0
 	}
-	return part * 1_000_000 / whole
+	return int64(float64(part) / float64(whole) * 1e6) // in float: hours in nanoseconds times a million overflow int64
 }
 
 // finding is one finding as a detector builds it, before the engine's bounds are applied.

@@ -328,7 +328,7 @@ func (r *run) ttls() {
 		side, spread := -1, 0
 		for d := range 2 {
 			x := &in.facts[i].Dir[d]
-			if in.totals[i][d].Packets > 0 && int(x.TTLMax)-int(x.TTLMin) > spread {
+			if in.totals[i][d].Packets > 0 && int(x.TTLMax)-int(x.TTLMin) > spread && ttlTells(x) {
 				side, spread = d, int(x.TTLMax)-int(x.TTLMin)
 			}
 		}
@@ -344,6 +344,30 @@ func (r *run) ttls() {
 		r.add(finding{kind: kind, grade: gradeBy(float64(spread), need), subject: engine.Selection{Flows: []engine.FlowID{f}}, members: []engine.FlowID{f},
 			spans: []engine.Window{span(in.times[i].First, in.times[i].Last)}, weight: int64(spread), nums: nums})
 	}
+}
+
+// initialTTL is the usual starting TTL a value comes from: 64, 128 or 255.
+func initialTTL(v uint8) int {
+	switch {
+	case v <= 64:
+		return 64
+	case v <= 128:
+		return 128
+	}
+	return 255
+}
+
+// ttlTells reports whether one way's TTL range is worth a finding (D184(1)): its packets all start
+// from one initial TTL (the path changed under the connection), or its RSTs all start from 255
+// and its other packets don't (a firewall or router sent them: hosts rarely start there). Other
+// mixes are mostly two hosts behind one NAT reusing a port pair, which a flow that never expires
+// joins into one; the facts don't keep the TTLs of a way's other packets apart from its RSTs'.
+func ttlTells(x *engine.DirFacts) bool {
+	lo, hi := initialTTL(x.TTLMin), initialTTL(x.TTLMax)
+	if lo == hi {
+		return true
+	}
+	return x.Seen&engine.SeenRST != 0 && initialTTL(x.RSTTTLMin) == 255 && lo != 255
 }
 
 // health finds TCP connections with many segments resent or out of order, zero windows or
