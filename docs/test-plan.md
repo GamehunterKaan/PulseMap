@@ -247,6 +247,8 @@ own and must pass before it closes.
 | TCP health each way: resent and out of order, keep-alives left out, a sequence wrap, zero windows, RFC 5681 duplicate ACKs, a reused tuple starting afresh, repeats within 10 ms, TTL and RST ranges, saturation, fragments and ICMP (`TestHealth`) | D196 | **LOCAL**; CI |
 | `FlowFacts`, `FlowTotals`, `Backwards` and `Repeats` from an indexed capture, nil before indexing ends, the same after a meta round-trip; meta refuses each broken fact (`TestFlowFactsIndexed`, `TestMetaRefusesBadFacts`) | D66, D196 | **LOCAL**; CI |
 | `Capped` and `CappedAt` name the table that filled first and when (`TestTableCaps`) | D34, D196 | **LOCAL**; CI |
+| The header byte per packet: TCP flags, ICMP and ICMPv6 type, `Header` false for a later fragment, a cut ICMP header and UDP; frames on one timestamp across two chunks stay in frame order whatever their flags (`TestHeaderByte`); export reads the frame number alone (`TestExportRoundTrip`) | D196 | **LOCAL**; CI |
+| The decoder's TTL, hop limit, IPv4 identification, TCP flags, sequence, acknowledgement, window, header length and ICMP and ICMPv6 type and code against tshark on the test captures and net-medium (a temporary test comparing every frame) | D196 | **LOCAL**, when a decoded field changes |
 
 ### M3 track D: detection (D196)
 

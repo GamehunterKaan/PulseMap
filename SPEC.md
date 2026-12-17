@@ -65,7 +65,7 @@ M2's E2 (c629425, 9ac3ad3, dc2edbe, 6856706, 315c5b1, 58b9e41).
 | `OpenCache(dir, capBytes) (*Cache, error)`; `(*Cache).Open(path)`, `Clear()` | The per-user index cache (D23, D66): the app passes `%LOCALAPPDATA%\PulseMap\index`. `Open` refuses what `Open` refuses, reuses a valid entry; `Clear` skips entries in use. Each fails if the cache's lock file can't be locked (#12); the capture can still open uncached. |
 | `(*Capture).Cancel()` | Stops indexing; what is indexed stays queryable; `Progress().Cancelled` (D24, D41's cancel button). |
 | `(*Capture).Close() error`, `Wait()` | Close stops indexing and releases the file and the index: queries afterwards return empty. Wait blocks until indexing ends. |
-| `(*Capture).Stats()` | Never filtered. `Frames == IP + NonIP + Untracked + MalformedTotal()`; `Untracked` counts packets past a table cap (D34); `Damaged` if the file ended in a broken record. Outside that sum (D196): `Backwards`, indexed packets timestamped earlier than the indexed packet before them in the file; `Repeats`, TCP packets equal to their direction's previous one (sequence, acknowledgement, flags and length) within 10 ms (D196); `Capped`, which tables (`CappedEndpoints`, `CappedConversations`, `CappedFlows`) were full at the first untracked packet, and `CappedAt`, its offset. |
+| `(*Capture).Stats()` | Never filtered. `Frames == IP + NonIP + Untracked + MalformedTotal()`; `Untracked` counts packets past a table cap (D34); `Damaged` if the file ended in a broken record. Outside that sum (D196): `Backwards`, indexed packets timestamped earlier than the indexed packet before them in the file; `Repeats`, TCP segments carrying more than a byte of data that equal their direction's previous packet (sequence, acknowledgement, flags, length and IPv4 identification) within 10 ms, so duplicate ACKs and keep-alives never count (D196); `Capped`, which tables (`CappedEndpoints`, `CappedConversations`, `CappedFlows`) were full at the first untracked packet, and `CappedAt`, its offset. |
 | `(*Capture).Start()` | Timestamp of the first packet read. All times are `time.Duration` offsets from it; earlier packets in an out-of-order capture have negative offsets. |
 | `(*Capture).Filter(f) *View`; `ParseFilter(expr) (*Filter, error)` | A filtered view with the same queries and its own progress (D67). Neither `Filter` nor the view's queries wait for its pass; until its `Progress()` is `Done` they may undercount, never overcount (D90). The error is a `*FilterError` with the byte range of the token at fault. `Filter(nil)` is the capture's own view. |
 | `(*View).Select(s Selection) *View` | A view of the packets of `v` (its filter too) that also belong to `s`'s endpoints, conversations or flows, the union of whatever is set (D89(4)). Starts no pass; its `Progress` is `v`'s. Its window queries all scan (no block totals), so its `Activity` costs what a windowed `FlowActivity` does. IDs past the table caps select nothing. |
@@ -75,7 +75,7 @@ M2's E2 (c629425, 9ac3ad3, dc2edbe, 6856706, 315c5b1, 58b9e41).
 | `Changes() uint64` | Moves whenever any answer may differ; panes ask again only then. |
 | `Span()` | From the earliest to just past the latest packet indexed so far. |
 | `Endpoints()`, `Conversations()`, `Flows()` | Shared read-only views indexed by dense IDs (D34); callers never modify them. IDs only append. A conversation's `A` has the lower endpoint ID; a flow's `A` sent its first packet (D31). |
-| `Packets(w, fn)` | Each packet in `w` in time order until `fn` returns false; `fn` is quick and never calls the capture. A `Packet` holds offset, frame number, wire size, flow, conversation, protocol and direction (D32). For Details; no pane calls it per frame. |
+| `Packets(w, fn)` | Each packet in `w` in time order until `fn` returns false; `fn` is quick and never calls the capture. A `Packet` holds offset, frame number, wire size, flow, conversation, protocol and direction (D32), and the header byte (D196): `TCPFlags` for TCP (CWR…FIN as on the wire), `ICMPType` for ICMP and ICMPv6, the other 0; `Header` says it was read, false for a later fragment, an ICMP header cut short and other protocols, so a 0 there is no NULL scan or echo reply. For Details; no pane calls it per frame. |
 | `Activity(w, n)` | `w` in `n` equal buckets of packets and bytes; exact (D65). |
 | `ProtocolActivity(w)` | Packets and bytes per protocol in `w`; exact (the legend, D72). |
 | `ConversationActivity(w)`, `FlowActivity(w)`; `…Ctx(ctx, w)` | Per conversation / flow active in `w`; exact. A `FlowActivity` also holds the traffic each way, `FromA` (sent by the flow's A, which sent its first packet) and `FromB`, summing to its totals, and the flow's `First` and `Last` packet indexed so far in the whole capture, not limited by the window or the filter (D124). A `ConversationActivity` holds the same each way, `FromA` sent by the conversation's A (the lower endpoint ID) (6b7e839). Over `Span()` from precomputed totals; over a smaller window they scan it, taking the index's lock one sealed chunk at a time, so not per frame; flows that appear during a scan are left out of it. The `…Ctx` forms return nil once `ctx` is done (58b9e41). |
@@ -166,14 +166,15 @@ contract, the `Finding` type, the kind table and the store, is §2.1's.
 - **Progressive open** (D24): panes fill in as indexing proceeds, with a progress bar and cancel.
   Reopening a capture uses its cached index at once.
 - **Format:** versioned, internal, not a public interface. 24 bytes per packet: time offset, frame
-  number, wire size, flow and direction (D32). Our own chunked files read with `ReadAt`, each
+  number (low 40 bits; indexing stops with an error past 2⁴⁰ frames) with the header byte and
+  whether it was read in the bits above it (D196), wire size, flow and direction (D32). Our own chunked files read with `ReadAt`, each
   chunk sorted on its own and merged per query (D33):
   - `records`: chunks of 64K records (plus at most one indexing batch), each sorted by time on its
     own, cut into blocks of 1,024 records. Readers see a chunk once it is sealed; the records not
     yet in one (the tail) are kept in memory and scanned.
   - `meta`, written when indexing ends: format version, the capture's key, start, span, stats,
     the endpoint, conversation and flow tables, per-flow totals per direction, each flow's first
-    and last packet offset (16 bytes per flow, D124), its facts (28 bytes per flow, D196; format version 5), and the directory
+    and last packet offset (16 bytes per flow, D124), its facts (28 bytes per flow, D196; format version 6, the header byte in the records), and the directory
     of chunks with each block's time range, packet and byte totals per protocol and the CRC-32C of
     its records; a SHA-256 of it all at the end.
   - Decoded blocks are kept in a bounded cache (2,048 blocks, 48 MiB). An uncached `Open` keeps

@@ -137,7 +137,7 @@ func (bc *blockCache) put(pos int64, recs []record) {
 func encodeRecords(dst []byte, recs []record) []byte {
 	for _, r := range recs {
 		dst = binary.LittleEndian.AppendUint64(dst, uint64(r.off))
-		dst = binary.LittleEndian.AppendUint64(dst, r.frame)
+		dst = binary.LittleEndian.AppendUint64(dst, r.word)
 		dst = binary.LittleEndian.AppendUint32(dst, r.size)
 		dst = binary.LittleEndian.AppendUint32(dst, r.flow)
 	}
@@ -147,10 +147,10 @@ func encodeRecords(dst []byte, recs []record) []byte {
 func decodeRecords(dst []record, b []byte) []record {
 	for ; len(b) >= recordSize; b = b[recordSize:] {
 		dst = append(dst, record{
-			off:   int64(binary.LittleEndian.Uint64(b[0:8])),
-			frame: binary.LittleEndian.Uint64(b[8:16]),
-			size:  binary.LittleEndian.Uint32(b[16:20]),
-			flow:  binary.LittleEndian.Uint32(b[20:24]),
+			off:  int64(binary.LittleEndian.Uint64(b[0:8])),
+			word: binary.LittleEndian.Uint64(b[8:16]),
+			size: binary.LittleEndian.Uint32(b[16:20]),
+			flow: binary.LittleEndian.Uint32(b[20:24]),
 		})
 	}
 	return dst

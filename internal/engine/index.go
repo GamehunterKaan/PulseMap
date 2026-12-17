@@ -18,16 +18,38 @@ import (
 
 // record is the index's 24 bytes per packet (D32).
 type record struct {
-	off   int64  // nanoseconds since Start()
-	frame uint64 // D32's frame number
-	size  uint32 // wire length
-	flow  uint32 // flow ID; the top bit set if the packet was sent by the flow's B
+	off  int64  // nanoseconds since Start()
+	word uint64 // D32's frame number in bits 0–39; the header byte in 40–47, wordHeader if it was read (D196)
+	size uint32 // wire length
+	flow uint32 // flow ID; the top bit set if the packet was sent by the flow's B
 }
 
 const (
 	flowMask = 1<<31 - 1
 	fromB    = 1 << 31
+
+	frameMask  = 1<<40 - 1 // past this many frames indexing stops
+	wordShift  = 40        // the header byte: TCP flags, or the ICMP or ICMPv6 type
+	wordHeader = 1 << 48   // the header byte was read
 )
+
+// errTooManyFrames stops indexing at the frame the record can't number; what came before stays.
+var errTooManyFrames = errors.New("the capture has more than 2^40 frames; indexing stopped there")
+
+// frameNo is the record's frame number.
+func (r *record) frameNo() uint64 { return r.word & frameMask }
+
+// headerWord is d's header byte, placed in a record's word: the TCP flags or the ICMP type when
+// they were read, nothing for a later fragment, a cut ICMP header or another protocol.
+func headerWord(d *decoded) uint64 {
+	switch {
+	case d.proto == ProtoTCP && !d.laterFrag:
+		return uint64(d.tcpFlags)<<wordShift | wordHeader
+	case d.hasICMP:
+		return uint64(d.icmpType)<<wordShift | wordHeader
+	}
+	return 0
+}
 
 // index is what a capture and its views share. The indexing goroutine (run) alone writes it,
 // in batches published under mu.
@@ -182,7 +204,10 @@ func (x *index) run(ctx context.Context, fr frameReader) {
 				return
 			}
 			stats.Frames++
-			frameNo++
+			if frameNo++; frameNo > frameMask {
+				finish(errTooManyFrames)
+				return
+			}
 			decodeTo(&d, f.link, f.data)
 			switch {
 			case d.bad != MalformedNone:
@@ -279,7 +304,7 @@ func (x *index) run(ctx context.Context, fr frameReader) {
 			t.Packets++
 			t.Bytes += int64(f.size)
 			delta[uint32(flow)|dir<<31] = t
-			recs = append(recs, record{off: int64(off), frame: frameNo, size: f.size, flow: uint32(flow) | dir<<31})
+			recs = append(recs, record{off: int64(off), word: frameNo | headerWord(&d), size: f.size, flow: uint32(flow) | dir<<31})
 		}
 		publish(false, nil)
 		if len(x.tail) >= chunkLen {
@@ -479,7 +504,7 @@ func (h cursors) Less(i, j int) bool {
 	if h[i].cur.off != h[j].cur.off {
 		return h[i].cur.off < h[j].cur.off
 	}
-	return h[i].cur.frame < h[j].cur.frame
+	return h[i].cur.frameNo() < h[j].cur.frameNo()
 }
 func (h cursors) Swap(i, j int) { h[i], h[j] = h[j], h[i] }
 func (h *cursors) Push(v any)   { *h = append(*h, v.(*cursor)) }
@@ -658,8 +683,15 @@ func (x *index) packet(r record) Packet {
 	if r.flow&fromB != 0 {
 		sender = fl.B
 	}
-	return Packet{Offset: time.Duration(r.off), Frame: r.frame, Size: r.size, Flow: fl.ID,
-		Conv: fl.Conv, Proto: fl.Proto, AtoB: sender == x.convs[fl.Conv].A}
+	p := Packet{Offset: time.Duration(r.off), Frame: r.frameNo(), Size: r.size, Flow: fl.ID,
+		Conv: fl.Conv, Proto: fl.Proto, AtoB: sender == x.convs[fl.Conv].A, Header: r.word&wordHeader != 0}
+	switch b := uint8(r.word >> wordShift); fl.Proto {
+	case ProtoTCP:
+		p.TCPFlags = b
+	case ProtoICMP:
+		p.ICMPType = b
+	}
+	return p
 }
 
 // pulseScratch reuses the per-conversation slots Pulses needs, one set per concurrent call.

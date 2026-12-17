@@ -67,10 +67,11 @@ type decoded struct {
 	nonIP        bool  // a well-formed frame that carries no IP (ARP, LLDP, ...): counted, not drawn (D12)
 	bad          Malformed
 	// For the per-flow fields and TCP health (D148(3), D196).
-	ttl       uint8 // IPv4 TTL or IPv6 hop limit
-	ipLen     int   // transport bytes per the IP header, not the captured bytes (a snap length cuts those)
-	frag      bool  // a fragment, first or later
-	laterFrag bool  // a later fragment: no transport header
+	ttl       uint8  // IPv4 TTL or IPv6 hop limit
+	ipID      uint16 // IPv4 identification; 0 for IPv6
+	ipLen     int    // transport bytes per the IP header, not the captured bytes (a snap length cuts those)
+	frag      bool   // a fragment, first or later
+	laterFrag bool   // a later fragment: no transport header
 	tcpFlags  uint8
 	tcpHdr    int // the TCP header's length in bytes
 	seq, ack  uint32
@@ -187,6 +188,7 @@ func decodeIPv4(o *decoded, b []byte) {
 	fw := binary.BigEndian.Uint16(b[6:8])
 	fragOffset := fw & 0x1fff
 	o.ttl = b[8]
+	o.ipID = binary.BigEndian.Uint16(b[4:6])
 	o.frag = fragOffset != 0 || fw&0x2000 != 0
 	o.ipLen = int(binary.BigEndian.Uint16(b[2:4])) - ihl
 	transport(o, b[9], b[ihl:], fragOffset != 0)

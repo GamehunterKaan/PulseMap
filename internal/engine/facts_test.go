@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"net/netip"
+	"slices"
 	"testing"
 	"time"
 
@@ -194,8 +195,16 @@ func TestHealth(t *testing.T) {
 		s.sendAt(0, seg(101, 501, A, 65535, 100), 20*time.Microsecond) // a mirrored copy
 		s.sendAt(0, seg(201, 501, A, 65535, 100), time.Millisecond)
 		s.sendAt(0, seg(201, 501, A, 65535, 100), 50*time.Millisecond) // a resend after a timeout
-		s.sendAt(1, seg(501, 301, A, 65535, 0), time.Microsecond)
-		s.sendAt(1, seg(501, 301, A, 65535, 0), time.Microsecond) // B's copy
+		s.sendAt(1, seg(501, 301, A, 65535, 10), time.Microsecond)
+		s.sendAt(1, seg(501, 301, A, 65535, 10), time.Microsecond) // B's copy
+		for range 3 {                                              // a burst of duplicate ACKs from a constant identification: no repeats
+			s.sendAt(1, seg(511, 301, A, 65535, 0), time.Microsecond)
+		}
+		d := seg(301, 511, A, 65535, 100)
+		d.ipID = 7
+		s.sendAt(0, d, time.Millisecond)
+		d.ipID = 8 // the same segment sent again by the host, not copied by the capture
+		s.sendAt(0, d, time.Millisecond)
 		if s.repeats != 2 {
 			t.Errorf("repeats %d, want 2", s.repeats)
 		}
@@ -255,23 +264,14 @@ func tcpFrame(a, b byte, sp, dp uint16, seq, ack uint32, flags uint8, payload in
 	return v4(a, b, 6, l4)
 }
 
-// TestFlowFactsIndexed: the indexer keeps facts per flow and direction, Backwards and Repeats,
-// and FlowTotals; meta round-trips them.
-func TestFlowFactsIndexed(t *testing.T) {
-	type pkt struct {
-		at    time.Duration
-		frame []byte
-	}
-	ms := time.Millisecond
-	pkts := []pkt{
-		{0, tcpFrame(1, 2, 1000, 80, 100, 0, tcpSYN, 0)},
-		{1 * ms, tcpFrame(2, 1, 80, 1000, 500, 101, tcpSYN|tcpACK, 0)},
-		{2 * ms, tcpFrame(1, 2, 1000, 80, 101, 501, tcpACK, 0)},
-		{3 * ms, tcpFrame(1, 2, 1000, 80, 101, 501, tcpACK|tcpPSH, 50)},
-		{3*ms + 10*time.Microsecond, tcpFrame(1, 2, 1000, 80, 101, 501, tcpACK|tcpPSH, 50)}, // a repeat (and resent)
-		{2500 * time.Microsecond, tcpFrame(2, 1, 80, 1000, 501, 151, tcpACK, 0)},            // backwards in time
-		{5 * ms, v4(1, 3, 17, ports(5353, 5353, 8))},
-	}
+// timed is a frame and its offset from the first.
+type timed struct {
+	at    time.Duration
+	frame []byte
+}
+
+// pcapOf is an Ethernet pcap of the frames, with nanosecond times.
+func pcapOf(t testing.TB, pkts ...timed) []byte {
 	var buf bytes.Buffer
 	w := pcapgo.NewWriterNanos(&buf)
 	if err := w.WriteFileHeader(65535, layers.LinkTypeEthernet); err != nil {
@@ -284,7 +284,80 @@ func TestFlowFactsIndexed(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	c := openBytes(t, buf.Bytes())
+	return buf.Bytes()
+}
+
+// TestHeaderByte: each packet's TCP flags or ICMP type and whether it was read (D196 §12.1);
+// frames on one timestamp stay in frame order whatever their flags, across chunks too.
+func TestHeaderByte(t *testing.T) {
+	laterFrag := ipv4(6, make([]byte, 24))
+	binary.BigEndian.PutUint16(laterFrag[6:8], 100)
+	laterFrag[15], laterFrag[19] = 1, 2
+	pkts := []timed{
+		{0, tcpFrame(1, 2, 1000, 80, 1, 0, 0, 0)},                    // a NULL scan: flags 0, read
+		{0, tcpFrame(1, 2, 1000, 80, 1, 0, tcpACK|tcpPSH, 10)},       // the same time as frame 1
+		{1, v4(2, 1, 1, []byte{0, 0, 0, 0})},                         // an echo reply: type 0, read
+		{2, v4(1, 2, 1, []byte{8})},                                  // an ICMP header cut short
+		{3, eth(0x0800, laterFrag)},                                  // a later fragment
+		{4, v4(1, 3, 17, ports(5353, 5353, 8))},                      // UDP
+		{5, eth(0x86dd, ipv6(58, []byte{135, 0, 0, 0, 0, 0, 0, 0}))}, // a neighbour solicitation
+	}
+	type want struct {
+		flags, typ uint8
+		header     bool
+	}
+	wants := []want{{0, 0, true}, {tcpACK | tcpPSH, 0, true}, {0, 0, true}, {0, 0, false}, {0, 0, false}, {0, 0, false}, {0, 135, true}}
+	c := openBytes(t, pcapOf(t, pkts...))
+	var got []want
+	c.Packets(c.Span(), func(p Packet) bool {
+		if p.Frame != uint64(len(got)+1) {
+			t.Errorf("packet %d is frame %d", len(got)+1, p.Frame)
+		}
+		got = append(got, want{p.TCPFlags, p.ICMPType, p.Header})
+		return true
+	})
+	if !slices.Equal(got, wants) {
+		t.Errorf("header bytes %v, want %v", got, wants)
+	}
+
+	// More frames than a chunk holds, all at one time: the later ones have smaller flags.
+	n := chunkLen + chunkLen/4
+	many := make([]timed, n)
+	for i := range many {
+		f := uint8(tcpACK | tcpPSH)
+		if i >= chunkLen-chunkLen/8 {
+			f = tcpSYN
+		}
+		many[i] = timed{0, tcpFrame(1, 2, 1000, 80, uint32(i), 0, f, 0)}
+	}
+	c = openBytes(t, pcapOf(t, many...))
+	next := uint64(1)
+	c.Packets(c.Span(), func(p Packet) bool {
+		if p.Frame != next {
+			t.Fatalf("frame %d where %d was due", p.Frame, next)
+		}
+		next++
+		return true
+	})
+	if next != uint64(n+1) {
+		t.Errorf("%d packets, want %d", next-1, n)
+	}
+}
+
+// TestFlowFactsIndexed: the indexer keeps facts per flow and direction, Backwards and Repeats,
+// and FlowTotals; meta round-trips them.
+func TestFlowFactsIndexed(t *testing.T) {
+	ms := time.Millisecond
+	pkts := []timed{
+		{0, tcpFrame(1, 2, 1000, 80, 100, 0, tcpSYN, 0)},
+		{1 * ms, tcpFrame(2, 1, 80, 1000, 500, 101, tcpSYN|tcpACK, 0)},
+		{2 * ms, tcpFrame(1, 2, 1000, 80, 101, 501, tcpACK, 0)},
+		{3 * ms, tcpFrame(1, 2, 1000, 80, 101, 501, tcpACK|tcpPSH, 50)},
+		{3*ms + 10*time.Microsecond, tcpFrame(1, 2, 1000, 80, 101, 501, tcpACK|tcpPSH, 50)}, // a repeat (and resent)
+		{2500 * time.Microsecond, tcpFrame(2, 1, 80, 1000, 501, 151, tcpACK, 0)},            // backwards in time
+		{5 * ms, v4(1, 3, 17, ports(5353, 5353, 8))},
+	}
+	c := openBytes(t, pcapOf(t, pkts...))
 	s := c.Stats()
 	if s.Backwards != 1 || s.Repeats != 1 || s.Capped != 0 {
 		t.Errorf("stats %+v: want 1 backwards, 1 repeat", s)

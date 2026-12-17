@@ -56,6 +56,12 @@ type Packet struct {
 	Conv   ConversationID
 	Proto  Proto
 	AtoB   bool // direction: from Conversation.A to Conversation.B
+	// The header byte (D196): TCPFlags (CWR…FIN as on the wire) for TCP, ICMPType for ICMP and
+	// ICMPv6, the other 0. Header says it was read: false for a later fragment, an ICMP header cut
+	// short and other protocols, so a 0 there is no NULL scan or echo reply.
+	TCPFlags uint8
+	ICMPType uint8
+	Header   bool
 }
 
 // Window is a time range [Start, End) as offsets from Start().

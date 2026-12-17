@@ -262,10 +262,12 @@ func observe(ff *FlowFacts, st *flowState, d *decoded, dir int, ts int64) (repea
 		}
 	}
 
-	// A repeat: the same seq, ack, flags and length as this way's previous packet, soon after.
-	print := uint32(d.seq)*0x9e3779b1 ^ d.ack*0x85ebca77 ^ uint32(f)<<24 ^ uint32(payload)*0xc2b2ae3d
+	// A repeat: a segment with data and the same seq, ack, flags, length and IPv4 identification
+	// as this way's previous packet, soon after. Duplicate ACKs and keep-alives carry at most a byte, so
+	// they never count, even from a sender whose identification stays the same (contract §12.2).
+	print := uint32(d.seq)*0x9e3779b1 ^ d.ack*0x85ebca77 ^ uint32(f)<<24 ^ uint32(payload)*0xc2b2ae3d ^ uint32(d.ipID)*0x27d4eb2f
 	us := uint32(ts / 1000)
-	repeat = me.bits&stPrint != 0 && print == me.lastPrint && us-me.lastUS < uint32(repeatWindow/time.Microsecond)
+	repeat = payload > 1 && me.bits&stPrint != 0 && print == me.lastPrint && us-me.lastUS < uint32(repeatWindow/time.Microsecond)
 	me.lastPrint, me.lastUS, me.bits = print, us, me.bits|stPrint
 
 	// Health (H1, H3).

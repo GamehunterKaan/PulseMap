@@ -162,15 +162,16 @@ func (v *View) frames(ctx context.Context, w Window, most uint64) (want []uint64
 		if read++; read%blockLen == 0 && ctx.Err() != nil {
 			return false
 		}
-		if r.frame == 0 || r.frame > most {
+		frame := r.frameNo()
+		if frame == 0 || frame > most {
 			err = errIndexDamaged
 			return false
 		}
-		for r.frame>>6 >= uint64(len(want)) {
+		for frame>>6 >= uint64(len(want)) {
 			want = append(want, 0)
 		}
-		want[r.frame>>6] |= 1 << (r.frame & 63)
-		last = max(last, r.frame)
+		want[frame>>6] |= 1 << (frame & 63)
+		last = max(last, frame)
 		return true
 	})
 	if err != nil {

@@ -122,7 +122,7 @@ func TestChunksOverlapAndQueriesAreExact(t *testing.T) {
 }
 
 func TestRecordsRoundTrip(t *testing.T) {
-	recs := []record{{off: -5, frame: 1, size: 60, flow: 7 | fromB}, {off: 1 << 62, frame: 1 << 40, size: 1 << 31, flow: flowMask}}
+	recs := []record{{off: -5, word: 1, size: 60, flow: 7 | fromB}, {off: 1 << 62, word: 1<<48 | 0x12<<40 | 1<<40 - 1, size: 1 << 31, flow: flowMask}}
 	if got := decodeRecords(nil, encodeRecords(nil, recs)); len(got) != 2 || got[0] != recs[0] || got[1] != recs[1] {
 		t.Fatalf("round trip: %+v", got)
 	}
