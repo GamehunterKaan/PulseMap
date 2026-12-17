@@ -15,6 +15,11 @@ session the same afternoon.
 - **Draw one batched path per style, not one shape at a time.** Filling 1,500 strokes and 1,500
   dots one by one ran at 36 fps (worst frame 29 ms); the same scene as one stroke path and one
   outline path ran at 95 fps (worst frame 13 ms) on this machine (spike S2).
+- **The headless renderer is not bit-exact.** The same ops rendered twice, each in a new
+  `headless.Window` (as `harness.screenshot` does), differ by 3–5 of 255 per channel, and a few
+  pixels by up to 18, on the Intel UHD here. A render comparison stricter than that flakes:
+  `TestGraphEdgePiecesLookSame` failed 3 runs in 100 with "at most 8". `compare` (more than 24 counts)
+  absorbs it; a test that must be stricter counts pixels over a bound and allows a few.
 - **Two `clip.Path`s can't be open on the same `op.Ops` at once.** Calling `Begin` on a second
   path while the first is still recording panics with "cannot mix multi ops with single ones".
   Build one path, `End` it and paint it, then start the next.

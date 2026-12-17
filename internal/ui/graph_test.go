@@ -881,8 +881,20 @@ func TestGraphEdgePiecesLookSame(t *testing.T) {
 			whole := h.screenshot()
 			edgePiece = 128
 			h.frame()
-			if diff, bad := compare(h.screenshot(), whole); bad > 0 || diff > 8 {
-				t.Fatalf("%s, %v notches: %d pixels differ, by up to %d", pal.Name, notches, bad, diff)
+			// The headless renderer draws the same ops differently by 3–5 of 255, and a few pixels
+			// by up to 18 (at most 3 over 12 in 200 runs); a 1 px gap at each joint puts 20 or more
+			// pixels over 12.
+			pieces, over := h.screenshot(), 0
+			for i := 0; i < len(pieces.Pix); i += 4 {
+				for c := range 3 {
+					if d := int(pieces.Pix[i+c]) - int(whole.Pix[i+c]); d > 12 || d < -12 {
+						over++
+						break
+					}
+				}
+			}
+			if over > 10 {
+				t.Fatalf("%s, %v notches: %d pixels differ by more than 12", pal.Name, notches, over)
 			}
 		}
 	}
