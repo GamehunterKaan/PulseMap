@@ -1130,3 +1130,21 @@ finding stays exact (D108 stands for selections).
 *The price:* (1) a capped frame list per ARP finding and a change to export; (7) an ICMPv6 option
 parser, fuzzed; more memory at the caps.
 
+**D192. The finding kinds' names, and Graph rings (the product owner, 2026-12-17).**
+Round M3-A6. *Decision:* (1) The 46 kind names in 12 families proposed by track D
+(PulseMap-notes\M3-contract.md §3.1) are fixed: `scan` (port, sweep, ping, slow, odd-flags, udp),
+`conn` (syn-flood, half-open, failed, resets, repeated), `outlier` (fan-out, fan-in), `spike`
+(capture, protocol, endpoint, conversation, broadcast), `icmp-msg` (burst, unreachable, redirect,
+time-exceeded, router-adv), `beacon` (connection), `pattern` (long-lived, amplification,
+dns-volume, dhcp-servers, asymmetric), `header` (odd-address, ip-proto, fragments, ttl), `health`
+(resent, zero-window, dup-ack), `mac` (change, two-macs, gratuitous, sweep), `context`
+(table-full, gap, one-way, out-of-order, repeats), `watch`. Written `family.kind`; never renamed
+once released. (2) The Graph rings a finding's subject only; selecting the finding highlights
+everything its flows touch through the selection (D89).
+
+**D193. The update check's window parts (main session, 2026-12-17).**
+Track B (M4) builds the update check outside `internal/ui`: the opt-in state, the request and its
+answer, as a package with a small API. Track C adds the first-launch question and the notice in
+`internal/ui` (D190), after the Findings pane's first version. *The price:* the update check lands
+in two steps.
+
