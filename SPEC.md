@@ -439,7 +439,9 @@ dir       = "src" | "dst"
   search field (every word must match: a subnet such as 10.0.0.0/24 by the subject's addresses
   and a MAC finding's addresses, which may have no endpoint; any other word anywhere in the
   finding's words), a strength menu (any, medium and up, high), a
-  kind checklist of the kinds found (stays open while ticking), "In window" (a span meets the
+  kind checklist of the kinds found (stays open while ticking; a box before each kind, ticked
+  when it shows; the strength and sort menus tick the choice taken; boxes and ticks are drawn,
+  as the Go fonts have no ✓), "In window" (a span meets the
   window) and "Matching filter" (packets in the filter; context findings stay); the controls wrap
   in a narrow pane. The footer counts what shows ("5 of 7 findings · 1 context", "n more not
   kept", "updating…" during a rerun, D197(1)) and holds the sort menu: strength (context last,

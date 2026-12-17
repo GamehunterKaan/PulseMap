@@ -26,11 +26,57 @@ func (h *harness) rightClick(pt f32.Point) {
 	h.frame()
 }
 
+// titles are the entries as the tests name them: "✓ " before a ticked one (a choice taken, a
+// checklist item on), four spaces before one with its mark's room and no tick.
 func (m *contextMenu) titles() (out []string) {
 	for _, e := range m.entries {
-		out = append(out, e.title)
+		switch e.mark {
+		case markTick, markBoxOn:
+			out = append(out, "✓ "+e.title)
+		case markBlank, markBoxOff:
+			out = append(out, "    "+e.title)
+		default:
+			out = append(out, e.title)
+		}
 	}
 	return out
+}
+
+// checkMarks reads the open menu's marks off a headless render: a ticked one has the tick's ink
+// inside its box, an unticked one none, and a checklist box shows its frame either way (#28: the
+// tick once came out as the font's empty box).
+func checkMarks(t *testing.T, h *harness) {
+	t.Helper()
+	img := h.screenshot()
+	th := h.v.th
+	near := func(c color.RGBA, w color.NRGBA) bool {
+		d := func(a, b uint8) int { return max(int(a)-int(b), int(b)-int(a)) }
+		return d(c.R, w.R) < 48 && d(c.G, w.G) < 48 && d(c.B, w.B) < 48
+	}
+	for i, e := range h.v.menu.entries {
+		if e.mark == markNone {
+			continue
+		}
+		r := h.v.menu.markAt[i]
+		ink, frame := 0, 0
+		for y := r.Min.Y; y < r.Max.Y; y++ {
+			for x := r.Min.X; x < r.Max.X; x++ {
+				c := img.RGBAAt(x, y)
+				in := x > r.Min.X+1 && x < r.Max.X-2 && y > r.Min.Y+1 && y < r.Max.Y-2
+				if in && near(c, th.Text) {
+					ink++
+				}
+				if !in && near(c, th.TextMuted) {
+					frame++
+				}
+			}
+		}
+		ticked := e.mark == markTick || e.mark == markBoxOn
+		boxed := e.mark == markBoxOn || e.mark == markBoxOff
+		if ticked != (ink >= 4) || boxed != (frame >= 2*r.Dx()) {
+			t.Fatalf("%q (mark %d): %d tick pixels and %d frame pixels in %v", e.title, e.mark, ink, frame, r)
+		}
+	}
 }
 
 // chooseEntry runs the menu entry title as the keyboard would: ↓ to it, then Enter.

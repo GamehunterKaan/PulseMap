@@ -638,7 +638,7 @@ func (p *Findings) kinds() (kinds []engine.FindingKind, shown int) {
 func (p *Findings) strengthMenu() {
 	var entries []menuEntry
 	for g := engine.GradeLow; g <= engine.GradeHigh; g++ {
-		entries = append(entries, menuEntry{title: tick(p.s.choice.minGrade == g) + findingStrengths[g], enabled: true,
+		entries = append(entries, menuEntry{title: findingStrengths[g], mark: choiceMark(p.s.choice.minGrade == g), enabled: true,
 			run: func() { p.s.choice.minGrade = g; p.s.choice.gen++ }})
 	}
 	p.menu(p.strAt, entries)
@@ -658,7 +658,7 @@ func (p *Findings) kindsMenu() {
 		{title: "Show every kind", enabled: shown < len(kinds), run: again(func() { clear(p.s.choice.hidden) })},
 	}
 	for _, k := range kinds {
-		entries = append(entries, menuEntry{title: tick(!p.s.choice.hidden[k]) + detect.KindTitle(k), keys: fmt.Sprint(n[k]), enabled: true,
+		entries = append(entries, menuEntry{title: detect.KindTitle(k), mark: boxMark(!p.s.choice.hidden[k]), keys: fmt.Sprint(n[k]), enabled: true,
 			run: again(func() { p.s.choice.hidden[k] = !p.s.choice.hidden[k] })})
 	}
 	p.menu(p.kindsAt, entries)
@@ -667,17 +667,24 @@ func (p *Findings) kindsMenu() {
 func (p *Findings) sortMenu() {
 	var entries []menuEntry
 	for i, s := range findingSorts {
-		entries = append(entries, menuEntry{title: tick(p.sortBy == i) + "Sort by " + s, enabled: true, run: func() { p.sortBy = i }})
+		entries = append(entries, menuEntry{title: "Sort by " + s, mark: choiceMark(p.sortBy == i), enabled: true, run: func() { p.sortBy = i }})
 	}
 	p.menu(p.sortAt, entries)
 }
 
-// tick marks a menu entry that is on.
-func tick(on bool) string {
+// choiceMark ticks the one choice taken; boxMark is a checklist item's box, ticked when on.
+func choiceMark(on bool) menuMark {
 	if on {
-		return "✓ "
+		return markTick
 	}
-	return "    "
+	return markBlank
+}
+
+func boxMark(on bool) menuMark {
+	if on {
+		return markBoxOn
+	}
+	return markBoxOff
 }
 
 // footer says how many findings show, and holds the sort menu.

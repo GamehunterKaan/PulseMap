@@ -56,6 +56,11 @@ session the same afternoon.
   a frame (worst 21), with 1.6 ms of CPU: Gio rasterises the path again each frame. Drawn into an
   `image.RGBA` when they change and shown as one `paint.ImageOp`, the same frame is back to 5–6 ms
   while playing (`spikes/s28-lanes-frame`). For many small static shapes, draw an image.
+- **The Go fonts have no ✓ (U+2713), nor ⇞ ⌤ ⏎.** With `text.NoSystemFonts()` a missing rune draws
+  as the font's empty box, so a ticked checklist read as unticked boxes and the unticked entry as
+  blank (#28, auto-check 1's 05b). Draw marks as shapes; check a new symbol with
+  `sfnt.Parse(goregular.TTF)` and `GlyphIndex` (0: missing) before using it. The Go fonts' hyphen
+  is drawn wide, like an en dash: that is the font, not the text.
 
 ### Packet libraries
 - **`gopacket/pcap` loads `wpcap.dll` in `init()` and ignores the failure** (read in

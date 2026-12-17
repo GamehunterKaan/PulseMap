@@ -227,6 +227,7 @@ func walkFindings(t *testing.T, path string) {
 		t.Fatalf("%s hidden: %d shown, want %d", detect.KindTitle(most), len(p.shown), len(list)-counts[most])
 	}
 	checkRings(t, h, func(f *engine.Finding) bool { return f.Kind != most })
+	checkMarks(t, h)
 	shot("05b-kind-hidden")
 	h.press(key.NameEscape, 0)
 	h.clickPane(p.controlAt[1].Add(image.Pt(12, 12)))

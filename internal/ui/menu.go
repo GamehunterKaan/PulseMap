@@ -2,10 +2,12 @@ package ui
 
 import (
 	"image"
+	"image/color"
 	"io"
 	"net/netip"
 	"strings"
 
+	"gioui.org/f32"
 	"gioui.org/io/clipboard"
 	"gioui.org/io/event"
 	"gioui.org/io/key"
@@ -13,6 +15,7 @@ import (
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/op/clip"
+	"gioui.org/op/paint"
 	"gioui.org/unit"
 	"gioui.org/widget"
 	"gioui.org/widget/material"
@@ -74,13 +77,26 @@ type menuEntry struct {
 	title, keys string
 	run         func()
 	enabled     bool
+	mark        menuMark
 }
+
+// menuMark is what an entry shows before its title, drawn as shapes: the UI font has no tick.
+type menuMark uint8
+
+const (
+	markNone   menuMark = iota // no room kept
+	markBlank                  // room kept: a choice not taken
+	markTick                   // a tick: the choice taken
+	markBoxOff                 // an empty box: a checklist item off
+	markBoxOn                  // a ticked box: a checklist item on
+)
 
 type contextMenu struct {
 	open    bool
 	at      image.Point // where it was asked for, in the window
 	entries []menuEntry
-	sel     int // the entry ↑ ↓ choose; -1: none
+	sel     int               // the entry ↑ ↓ choose; -1: none
+	markAt  []image.Rectangle // each entry's mark, in the window, last frame (tests)
 	clicks  []widget.Clickable
 	focus   bool // take the keys on the next frame
 	keys    struct{}
@@ -283,7 +299,10 @@ func (m *contextMenu) Layout(gtx layout.Context, th *Theme) {
 	event.Op(gtx.Ops, &m.keys)  // the keys' target while it is open
 	area.Pop()
 	off := op.Offset(r.Min.Add(image.Pt(0, pad))).Push(gtx.Ops)
+	m.markAt = m.markAt[:0]
 	for i, e := range m.entries {
+		at := r.Min.Add(image.Pt(gtx.Dp(12), pad+i*rowH+(rowH-gtx.Dp(menuMarkDp))/2))
+		m.markAt = append(m.markAt, image.Rectangle{Min: at, Max: at.Add(image.Pt(gtx.Dp(menuMarkDp), gtx.Dp(menuMarkDp)))})
 		row := op.Offset(image.Pt(0, i*rowH)).Push(gtx.Ops)
 		rg := gtx
 		rg.Constraints = layout.Exact(image.Pt(w, rowH))
@@ -316,7 +335,14 @@ func (m *contextMenu) row(gtx layout.Context, th *Theme, i int, e menuEntry) {
 		if !e.enabled {
 			color = th.TextMuted
 		}
-		layout.Inset{Left: unit.Dp(12), Right: unit.Dp(12)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		left := unit.Dp(12)
+		if e.mark != markNone {
+			box := image.Rectangle{Min: image.Pt(gtx.Dp(12), (size.Y-gtx.Dp(menuMarkDp))/2)}
+			box.Max = box.Min.Add(image.Pt(gtx.Dp(menuMarkDp), gtx.Dp(menuMarkDp)))
+			drawMark(gtx, box, e.mark, color, th.TextMuted)
+			left += menuMarkDp + 8
+		}
+		layout.Inset{Left: left, Right: unit.Dp(12)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
 				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 					l := material.Label(th.M, unit.Sp(13), e.title)
@@ -340,6 +366,34 @@ func (m *contextMenu) row(gtx layout.Context, th *Theme, i int, e menuEntry) {
 		return
 	}
 	m.clicks[i].Layout(gtx, draw)
+}
+
+// menuMarkDp is a mark's box.
+const menuMarkDp = 12
+
+// drawMark draws m in box: a tick in c, or a box in muted with a tick in c when on.
+func drawMark(gtx layout.Context, box image.Rectangle, m menuMark, c, muted color.NRGBA) {
+	tick := func() {
+		w, x, y := float32(box.Dx()), float32(box.Min.X), float32(box.Min.Y)
+		var p clip.Path
+		p.Begin(gtx.Ops)
+		p.MoveTo(f32.Pt(x+0.18*w, y+0.52*w))
+		p.LineTo(f32.Pt(x+0.42*w, y+0.76*w))
+		p.LineTo(f32.Pt(x+0.84*w, y+0.26*w))
+		st := clip.Stroke{Path: p.End(), Width: max(float32(gtx.Dp(1.75)), 1.5)}.Op().Push(gtx.Ops)
+		paint.ColorOp{Color: c}.Add(gtx.Ops)
+		paint.PaintOp{}.Add(gtx.Ops)
+		st.Pop()
+	}
+	switch m {
+	case markTick:
+		tick()
+	case markBoxOff:
+		frame(gtx.Ops, box, max(gtx.Dp(1), 1), muted)
+	case markBoxOn:
+		frame(gtx.Ops, box, max(gtx.Dp(1), 1), muted)
+		tick()
+	}
 }
 
 // flushClipboard carries out what a menu entry asked of the clipboard, which needs a frame's
