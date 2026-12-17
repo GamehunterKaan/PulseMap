@@ -128,6 +128,11 @@ type FindingSet struct {
 	Findings  []Finding  // in detect's order
 	KindFlows []FlowBits // by kind: every flow of every finding of that kind, uncut; nil if none
 	Omitted   []uint32   // by kind: findings left out past the per-kind cap
+	// Unread is the kinds not looked for because their packets couldn't be read (a damaged index),
+	// sorted, distinct, none with findings here; UnreadErr says why, one line of at most 256
+	// bytes, set exactly when Unread is. A set with Unread is never kept in the index cache.
+	Unread    []FindingKind
+	UnreadErr string
 }
 
 // The bounds of a FindingSet (D25, D196).
@@ -158,11 +163,13 @@ const (
 type FindingsState struct {
 	Phase       FindingsPhase
 	Done, Total int64
-	Partial     bool     // the served list is of a partly read capture (indexing was cancelled)
-	Fresh       bool     // the served list is from the current run, not an earlier one
-	NotKept     bool     // the served list isn't in the index cache
-	Gen         uint64   // moves on every SetFindings, never on a phase change
-	Omitted     []uint32 // the served set's, by kind
+	Partial     bool          // the served list is of a partly read capture (indexing was cancelled)
+	Fresh       bool          // the served list is from the current run, not an earlier one
+	NotKept     bool          // the served list isn't in the index cache
+	Gen         uint64        // moves on every SetFindings, never on a phase change
+	Omitted     []uint32      // the served set's, by kind
+	Unread      []FindingKind // the served set's: kinds not looked for, the list is right for the rest
+	UnreadErr   string        // the served set's: why
 	Err         error
 }
 
@@ -253,6 +260,7 @@ func (c *Capture) SetFindings(s FindingSet) error {
 		st.state.Gen++
 		st.state.Phase, st.state.Fresh, st.state.Partial, st.state.Err = FindingsDone, true, partial, nil
 		st.state.Omitted, st.state.NotKept = s.Omitted, true
+		st.state.Unread, st.state.UnreadErr = s.Unread, s.UnreadErr
 	})
 	if c.entry != nil {
 		c.entry.saveFindings(x)
@@ -292,6 +300,19 @@ func checkFindings(s *FindingSet, eps, convs, flows int, frames int64, macEntrie
 	if len(s.KindFlows) > nk || len(s.Omitted) > nk {
 		return errors.New("engine: KindFlows or Omitted longer than the kind table")
 	}
+	unread := make([]bool, nk)
+	for i, k := range s.Unread {
+		if !k.valid() || (i > 0 && k <= s.Unread[i-1]) {
+			return errors.New("engine: Unread not sorted, distinct, known kinds")
+		}
+		if (int(k) < len(s.KindFlows) && s.KindFlows[k] != nil) || (int(k) < len(s.Omitted) && s.Omitted[k] != 0) {
+			return fmt.Errorf("engine: Unread kind %s has findings", k)
+		}
+		unread[k] = true
+	}
+	if (len(s.Unread) == 0) != (s.UnreadErr == "") || len(s.UnreadErr) > 256 || strings.ContainsAny(s.UnreadErr, "\r\n") {
+		return errors.New("engine: UnreadErr must be one line of at most 256 bytes, set exactly when Unread is")
+	}
 	for k, b := range s.KindFlows {
 		if b == nil {
 			continue
@@ -313,6 +334,9 @@ func checkFindings(s *FindingSet, eps, convs, flows int, frames int64, macEntrie
 		f := &s.Findings[i]
 		if !f.Kind.valid() {
 			return badFinding(i, "no such kind %d", f.Kind)
+		}
+		if unread[f.Kind] {
+			return badFinding(i, "%s is in Unread", f.Kind)
 		}
 		if perKind[f.Kind]++; perKind[f.Kind] > maxFindingsPerKind {
 			return badFinding(i, "more than %d findings of %s", maxFindingsPerKind, f.Kind)

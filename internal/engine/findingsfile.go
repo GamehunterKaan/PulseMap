@@ -217,7 +217,7 @@ func (e *entry) saveFindings(x *index) {
 	st.mu.Lock()
 	s, set, gen := st.set, st.setAt, st.state.Gen
 	st.mu.Unlock()
-	if !set || x.closed.Load() {
+	if !set || x.closed.Load() || len(s.Unread) > 0 { // a set with Unread is of a damaged index
 		return
 	}
 	saved := e.onDisk && e.diskKey == s.Key

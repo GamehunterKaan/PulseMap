@@ -262,3 +262,30 @@ func FuzzDecodeFindings(f *testing.F) {
 		checkFindings(&s, 10, 10, 70, 10, 2, 2)
 	})
 }
+
+// TestFindingsUnread: a set with kinds left unread is served with them, and never kept.
+func TestFindingsUnread(t *testing.T) {
+	_, _, c := findingsEntry(t)
+	defer c.Close()
+	s := richSet(t, len(c.Flows()), 1)
+	has := map[FindingKind]bool{}
+	for _, f := range s.Findings {
+		has[f.Kind] = true
+	}
+	for k := FindingKind(1); int(k) < len(kindNames); k++ {
+		if !has[k] && s.KindFlows[k] == nil && s.Omitted[k] == 0 {
+			s.Unread = append(s.Unread, k)
+		}
+	}
+	s.UnreadErr = "reading packets: a damaged block"
+	if err := c.SetFindings(s); err != nil {
+		t.Fatal(err)
+	}
+	_, _, st := c.Findings()
+	if st.Phase != FindingsDone || !st.NotKept || !reflect.DeepEqual(st.Unread, s.Unread) || st.UnreadErr != s.UnreadErr {
+		t.Errorf("state %+v", st)
+	}
+	if _, err := os.Stat(filepath.Join(c.entry.final, findingsFn)); !os.IsNotExist(err) {
+		t.Errorf("a set with Unread was kept: %v", err)
+	}
+}
