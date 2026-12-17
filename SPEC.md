@@ -510,7 +510,14 @@ dir       = "src" | "dst"
   strength medium, scrolled to with its name selected; at 32 rules it is off and says "At most 32
   rules: delete one to add another." "Save filter as watch rule" (a command, available while a
   filter that can be a rule is in effect and under 32 rules) adds the filter in effect the same
-  way and brings the pane.
+  way and brings the pane. From the keyboard (D42, D43): Tab and Shift+Tab go through every
+  control in order (Reset all, each kind's box and Thresholds, each open threshold's field and
+  Reset, each rule's name, strength, packets, filter and Delete, Add rule), round the end and
+  scrolled into view, drawn or not; with none of them focused the pane takes Tab while it is the
+  focused pane. Space or Enter presses a box or button; while a control has the keyboard the
+  window's plain-key shortcuts pause as for a field. A button with the keyboard has a 2 dp ring,
+  a field a 2 dp border, in the focus colour. A button that goes when pressed hands the keyboard
+  on: Reset to its field, Reset all to the first box, Delete to Add rule.
 - **Small panes** (#36, #39): no text overlaps another or is cut mid-word; a text that has no
   room shortens with "…" or is left out. Lanes' names take at most what leaves a few bars beside
   them and "Scale:" gives way before the chips; the Flows table's headers and cells shorten to

@@ -1577,7 +1577,9 @@ show when changed; "Reset all to defaults" clears every override but the watch r
 Narrower than 460 dp a threshold takes two lines. (5) The pane scrolls by whole rows, so no text
 is cut by its edge. (6) A press on a pane's own field gives it the caret; any other press in a
 pane takes the caret out of every field (before, every press in a pane cleared it, so a click
-couldn't put it in the Findings search field). An empty filter is a rule not yet written, no
+couldn't put it in the Findings search field). (8) The keyboard (D42, D43, the main session): the
+pane keeps its own Tab order, as Gio moves focus on Tab only in a real window and only among
+what was drawn that frame, and this pane draws whole rows only. An empty filter is a rule not yet written, no
 fault; a new rule is "Rule n", the least n free. (7) The watch rules sit under the
 Watch rule kind, in the order kept; a broken rule is kept and saved (T4) and says it is left
 out; new rules, from "Add rule" or "Save filter as watch rule", are named "Rule n", strength

@@ -195,7 +195,8 @@ func (s *Settings) ruleRow(gtx layout.Context, th *Theme, r *ruleSetting, wide b
 	}
 	if x+gw <= w-pad {
 		toolButton(gtx, th, &r.gradeBtn, grade, x, y+gtx.Dp(3))
-		r.gradeAt = image.Rect(x, y+gtx.Dp(3), x+gw, y+gtx.Dp(27)).Add(s.origin)
+		r.gradeAt = image.Rect(x, y+gtx.Dp(3), x+toolButtonWidth(gtx, th, grade), y+gtx.Dp(27)).Add(s.origin)
+		s.drawn[&r.gradeBtn] = r.gradeAt
 		at := s.origin.Add(image.Pt(x+gtx.Dp(8), y+gtx.Dp(7)))
 		logText(grade, grade, image.Rectangle{Min: at, Max: at.Add(image.Pt(toolButtonWidth(gtx, th, grade)-gtx.Dp(28), gtx.Dp(16)))}, image.Rectangle{Min: at.Sub(image.Pt(gtx.Dp(8), 0)), Max: at.Add(image.Pt(gw-gtx.Dp(8), gtx.Dp(16)))})
 	}
@@ -238,7 +239,7 @@ func (s *Settings) field(gtx layout.Context, th *Theme, ed *widget.Editor, hint 
 	case err != nil:
 		border, bw = th.Playhead, gtx.Dp(2)
 	case gtx.Focused(ed):
-		border = th.NodeStroke
+		border, bw = th.NodeStroke, gtx.Dp(2) // the focus ring
 	}
 	frame(gtx.Ops, box, bw, border)
 	e := material.Editor(th.M, ed, hint)

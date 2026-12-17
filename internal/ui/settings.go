@@ -30,7 +30,7 @@ import (
 
 func init() {
 	registerPane(PaneSettings, func(v *View) pane {
-		s := &Settings{v: v}
+		s := &Settings{v: v, revealRow: -1}
 		for _, d := range detect.Detectors() {
 			k := &kindSetting{d: d}
 			for _, t := range d.Thresholds {
@@ -60,6 +60,17 @@ type Settings struct {
 	// A rule just added: scrolled into view next frame, and its name given the caret.
 	reveal    *ruleSetting
 	focusName bool
+	// The keyboard (D43): the control Tab moved to, given focus once drawn, and its row, scrolled
+	// into view; and where each button was drawn this frame, for the focus ring.
+	focusTo   event.Tag
+	revealRow int
+	drawn     map[event.Tag]image.Rectangle
+}
+
+// focusItem is a control Tab reaches, and the row it is on.
+type focusItem struct {
+	tag event.Tag
+	row int
 }
 
 // kindSetting is one detector's row: its box, and its thresholds shown when open.
@@ -103,16 +114,26 @@ func (s *Settings) commands() []command { return nil }
 func (s *Settings) reset()              {}
 func (s *Settings) stop()               {}
 
-// typing reports whether one of the pane's fields has the caret.
+// typing reports whether one of the pane's controls has the keyboard: a field's caret, or a
+// button reached by Tab, which Space and Enter press instead of the window's shortcuts (D43).
 func (s *Settings) typing(gtx layout.Context) bool {
+	if gtx.Focused(&s.resetAll) || gtx.Focused(&s.addRule) {
+		return true
+	}
 	for _, k := range s.kinds {
+		if gtx.Focused(&k.box) || gtx.Focused(&k.fold) {
+			return true
+		}
 		for _, vs := range k.vals {
-			if gtx.Focused(&vs.ed) {
+			if gtx.Focused(&vs.ed) || gtx.Focused(&vs.reset) {
 				return true
 			}
 		}
 	}
 	for _, r := range s.rules {
+		if gtx.Focused(&r.gradeBtn) || gtx.Focused(&r.del) {
+			return true
+		}
 		for _, ed := range r.editors() {
 			if gtx.Focused(ed) {
 				return true
@@ -230,9 +251,13 @@ func (s *Settings) layout(gtx layout.Context, th *Theme) {
 		return
 	}
 	changed := false
+	// A button that goes once pressed hands the keyboard on, so Tab goes on from there.
 	if s.resetAll.Clicked(gtx) {
 		s.load(detect.Config{Watch: s.v.prefs.settings.Findings.Watch})
 		changed = true
+		if gtx.Focused(&s.resetAll) {
+			s.focusTo = &s.kinds[0].box
+		}
 	}
 	for _, k := range s.kinds {
 		if k.box.Clicked(gtx) {
@@ -245,6 +270,9 @@ func (s *Settings) layout(gtx layout.Context, th *Theme) {
 			if vs.reset.Clicked(gtx) {
 				vs.ed.SetText(numberText(vs.t.Default, vs.t.Integer))
 				changed = true
+				if gtx.Focused(&vs.reset) {
+					s.focusTo = &vs.ed
+				}
 			}
 			for {
 				ev, ok := vs.ed.Update(gtx)
@@ -262,6 +290,9 @@ func (s *Settings) layout(gtx layout.Context, th *Theme) {
 		c, del := s.ruleEvents(gtx, s.rules[i])
 		changed = changed || c
 		if del {
+			if gtx.Focused(&s.rules[i].del) {
+				s.focusTo, s.revealRow = &s.addRule, 1<<30 // scrolled to as the last row
+			}
 			s.rules = slices.Delete(s.rules, i, i+1)
 			i--
 		}
@@ -277,8 +308,14 @@ func (s *Settings) layout(gtx layout.Context, th *Theme) {
 	type row struct {
 		h    int
 		draw func(gtx layout.Context)
+		tags []event.Tag // the controls on it, in Tab order
 	}
-	rows := []row{{gtx.Dp(settingsIntroH), func(gtx layout.Context) { s.intro(gtx, th) }}}
+	cfg := s.v.prefs.settings.Findings.Config
+	var introTags []event.Tag
+	if len(cfg.Off) > 0 || len(cfg.Thresholds) > 0 {
+		introTags = []event.Tag{&s.resetAll}
+	}
+	rows := []row{{gtx.Dp(settingsIntroH), func(gtx layout.Context) { s.intro(gtx, th) }, introTags}}
 	bw := gtx.Dp(tableBarW)
 	two := size.X-bw < gtx.Dp(settingsWideDp)
 	valueH := gtx.Dp(settingsValueH)
@@ -299,25 +336,38 @@ func (s *Settings) layout(gtx layout.Context, th *Theme) {
 	revealAt := -1
 	// The rules: under the watch kind, whose family is titled "Watch rules".
 	addRules := func() {
-		rows = append(rows, row{gtx.Dp(settingsNoteH), func(gtx layout.Context) { s.watchNote(gtx, th) }})
+		rows = append(rows, row{gtx.Dp(settingsNoteH), func(gtx layout.Context) { s.watchNote(gtx, th) }, nil})
 		for _, r := range s.rules {
 			if r == s.reveal {
 				revealAt = len(rows)
 			}
-			rows = append(rows, row{ruleH(gtx, wide), func(gtx layout.Context) { s.ruleRow(gtx, th, r, wide) }})
+			rows = append(rows, row{ruleH(gtx, wide), func(gtx layout.Context) { s.ruleRow(gtx, th, r, wide) },
+				[]event.Tag{&r.name, &r.gradeBtn, &r.least, &r.filter, &r.del}})
 		}
-		rows = append(rows, row{gtx.Dp(settingsAddH), func(gtx layout.Context) { s.addRow(gtx, th) }})
+		var addTags []event.Tag
+		if len(s.rules) < watchMost {
+			addTags = []event.Tag{&s.addRule}
+		}
+		rows = append(rows, row{gtx.Dp(settingsAddH), func(gtx layout.Context) { s.addRow(gtx, th) }, addTags})
 	}
 	fam := ""
 	for _, k := range s.kinds {
 		if f := family(k.d.Name); f != fam {
 			fam = f
-			rows = append(rows, row{gtx.Dp(settingsHeadH), func(gtx layout.Context) { s.heading(gtx, th, detect.FamilyTitle(f)) }})
+			rows = append(rows, row{gtx.Dp(settingsHeadH), func(gtx layout.Context) { s.heading(gtx, th, detect.FamilyTitle(f)) }, nil})
 		}
-		rows = append(rows, row{gtx.Dp(settingsKindH), func(gtx layout.Context) { s.kindRow(gtx, th, k) }})
+		kt := []event.Tag{&k.box}
+		if len(k.vals) > 0 {
+			kt = append(kt, &k.fold)
+		}
+		rows = append(rows, row{gtx.Dp(settingsKindH), func(gtx layout.Context) { s.kindRow(gtx, th, k) }, kt})
 		if k.open {
 			for _, vs := range k.vals {
-				rows = append(rows, row{valueH, func(gtx layout.Context) { s.valueRow(gtx, th, vs, two) }})
+				vt := []event.Tag{&vs.ed}
+				if v, note := vs.value(); v != vs.t.Default || note != "" {
+					vt = append(vt, &vs.reset)
+				}
+				rows = append(rows, row{valueH, func(gtx layout.Context) { s.valueRow(gtx, th, vs, two) }, vt})
 			}
 		}
 		if k.d.Name == watchKind {
@@ -331,6 +381,77 @@ func (s *Settings) layout(gtx layout.Context, th *Theme) {
 		rest += rows[last].h
 	}
 	s.scrollEvents(gtx, size, len(rows), last)
+
+	// Tab and Shift+Tab go through every control in row order, drawn or not, around the end;
+	// the pane scrolls to the one reached (D43). With none of its controls focused, the pane
+	// takes Tab while it is the focused pane and the filter field hasn't the caret.
+	var items []focusItem
+	for i, r := range rows {
+		for _, t := range r.tags {
+			items = append(items, focusItem{t, i})
+		}
+	}
+	cur := -1
+	for i, it := range items {
+		if gtx.Focused(it.tag) {
+			cur = i
+		}
+	}
+	step := func(from int, e key.Event) {
+		if e.State != key.Press || len(items) == 0 {
+			return
+		}
+		to := from + 1
+		if e.Modifiers.Contain(key.ModShift) {
+			to = from - 1
+			if from < 0 {
+				to = len(items) - 1
+			}
+		}
+		to = (to + len(items)) % len(items)
+		s.focusTo, s.revealRow = items[to].tag, items[to].row
+	}
+	for i, it := range items {
+		for {
+			ev, ok := gtx.Event(key.Filter{Focus: it.tag, Name: key.NameTab, Optional: key.ModShift})
+			if !ok {
+				break
+			}
+			if e, ok := ev.(key.Event); ok {
+				step(i, e)
+			}
+		}
+	}
+	if cur < 0 && s.v.hasFocus(PaneSettings) && !s.v.filterBar.typing(gtx) {
+		for {
+			ev, ok := gtx.Event(key.Filter{Name: key.NameTab, Optional: key.ModShift})
+			if !ok {
+				break
+			}
+			if e, ok := ev.(key.Event); ok {
+				step(-1, e)
+			}
+		}
+	}
+	if s.revealRow == 1<<30 {
+		s.revealRow = len(rows) - 1
+	}
+	if r := s.revealRow; r >= 0 && r < len(rows) { // the row reached, in view
+		if r < s.first {
+			s.first = r
+		}
+		for s.first < r {
+			h := 0
+			for _, x := range rows[s.first : r+1] {
+				h += x.h
+			}
+			if h <= size.Y {
+				break
+			}
+			s.first++
+		}
+	}
+	s.revealRow = -1
 	if revealAt >= 0 { // a rule just added: in view, and the rows after it as far as they fit
 		s.first = min(revealAt, last)
 		s.reveal = nil
@@ -342,6 +463,7 @@ func (s *Settings) layout(gtx layout.Context, th *Theme) {
 	event.Op(gtx.Ops, s)
 	area.Pop()
 	view := clip.Rect(image.Rect(0, 0, size.X-bw, size.Y)).Push(gtx.Ops)
+	s.drawn = map[event.Tag]image.Rectangle{}
 	y, shown := 0, 0
 	g := gtx
 	for _, r := range rows[s.first:] {
@@ -356,7 +478,18 @@ func (s *Settings) layout(gtx layout.Context, th *Theme) {
 		y += r.h
 		shown++
 	}
+	// The focus ring: round the button that has the keyboard (D43); a field shows it by its
+	// border.
+	for t, r := range s.drawn {
+		if gtx.Focused(t) {
+			frame(gtx.Ops, r, gtx.Dp(2), th.NodeStroke)
+		}
+	}
 	view.Pop()
+	if s.focusTo != nil { // drawn now: it can take the focus
+		gtx.Execute(key.FocusCmd{Tag: s.focusTo})
+		s.focusTo = nil
+	}
 	if s.focusName && len(s.rules) > 0 { // after the drawing: the field is known to the router
 		gtx.Execute(key.FocusCmd{Tag: &s.rules[len(s.rules)-1].name})
 		s.focusName = false
@@ -440,6 +573,7 @@ func (s *Settings) kindRow(gtx layout.Context, th *Theme, k *kindSetting) {
 			right -= fw
 			toolButton(gtx, th, &k.fold, word, right, (h-gtx.Dp(24))/2)
 			k.foldAt = image.Rect(right, (h-gtx.Dp(24))/2, right+fw, (h+gtx.Dp(24))/2).Add(s.origin)
+			s.drawn[&k.fold] = k.foldAt
 			at := s.origin.Add(image.Pt(right+gtx.Dp(8), (h-gtx.Dp(24))/2+gtx.Dp(4)))
 			logText(word, word, image.Rectangle{Min: at, Max: at.Add(image.Pt(fw-gtx.Dp(28), gtx.Dp(16)))}, image.Rectangle{Min: at.Sub(image.Pt(gtx.Dp(8), 0)), Max: at.Add(image.Pt(fw-gtx.Dp(8), gtx.Dp(16)))})
 			right -= gtx.Dp(8)
@@ -448,6 +582,7 @@ func (s *Settings) kindRow(gtx layout.Context, th *Theme, k *kindSetting) {
 	// The box and the words are one click target.
 	g := gtx
 	g.Constraints = layout.Exact(image.Pt(max(right, 0), h))
+	s.drawn[&k.box] = image.Rect(pad/2, gtx.Dp(1), right, h-gtx.Dp(1)).Add(s.origin)
 	k.box.Layout(g, func(gtx layout.Context) layout.Dimensions {
 		if k.box.Hovered() {
 			fillRect(gtx.Ops, image.Rectangle{Max: gtx.Constraints.Max}, withAlpha(th.Divider, 0x80))
@@ -500,7 +635,7 @@ func (s *Settings) valueRow(gtx layout.Context, th *Theme, vs *valueSetting, two
 	case vs.note != "":
 		border, bw = th.Playhead, gtx.Dp(2)
 	case gtx.Focused(&vs.ed):
-		border = th.NodeStroke
+		border, bw = th.NodeStroke, gtx.Dp(2) // the focus ring
 	}
 	frame(gtx.Ops, field, bw, border)
 	e := material.Editor(th.M, &vs.ed, "")
@@ -561,10 +696,13 @@ func (s *Settings) text(gtx layout.Context, th *Theme, str string, x, y, w int, 
 	return sz
 }
 
-// button is plainButton in a row, its words recorded.
+// button is plainButton in a row, its words recorded, its place kept for the focus ring.
 func (s *Settings) button(gtx layout.Context, th *Theme, c *widget.Clickable, str string, x, y int, enabled bool) image.Point {
 	sz := plainButton(gtx, th, c, str, x, y, enabled)
 	at := s.origin.Add(image.Pt(x, y))
+	if enabled {
+		s.drawn[c] = image.Rectangle{Min: at, Max: at.Add(sz)}
+	}
 	logText(str, str, image.Rect(at.X+gtx.Dp(8), at.Y+gtx.Dp(4), at.X+sz.X-gtx.Dp(8), at.Y+sz.Y-gtx.Dp(4)), image.Rectangle{Min: at, Max: at.Add(sz)})
 	return sz
 }

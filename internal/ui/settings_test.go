@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"gioui.org/f32"
+	"gioui.org/io/event"
 	"gioui.org/io/key"
 	"gioui.org/widget"
 
@@ -367,4 +368,75 @@ func TestPaneFieldsCaret(t *testing.T) {
 		t.Fatal("a press in the Graph left the caret in the threshold")
 	}
 	spacePlays("after the Graph")
+}
+
+// The settings from the keyboard (D42, D43): Tab reaches the first kind's box, Space turns it off
+// and on without playing; Tab reaches Thresholds and Enter opens them; Tab reaches a field to type
+// in, then its Reset, and Enter resets it, handing the keyboard back to the field as the button
+// goes; Shift+Tab goes back; Shift+Tab from the first control
+// goes round to "Add rule", scrolled into view. The focus ring on Thresholds, in both themes.
+func TestSettingsKeyboard(t *testing.T) {
+	for _, pal := range []Palette{DarkPalette, LightPalette} {
+		t.Run(pal.Name, func(t *testing.T) {
+			h := newHarness(t, pal, "../../testdata/small.pcap", image.Pt(1280, 800), 0.5)
+			v := h.v
+			v.dock = newDock()
+			v.dock.Show(PaneSettings)
+			v.focus = PaneSettings
+			h.frame()
+			h.frame()
+			p := v.panes[PaneSettings].(*Settings)
+			k := p.kinds[0]
+			saved := func() detect.Config { return v.prefs.settings.Findings.Config }
+			has := func(tag event.Tag, what string) {
+				t.Helper()
+				if !h.focusCtx().Focused(tag) {
+					t.Fatalf("%s hasn't the keyboard", what)
+				}
+			}
+
+			h.press(key.NameTab, 0)
+			has(&k.box, "the first kind's box")
+			h.press(key.NameSpace, 0)
+			if k.on || v.playing || !slices.Contains(saved().Off, k.d.Name) {
+				t.Fatalf("Space on the box: on %v, playing %v, off %v", k.on, v.playing, saved().Off)
+			}
+			h.press(key.NameSpace, 0)
+			if !k.on {
+				t.Fatal("Space again didn't turn it on")
+			}
+			h.press(key.NameTab, 0)
+			has(&k.fold, "Thresholds")
+			h.press(key.NameReturn, 0)
+			if !k.open {
+				t.Fatal("Enter didn't open the thresholds")
+			}
+			checkRender(t, "settings_keyboard", pal, h.screenshot())
+			vs := k.vals[0]
+			h.press(key.NameTab, 0)
+			has(&vs.ed, "the first threshold")
+			h.r.Queue(key.EditEvent{Range: key.Range{Start: 0, End: vs.ed.Len()}, Text: "40"})
+			h.frame()
+			h.frame()
+			if saved().Thresholds[k.d.Name][vs.t.Key] != 40 {
+				t.Fatalf("typed 40: %v", saved().Thresholds)
+			}
+			h.press(key.NameTab, 0)
+			has(&vs.reset, "Reset")
+			h.press(key.NameReturn, 0)
+			if len(saved().Thresholds) != 0 || vs.ed.Text() != numberText(vs.t.Default, vs.t.Integer) {
+				t.Fatalf("Enter on Reset left %v, the field %q", saved().Thresholds, vs.ed.Text())
+			}
+			has(&vs.ed, "the threshold, handed on by Reset as it goes")
+			h.press(key.NameTab, key.ModShift)
+			has(&k.fold, "Thresholds, by Shift+Tab")
+			for range 2 { // the box, then round the end: Reset all is off with nothing changed
+				h.press(key.NameTab, key.ModShift)
+			}
+			has(&p.addRule, `"Add rule", round the end`)
+			if p.addAt.Empty() {
+				t.Fatal(`"Add rule" has the keyboard but wasn't scrolled into view`)
+			}
+		})
+	}
 }
