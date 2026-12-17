@@ -211,6 +211,12 @@ Venue in bold is where the test *must* pass; others are optional confirmations.
 | By hand: the Flows pane on net-large while it indexes and after: scroll with the wheel, the thumb and PageDown held; sort by each column; select by click, Ctrl, Shift and keys; Ctrl+C into a spreadsheet; apply a filter and narrow the window | D89(6), D110 | **HW** |
 | By hand: select in the Graph by clicking nodes, edges and subnet names, with and without Ctrl, and see both highlight strengths in both themes; select in Flows and see the Graph light the flows' endpoints and edges | P5, D89(3) | **HW** |
 
+### M2 close: rows the audit found missing
+
+| Test | Proves | Venue |
+|---|---|---|
+| By hand: D147's export changes on `keys.pcapng`: the secrets warning, the notice staying until a key or click, "Export without decryption secrets…", refusal while another program writes the capture | D147 | **HW** |
+
 ### M3: Findings (D148, D149)
 
 Each track adds its detailed rows when it lands a feature. The rows below are the milestone's

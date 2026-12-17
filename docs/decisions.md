@@ -1148,3 +1148,31 @@ answer, as a package with a small API. Track C adds the first-launch question an
 `internal/ui` (D190), after the Findings pane's first version. *The price:* the update check lands
 in two steps.
 
+**D194. Frame budgets are checked in a real window (main session, 2026-12-17).**
+From #22 and #23: headless frame timings include the image readback and vary up to 2× between
+runs on the Intel UHD, so they are a relative measure, used to compare changes. D44's 16.7 ms
+budget is checked in a real window in front, by frame interval (#23: net-large 154–162 fps,
+net-medium 165 fps on a 165 Hz display, 272548d). The M2 Graph row that fails headless (C22,
+"Fail, improved") is accepted on that basis. Frame timings use the high-resolution counter and log
+the GPU adapter and power source (docs/lessons.md). *The price:* the budget check needs a window in
+front, which a background session can't get (one click by the product owner).
+
+**D195. M2 is done (2026-12-17).** Every acceptance box in #13 holds. *What M2 covered:* the
+Matrix, Lanes, Flows and Details panes, each usable from the keyboard, in both themes (#16); one
+selection shared by every pane (D89); the filter bar applied off the frame (#10, D90, D135);
+export and "Open in Wireshark" (D122, D130–D134, D147); `--at` and `--filter`; Timeline zoom
+(D125); subnet folding in the Graph, zooming into what is on screen, opening by hand, IPv6 byte by
+byte (#7, D140, D142–D145); right-click menus everywhere and "Exclude from filter" (#19, D141,
+D136–D138); pulses finishing their trip at the end (#21, D146); the untrusted-input review (#18,
+13 findings fixed and verified; #20). *Where it was checked:* LOCAL and CI on every push (the
+gate; CI green on dda50a9 and later); the product owner's hand checks for every pane, the filter,
+export, Wireshark, folding, menus, pulses and the export changes (test-results rows, 2026-12-16 and
+17); a real window's frame rate (#23, D194). *Reviews:* the untrusted-input review (#18, all fixed,
+verified by the advisor); the provisional decisions (round M2-10, D147: 24 confirmed, 4 changes
+built in #24); the test-plan audit (PulseMap-notes\M2-test-plan-audit.md: 98 rows, 96 passed, 7
+of them with a caveat; C22 accepted by D194; C30 recorded at close by reference). *Caveats kept:*
+a few hand checks ran on net-medium where the row says net-large (B34, C19, C42), and the "while
+it indexes" parts of B41 and C42 rest on tests, since indexing net-large takes about a second.
+*Left out, with where it went:* #31 (a test that can skip in CI) → M3; #6 (drawing past 500
+endpoints) → M4.
+
