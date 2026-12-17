@@ -52,6 +52,14 @@ if ($Scope -eq 'all' -and (Test-Path cmd/pulsemap)) {
     }
 }
 
+# D19, D199: the update check is the only network call, so internal/update is the only package,
+# ours or a dependency's, that may import net/http.
+Invoke-Step 'net/http only in internal/update (D199)' {
+    $bad = go list -deps -f '{{if not .Standard}}{{.ImportPath}}: {{join .Imports " "}}{{end}}' @pkgs |
+        Where-Object { $_ -match '(^| )net/http( |$)' -and $_ -notlike 'github.com/GamehunterKaan/PulseMap/internal/update:*' }
+    if ($bad) { $bad | Write-Host; throw 'gate: a package other than internal/update imports net/http' }
+}
+
 if ($Scope -eq 'all') {
     foreach ($arch in 'amd64', 'arm64') {
         Invoke-Step "build windows/$arch" { $env:GOOS = 'windows'; $env:GOARCH = $arch; go build ./... }

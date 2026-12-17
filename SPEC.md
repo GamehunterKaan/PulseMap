@@ -625,8 +625,8 @@ mentions (closed or open) opens at its default place.
 - **Releases** (D10, D161): GitHub Releases, built by `.github/workflows/release.yml` on a `v*`
   tag: the gate, then `scripts/package.ps1` zips `pulsemap.exe`, `LICENSE` and `README.md` for
   amd64 and arm64 as `PulseMap-<version>-windows-<arch>.zip`, windowed (`-H=windowsgui`, D197(3)),
-  the version stamped into the exe (`-X main.version`, logged at launch), with `SHA256SUMS.txt`, into a draft release the product
-  owner publishes; a tag with a `-` (`v1.0.0-rc.1`) makes a prerelease. Run by hand, the workflow
+  the version stamped into the exe (`-X main.version`, logged at launch), with `SHA256SUMS.txt`,
+  into a draft release the product owner publishes; a tag with a `-` (`v1.0.0-rc.1`) makes a prerelease. Run by hand, the workflow
   is a dry run that keeps the zips as the run's artifact and publishes nothing. MSI; winget;
   `go install`. Unsigned until code signing is decided (Q-3).
 - **Logs and crashes** (D18, D160): rotated logs (§9). At launch the app starts a second copy of
@@ -637,8 +637,18 @@ mentions (closed or open) opens at its default place.
   github.com/GamehunterKaan/PulseMap. A clean exit, or the app being killed, ends the monitor
   silently. A monitor that can't start is logged and the app runs on without it. A build with
   `-tags crashtest` panics 5 s after it starts, for the hand check; releases never have the tag.
-- **Updates** (D19): asked once at first launch, off unless the user agrees; at most one GitHub
-  Releases check a day; it only shows a notice with a link, never downloads.
+- **Updates** (D19, D199, D162): asked once at first launch, off unless the user agrees; at most
+  one GitHub Releases check a day; it only shows a notice with a link, never downloads. `internal/update`'s
+  `Check` asks `api.github.com/repos/GamehunterKaan/PulseMap/releases/latest` (the latest
+  published release, never a draft or prerelease) only when the check is on, the build is a
+  release (not `dev` or `0.0.0-dev.<sha>`), and 24 hours have passed since the last attempt or
+  that attempt is in the future; it stamps the attempt first, sends only `User-Agent: PulseMap`,
+  refuses redirects off `api.github.com`, waits at most 10 s, reads at most 1 MB and only
+  `tag_name`, which must be `v` and three numbers; it keeps the tag seen in `update.json` and
+  answers from it until the next attempt, and builds the release's link itself. A failure (no
+  release yet is a 404, a rate limit a 403 or 429) is returned for the log and never shown. A
+  release is offered only if newer: 1.0.0 to a 1.0.0-rc.1 build, never an equal or older one. The
+  gate fails if any package but `internal/update` imports `net/http`.
 - **Uninstall:** the MSI removes the program; settings stay.
 
 ## 12. Platforms and build (D5)

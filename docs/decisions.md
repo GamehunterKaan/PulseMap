@@ -1110,6 +1110,26 @@ arm64, not only cross-built, without `-race`, which Go lacks on windows/arm64. *
 product owner's, beyond the tag itself. *The price:* a tag doesn't publish by itself; a third CI
 job per push. The MSI and winget join the workflow later.
 
+**D162. How the update check works (track B, 2026-12-17).**
+Provisional (advisor), on D199's outline. *Decision:* (1) `update.json` is versioned, written by a
+temporary file and a rename under a process-wide lock; missing, damaged or of another version, it
+reads as never asked and off. (2) `Load(dir) State` reads; `SetChoice(dir, on)` records the
+answer; `Check(ctx, dir, version) (Release, bool, error)` is the only network call and decides
+consent, the daily limit and the request together, so no caller can skip them: off, a development
+build or a version that doesn't parse never asks; otherwise a request goes out when the last
+attempt is 24 hours old or in the future (a wrong clock must not silence it for good). The attempt
+is stamped before the request; the tag seen is stored after it, on the file as it is then, so a
+choice made meanwhile stands. (3) The request: `GET` the latest release, headers `User-Agent:
+PulseMap` and `Accept: application/vnd.github+json` only, 10 s, 1 MB, redirects only within
+`https://api.github.com`; `tag_name` must be `v?` and three numbers of up to nine digits, and the
+link is `https://github.com/GamehunterKaan/PulseMap/releases/tag/<tag>`. Facts checked in
+GitHub's REST docs on 2026-12-17: `/releases/latest` is "the most recent non-prerelease,
+non-draft release" and answers 404 otherwise; a User-Agent is required; 60 unauthenticated
+requests an hour per address, then 403 or 429. (4) A build `1.0.0-rc.1` is offered `1.0.0`;
+equal or older is never offered. (5) The gate fails if any non-standard package other than
+`internal/update` imports `net/http`. *The price:* two instances starting together may both ask
+once; the caller logs failures, the package doesn't.
+
 **D190. M3's file ownership and the findings cache (main session, 2026-12-17).**
 From the advisor's M3 decisions ahead (PulseMap-notes\advisor-m3-decisions-ahead.md, section 0),
 refining D149. *Decision:* (1) Track C owns all of `internal/ui` in M3, the shared files included
