@@ -226,6 +226,7 @@ own and must pass before it closes.
 
 | Test | Proves | Venue |
 |---|---|---|
+| `PeakNewTargets`: the most addresses first asked for within any 60 s, sliding, across a minute's edge, repeats not counted, at the pair cap (`TestMACNewTargets`, `TestMACBuildCaps`); meta refuses a peak over `Targets` or zero with targets | M3 | **LOCAL**; CI |
 | Decoder: per-flow kinds of TCP packet each way, SYN-only and RST counts, TTL ranges, ICMP types, per-packet TCP flags, TCP-health counts, ARP frames and MACs, against tshark on the same captures | D148(3), (7) | **LOCAL**; CI |
 | Fuzz smoke of the decoder's new fields and of the findings cache reader (short, in the gate); 10 minutes each weekly | D25 | **LOCAL**; CI |
 | An index of the old format version is rebuilt once on open, and a findings cache of an old version reruns detection only | D148(3) | **LOCAL**; CI |

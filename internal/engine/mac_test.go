@@ -201,10 +201,10 @@ func TestMACTable(t *testing.T) {
 		t.Errorf("entries\n%+v\nwant\n%+v", mt.Entries, want)
 	}
 	wantS := []MACSender{
-		{MAC: mac(1), First: -s, Last: 1400 * ms, Requests: 3, Targets: 2, PeakPerSecond: 2, Frames: []MACFrame{f(1, -s), f(6, 1300*ms), f(7, 1400*ms)}},
+		{MAC: mac(1), First: -s, Last: 1400 * ms, Requests: 3, Targets: 2, PeakPerSecond: 2, PeakNewTargets: 2, Frames: []MACFrame{f(1, -s), f(6, 1300*ms), f(7, 1400*ms)}},
 		{MAC: mac(2), First: -900 * ms, Last: -900 * ms, PeakPerSecond: 1, Frames: []MACFrame{f(2, -900*ms)}},
 		{MAC: mac(3), First: s, Last: s, PeakPerSecond: 1, Frames: []MACFrame{f(4, s)}},
-		{MAC: mac(0x0a), First: 2 * s, Last: 2 * s, Requests: 1, Targets: 1, PeakPerSecond: 1, Frames: []MACFrame{f(8, 2*s)}},
+		{MAC: mac(0x0a), First: 2 * s, Last: 2 * s, Requests: 1, Targets: 1, PeakPerSecond: 1, PeakNewTargets: 1, Frames: []MACFrame{f(8, 2*s)}},
 		{MAC: mac(0x0b), First: 2100 * ms, Last: 3 * s, PeakPerSecond: 1, Frames: []MACFrame{f(9, 2100*ms), f(10, 3*s)}},
 		{VLAN: 5, MAC: mac(4), First: 1200 * ms, Last: 1200 * ms, PeakPerSecond: 1, Frames: []MACFrame{f(5, 1200*ms)}},
 	}
@@ -308,8 +308,41 @@ func TestMACBuildCaps(t *testing.T) {
 		d.macTarget = netip.AddrFrom4([4]byte{10, byte(i >> 16), byte(i >> 8), byte(i)})
 		m.observe(&d, 1, 0)
 	}
-	if s := m.t.Senders[0]; s.Targets != maxTargets || !m.t.TargetsCapped || s.Requests != maxPairs+1 {
-		t.Errorf("targets %d, capped %v, requests %d", s.Targets, m.t.TargetsCapped, s.Requests)
+	if s := m.t.Senders[0]; s.Targets != maxTargets || !m.t.TargetsCapped || s.Requests != maxPairs+1 || s.PeakNewTargets != maxTargets {
+		t.Errorf("targets %d, capped %v, requests %d, peak new %d", s.Targets, m.t.TargetsCapped, s.Requests, s.PeakNewTargets)
+	}
+}
+
+// TestMACNewTargets: PeakNewTargets is the most addresses first asked for within any 60 s, a
+// window sliding over first asks; asking again doesn't count.
+func TestMACNewTargets(t *testing.T) {
+	s := int64(time.Second)
+	for _, tc := range []struct {
+		name string
+		at   []int64 // a first ask of a new address each, but -1 asks for the first again
+		want uint32
+	}{
+		{"one burst", []int64{0, s, 2 * s, 3 * s}, 4},
+		{"spread past 60 s", []int64{0, 30 * s, 60 * s, 90 * s, 120 * s}, 2},
+		{"a burst across a minute's edge", []int64{50 * s, 55 * s, 59 * s, 61 * s, 65 * s, 200 * s}, 5},
+		{"exactly 60 s apart fall out", []int64{0, 60 * s}, 1},
+		{"asked again", []int64{0, -1, -1, s}, 2},
+	} {
+		var m macBuild
+		d := decoded{macMsg: msgARPRequest, mac: MAC{9}}
+		at := int64(0)
+		for i, ts := range tc.at {
+			d.macTarget = netip.AddrFrom4([4]byte{10, 0, 0, byte(i)})
+			if ts < 0 {
+				d.macTarget = netip.AddrFrom4([4]byte{10, 0, 0, 0})
+			} else {
+				at = ts
+			}
+			m.observe(&d, uint64(i+1), at)
+		}
+		if got := m.t.Senders[0].PeakNewTargets; got != tc.want {
+			t.Errorf("%s: %d, want %d", tc.name, got, tc.want)
+		}
 	}
 }
 
@@ -354,6 +387,8 @@ func TestMetaRefusesBadMACs(t *testing.T) {
 		"senders unsorted":       func(m *MACTable) { m.Senders[0], m.Senders[1] = m.Senders[1], m.Senders[0] },
 		"targets over requests":  func(m *MACTable) { m.Senders[1].Targets = 1 },
 		"no peak":                func(m *MACTable) { m.Senders[0].PeakPerSecond = 0 },
+		"new targets over all":   func(m *MACTable) { m.Senders[0].PeakNewTargets = m.Senders[0].Targets + 1 },
+		"targets, no new peak":   func(m *MACTable) { m.Senders[0].PeakNewTargets = 0 },
 		"capped, not full":       func(m *MACTable) { m.FramesCapped = true },
 		"entries, no senders":    func(m *MACTable) { m.Senders = nil },
 		"negative untracked":     func(m *MACTable) { m.Untracked = -1 },

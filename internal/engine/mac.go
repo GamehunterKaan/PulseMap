@@ -48,13 +48,14 @@ type MACBinding struct {
 
 // MACSender is one MAC that sent ARP or neighbour discovery messages.
 type MACSender struct {
-	VLAN          uint16
-	MAC           MAC
-	First, Last   time.Duration
-	Requests      uint32     // ARP requests and neighbour solicitations; saturating
-	Targets       uint32     // distinct addresses asked for; saturates at 65,535
-	PeakPerSecond uint32     // most messages in one second, bucketed by timestamp (M3)
-	Frames        []MACFrame // the last 8 messages
+	VLAN           uint16
+	MAC            MAC
+	First, Last    time.Duration
+	Requests       uint32     // ARP requests and neighbour solicitations; saturating
+	Targets        uint32     // distinct addresses asked for; saturates at 65,535
+	PeakPerSecond  uint32     // most messages in one second, bucketed by timestamp (M3)
+	PeakNewTargets uint32     // most addresses first asked for within 60 s, by timestamp; at most Targets
+	Frames         []MACFrame // the last 8 messages
 }
 
 // MACFrame is one message's frame number and time.
@@ -64,13 +65,14 @@ type MACFrame struct {
 }
 
 const (
-	maxMACEntries = 1 << 16
-	maxMACSenders = 1 << 16
-	maxBindings   = 4
-	maxMACFrames  = 8       // per binding and per sender
-	maxTableFrms  = 1 << 20 // in the whole table
-	maxPairs      = 1 << 18 // distinct (sender, target) pairs counted
-	maxTargets    = 65535
+	maxMACEntries    = 1 << 16
+	maxMACSenders    = 1 << 16
+	maxBindings      = 4
+	maxMACFrames     = 8       // per binding and per sender
+	maxTableFrms     = 1 << 20 // in the whole table
+	maxPairs         = 1 << 18 // distinct (sender, target) pairs counted
+	maxTargets       = 65535
+	newTargetsWindow = 60 * time.Second // PeakNewTargets' stretch (D183's gap)
 )
 
 // ethernetLike reports whether a link type carries ARP and MACs.
@@ -100,11 +102,12 @@ type macBuild struct {
 	entries map[macKey]int32
 	senders map[senderKey]int32
 	pairs   map[pairKey]struct{}
-	second  []int64  // per sender: the second being counted
-	inSec   []uint32 // per sender: messages in it
-	frames  int      // frames kept in all
-	any     bool     // a message was seen
-	first   int64    // the earliest message's time
+	second  []int64   // per sender: the second being counted
+	inSec   []uint32  // per sender: messages in it
+	newAt   [][]int64 // per sender: when addresses were first asked for, the last 60 s of them
+	frames  int       // frames kept in all
+	any     bool      // a message was seen
+	first   int64     // the earliest message's time
 }
 
 // keep reports whether one more frame may be kept, marking the table capped if not.
@@ -171,7 +174,7 @@ func (m *macBuild) observe(d *decoded, frame uint64, ts int64) {
 		i, ok = int32(len(m.t.Senders)), true
 		m.senders[k] = i
 		m.t.Senders = append(m.t.Senders, MACSender{VLAN: d.vlan, MAC: d.mac, First: at, Last: at})
-		m.second, m.inSec = append(m.second, ts/1e9), append(m.inSec, 0)
+		m.second, m.inSec, m.newAt = append(m.second, ts/1e9), append(m.inSec, 0), append(m.newAt, nil)
 	}
 	if !ok {
 		untracked = true
@@ -191,6 +194,15 @@ func (m *macBuild) observe(d *decoded, frame uint64, ts int64) {
 					if len(m.pairs) < maxPairs {
 						m.pairs[pk] = struct{}{}
 						s.Targets = min(s.Targets+1, maxTargets)
+						// A sliding 60 s over first asks; their count is bounded by maxPairs.
+						w := m.newAt[i]
+						n := 0
+						for n < len(w) && w[n] <= ts-int64(newTargetsWindow) {
+							n++
+						}
+						w = append(w[n:], ts)
+						m.newAt[i] = w
+						s.PeakNewTargets = min(max(s.PeakNewTargets, uint32(len(w))), s.Targets)
 					} else {
 						m.t.TargetsCapped = true
 					}
@@ -368,6 +380,7 @@ func appendMACs(b []byte, t *MACTable) []byte {
 		u32(s.Requests)
 		u32(s.Targets)
 		u32(s.PeakPerSecond)
+		u32(s.PeakNewTargets)
 		frames(s.Frames)
 	}
 	return b
@@ -469,9 +482,10 @@ func readMACs(r *metaReader, eps []Endpoint, captureSize int64) *MACTable {
 		s.VLAN = r.u16()
 		s.MAC = MAC(r.take(6))
 		s.First, s.Last = time.Duration(r.i64()), time.Duration(r.i64())
-		s.Requests, s.Targets, s.PeakPerSecond = r.u32(), r.u32(), r.u32()
+		s.Requests, s.Targets, s.PeakPerSecond, s.PeakNewTargets = r.u32(), r.u32(), r.u32(), r.u32()
 		s.Frames = frames(maxMACFrames)
 		if s.VLAN > 0x0fff || s.First > s.Last || s.Targets > maxTargets || s.Targets > s.Requests || s.PeakPerSecond == 0 ||
+			s.PeakNewTargets > s.Targets || (s.PeakNewTargets == 0) != (s.Targets == 0) ||
 			(i > 0 && cmp.Or(cmp.Compare(t.Senders[i-1].VLAN, s.VLAN), slices.Compare(t.Senders[i-1].MAC[:], s.MAC[:])) >= 0) {
 			r.bad = true
 		}
