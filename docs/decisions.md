@@ -1258,3 +1258,9 @@ accept an agreement on the owner's behalf. *Decision:* WiX 5.0.2, MS-RL only, no
 pinned in CI; it builds x64 and arm64 MSIs. *The price:* an older major version with fewer fixes;
 moving past it reopens this question, with the owner.
 
+**D201. Up to about 1.3 GiB while indexing at the caps (the product owner, 2026-12-17).**
+Measured on the real code with every table at its cap (93ea649): the heap peaks at 1,249–1,322 MiB
+while indexing, 40 bytes a flow of TCP state freed at the end; about 145 MiB is kept afterwards.
+*Decision:* accepted, up to about 1.3 GiB (amends D197(4)). *The price:* about 0.1 GiB more than
+D197 at the caps; #32 may win some back.
+
