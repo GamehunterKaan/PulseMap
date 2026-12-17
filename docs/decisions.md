@@ -1089,3 +1089,25 @@ what it needs, track A writes it. (4) D148(3)'s "detection while indexing" in ro
 what D148 records: one pass when indexing ends. *The price:* track C touches files the M2 tracks
 shared; the cache file is the engine's, so track D asks track A for a format change.
 
+**D191. Details for findings (the product owner, 2026-12-17).**
+Round M3-A5, the owner's calls O1–O8 in the advisor's M3 decisions ahead. *Decision:*
+(1) **ARP findings** select the IP endpoint when there is one; the engine also keeps a bounded
+list of each ARP finding's frame numbers, so "Export" and "Open in Wireshark" from that finding
+include its ARP frames. ARP frames are still never drawn in the panes or counted as records
+(D12 stands), and a "Copy Wireshark filter" entry finds them in the capture.
+(2) Watch rules save filter text, addresses included, in the roaming settings; the settings pane
+says so (amends D120's "a filter isn't kept").
+(3) TCP health is one count, "resent or out of order", named for what it counts, so its numbers
+differ from Wireshark's; the Flows columns show it for the whole capture only.
+(4) Memory while indexing may rise from about 0.9 to about 1.1 GiB at the caps, once the spike
+confirms it (amends D75's figure).
+(5) Track D proposes the kind names; the product owner sees the list once before they are fixed.
+(6) No TCP-flag terms in the filter or watch rules in M3: a filter stays per flow.
+(7) **IPv6 neighbour discovery is read too:** the link-layer address options of neighbour
+solicitations and advertisements fill the same MAC table and feed the same detectors; those are
+IP packets, so their findings select and export their own packets.
+(8) "Filter to this finding" also shows other findings of that kind on that host; selecting the
+finding stays exact (D108 stands for selections).
+*The price:* (1) a capped frame list per ARP finding and a change to export; (7) an ICMPv6 option
+parser, fuzzed; more memory at the caps.
+
