@@ -116,6 +116,28 @@ Track D's: what `internal/detect` exports to the UI (the pass, its state, thresh
 title and wording, `HealthReliable`), written here as each part lands. The engine's side of the
 contract, the `Finding` type, the kind table and the store, is §2.1's.
 
+The UI uses only these exported names of package `internal/detect`. As landed (868ab9e, e4cfdbe,
+7397afc, 103a00b).
+
+| Name | Meaning |
+|---|---|
+| `Start(c, cfg, onChange) *Run` | Attaches detection to `c`: calls `ExpectFindings` at once (a `finding` filter then waits), waits off the caller for indexing to end, runs every detector switched on in `cfg` and hands the list to `c` with `SetFindings`, reporting `FindingsProgress` after each detector. `onChange`, if set, is called off the caller whenever the findings' state changes and must not block. Every way out reaches a final phase: done, failed (a panic included, with `EndFindings`) or stopped. A capture closed meanwhile ends it quietly. |
+| `(*Run).Rerun(cfg)`, `Stop()` | `Rerun` supersedes the running pass (which returns without setting anything) and runs again with `cfg`, keeping the earlier list served meanwhile (D196). `Stop` ends a running pass as stopped and never blocks; a pass already handing its list over finishes. |
+| `Config{Off, Thresholds, Watch}`, `WatchRule{Name, Filter, Grade, MinPackets}`, `(*Config).Normalize()` | The user's overrides, kept in settings.json as `findings` (S2): kinds switched off, values by kind and threshold key, at most 32 watch rules. A missing entry means the default. `Normalize` drops unknown kinds and keys and non-numbers, clamps each value to its threshold's range (rounding whole ones), sorts and dedupes `Off`, keeps the first 32 rules and gives a rule without a valid grade `medium`; one bad entry never discards the rest. Watch rules are kept but not run until the engine's `MatchFlows` lands. The findings key, which the cache will compare, covers `Version`, every detector's on-state and values and the rules. |
+| `Detectors() []Detector`; `Detector{Name, Title, Help, On, Thresholds}`, `Threshold{Key, Label, Unit, Default, Min, Max, Step, Integer}` | Every kind in the engine's order (D192), for the settings pane: its kept name, title, one-line help, whether it is on by default, and its adjustable numbers. Every default is provisional until tuned on real captures (D148(9)). Shared, read-only. |
+| `KindTitle(k)`, `FamilyTitle(family)` | A kind's title ("Port scan") and a family's ("Scans"). |
+| `Describe(f, c) Description{Subject, Summary}` | A finding in words: the subject ("10.99.1.1", "10.99.1.1 → 10.0.0.10" with the side that opened its flows first, "host:port → host:port" for a flow, a protocol, or "the capture") and a summary in numbers ("reached 100 ports in 5s, 95 % unanswered or refused; most pairs here reach 1"). Counts that saturate in the engine read as a lower bound ("65,535 or more"); a fallback to a fixed threshold and a step down for a one-way capture are said. |
+| `HealthReliable(c) bool` | Whether `c`'s TCP health counts can be trusted: `Backwards` under 1 % of IP packets and `Repeats` under 30 % of TCP packets (the `context.out-of-order` and `context.repeats` defaults, D180(6)). The Flows pane flags its health columns when false; true until indexing has ended. Health findings are left out when false. |
+| `Version` | The detector set's version, part of the findings key: a change to a detector's logic, a default or an evidence key's meaning bumps it so cached findings are recomputed, not misread. |
+
+How the detectors decide (D148(2), D180): a flow's opener is the side that alone sent a SYN; with
+no SYN and data both ways, the side off a well-known port; else the first sender (D31). A TCP
+probe answered by RST alone is refused and counts as unanswered. Each kind keeps its heaviest
+1,000 findings (grade, then weight), 10,000 in all, the rest counted as omitted; while a pass runs
+a kind holds at most 4,000 (D25). Not yet landed: the ICMP message rates and `header.fragments`
+(on `ScanPackets`), `mac.*` (on `MACs`), watch rules and `CheckWatch` (on `MatchFlows` and
+`UsesFindings`), and the cached findings.
+
 ## 3. Captures and decoding
 
 - **v1 inputs:** pcap and pcapng files, read by the engine's own pure-Go readers, which read only
