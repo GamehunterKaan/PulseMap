@@ -1589,3 +1589,14 @@ still by hand only. (2) confirmed: each kind's thresholds fold under a "Threshol
 counts the changed ones. *The price:* in the default layout the pane is about 320 px wide, so help
 sentences shorten with "…" and each threshold takes two lines (D172(4)), and Findings is hidden
 while the settings tab is in front.
+
+**D208. Three false alarms from the owner's own captures removed (the product owner, 2026-12-18).**
+Round M3-D3, from track D's false-alarm run on the owner's LAN and VM captures (test-results,
+bfb2185, d456780). *Decision:* (1) `beacon.connection` skips multicast and broadcast destinations
+(SSDP every 2 minutes was a beacon: 3 findings); (2) `outlier.fan-out` and `outlier.fan-in` skip an
+endpoint in nearly every conversation, usually the capturing host (1 finding); (3) a
+`spike.endpoint` is folded into the `spike.conversation` that carries the endpoint's peak (29 of 31
+were repeats). Track D sets the thresholds and records them in SPEC §2.2. *The price:* a beacon to a
+multicast group, and fan-out by the capturing host itself, are no longer reported; an endpoint's
+spike made by one conversation shows only as that conversation's.
+
