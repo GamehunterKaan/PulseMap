@@ -32,6 +32,9 @@ type menuItem struct {
 	kind selKind  // selEndpoints, selConversations or selFlows
 	ids  []uint32 // several for a subnet name or a Matrix label: its endpoints
 	text string   // what the menu's Copy puts on the clipboard
+	// frames: with no ids, it still has packets to export, a MAC finding's ARP frames (D191(1)),
+	// so the window's selection commands are listed too
+	frames bool
 }
 
 // menuer is a pane with items a right-click menu can name. The View does the rest: it selects
@@ -110,7 +113,7 @@ func (m *contextMenu) show(at image.Point, entries []menuEntry) {
 
 // openItemMenu opens the menu for item in pane k at the window point at.
 // An item that selects nothing (a finding with no subject) still has its pane's commands and Copy,
-// but not the window's, which act on the selection.
+// and the window's selection commands only if it has frames to export.
 func (v *View) openItemMenu(k PaneKind, item menuItem, at image.Point) {
 	if len(item.ids) == 0 && item.text == "" {
 		return
@@ -125,7 +128,7 @@ func (v *View) openItemMenu(k PaneKind, item menuItem, at image.Point) {
 	v.focus = k
 	var entries []menuEntry
 	passes := []PaneKind{k, ""} // the pane's own first, then the window's
-	if len(item.ids) == 0 {
+	if len(item.ids) == 0 && !item.frames {
 		passes = passes[:1]
 	}
 	for _, pass := range passes {

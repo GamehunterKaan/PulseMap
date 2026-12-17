@@ -544,7 +544,13 @@ func detected(t *testing.T, path string) (*harness, *Findings) {
 
 // arpOnly writes a capture of ARP alone: 10.0.1.20 changing MAC halfway and 10.0.2.5 asking for
 // a /24 in 10 s, so detection's MAC findings have no IP endpoint for a subject.
-func arpOnly(t *testing.T) string {
+func arpOnly(t *testing.T) string { return arpCapture(t, false) }
+
+// arpBesideIP is arpOnly with a UDP packet between two other hosts at its start and end, so the
+// capture has a span while the MAC findings still have no subject.
+func arpBesideIP(t *testing.T) string { return arpCapture(t, true) }
+
+func arpCapture(t *testing.T, ip bool) string {
 	var b []byte
 	le := binary.LittleEndian
 	b = le.AppendUint32(b, 0xa1b2c3d4)
@@ -558,6 +564,16 @@ func arpOnly(t *testing.T) string {
 		b = le.AppendUint32(le.AppendUint32(b, uint32(1_700_000_000+at/time.Second)), uint32(at%time.Second/time.Microsecond))
 		b = append(le.AppendUint32(le.AppendUint32(b, uint32(len(d))), uint32(len(d))), d...)
 	}
+	udp := func(at time.Duration) {
+		d := append([]byte{2, 0, 0, 0, 9, 2, 2, 0, 0, 0, 9, 1}, 0x08, 0x00)
+		d = append(d, 0x45, 0, 0, 28, 0, 0, 0, 0, 64, 17, 0, 0, 192, 168, 9, 1, 192, 168, 9, 2)
+		d = append(d, 0x03, 0xe8, 0x07, 0xd0, 0, 8, 0, 0)
+		b = le.AppendUint32(le.AppendUint32(b, uint32(1_700_000_000+at/time.Second)), uint32(at%time.Second/time.Microsecond))
+		b = append(le.AppendUint32(le.AppendUint32(b, uint32(len(d))), uint32(len(d))), d...)
+	}
+	if ip {
+		udp(0)
+	}
 	host, gw := netip.MustParseAddr("10.0.1.20"), netip.MustParseAddr("10.0.1.1")
 	for s := time.Duration(0); s <= 200*time.Second; s += 10 * time.Second {
 		m := byte(1)
@@ -568,6 +584,9 @@ func arpOnly(t *testing.T) string {
 	}
 	for i := range 254 {
 		arp(20*time.Second+time.Duration(i)*39*time.Millisecond, 1, 0x25, netip.MustParseAddr("10.0.2.5"), netip.AddrFrom4([4]byte{10, 0, 2, byte(i + 1)}))
+	}
+	if ip {
+		udp(210 * time.Second) // after the last ARP frame: pcap needs no order, but it reads easier
 	}
 	path := filepath.Join(t.TempDir(), "arp.pcap")
 	if err := os.WriteFile(path, b, 0o600); err != nil {

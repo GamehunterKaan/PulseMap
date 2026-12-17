@@ -41,7 +41,9 @@ func init() {
 			front:    func() { v.dock.Show(PaneFindings); v.focus = PaneFindings },
 			settings: func() { v.dock.Show(PaneSettings); v.focus = PaneSettings },
 			// Through the filter field, as if typed and Enter pressed: its text and history agree.
-			filterTo: func(expr string) { v.filterBar.setText(expr); v.applyFilter() }}
+			filterTo: func(expr string) { v.filterBar.setText(expr); v.applyFilter() },
+			// The window's, as a menu's Copy: written whether or not the pane is in front.
+			toClipboard: func(s string) { v.toClipboard = &s }}
 		p.reset()
 		return p
 	})
@@ -67,15 +69,16 @@ var findingStrengths = [...]string{engine.GradeLow: "any", engine.GradeMedium: "
 
 // Findings is the Findings pane.
 type Findings struct {
-	rules    func() []detect.WatchRule // the watch rules of the list served (detect's Served)
-	s        *shared
-	wake     func()
-	focused  func() bool
-	menu     func(at image.Point, entries []menuEntry) // opens a menu at a pane-local point
-	front    func()                                    // brings the pane to the front of its stack and focuses it
-	settings func()                                    // shows the detection settings pane
-	filterTo func(expr string)                         // puts expr in the filter field and applies it
-	t        table
+	rules       func() []detect.WatchRule // the watch rules of the list served (detect's Served)
+	s           *shared
+	wake        func()
+	focused     func() bool
+	menu        func(at image.Point, entries []menuEntry) // opens a menu at a pane-local point
+	front       func()                                    // brings the pane to the front of its stack and focuses it
+	settings    func()                                    // shows the detection settings pane
+	filterTo    func(expr string)                         // puts expr in the filter field and applies it
+	toClipboard func(s string)                            // copies s through the window
+	t           table
 
 	search                 widget.Editor
 	strengthBtn, kindsBtn  widget.Clickable
@@ -127,7 +130,7 @@ type shownKey struct {
 }
 
 func (p *Findings) reset() {
-	*p = Findings{s: p.s, wake: p.wake, focused: p.focused, menu: p.menu, front: p.front, settings: p.settings, filterTo: p.filterTo, rules: p.rules, made: make(chan *findingRows, 1),
+	*p = Findings{s: p.s, wake: p.wake, focused: p.focused, menu: p.menu, front: p.front, settings: p.settings, filterTo: p.filterTo, toClipboard: p.toClipboard, rules: p.rules, made: make(chan *findingRows, 1),
 		bold: cellText{font: font.Font{Weight: font.Bold}}}
 	p.search.SingleLine, p.search.Submit = true, true
 	p.s.choice = findingChoice{minGrade: engine.GradeLow, hidden: map[engine.FindingKind]bool{}}
@@ -859,11 +862,14 @@ func (p *Findings) commands() []command {
 	cmds = append(cmds,
 		// The picked finding's (D191): on a row's menu and in the command list.
 		command{title: "Filter to this finding", pane: PaneFindings, onSelection: true,
-			ok:  func() bool { f := p.s.selectedFinding(); return f != nil && findingFilter(p.s.capture, f) != "" },
-			run: func() { p.filterTo(findingFilter(p.s.capture, p.s.selectedFinding())) }},
+			ok: func() bool {
+				f := p.s.selectedFinding()
+				return f != nil && findingFilter(p.s.capture, f, p.rules()) != ""
+			},
+			run: func() { p.filterTo(findingFilter(p.s.capture, p.s.selectedFinding(), p.rules())) }},
 		command{title: "Copy Wireshark filter", pane: PaneFindings, onSelection: true,
 			ok:  func() bool { f := p.s.selectedFinding(); return f != nil && len(f.Frames) > 0 },
-			run: func() { s := wiresharkFrames(p.s.selectedFinding().Frames); p.copy = &s }},
+			run: func() { p.toClipboard(wiresharkFrames(p.s.selectedFinding().Frames)) }},
 		command{title: "Search findings", keys: []key.Filter{{Name: "F", Required: ctrl | key.ModShift}}, ok: listed,
 			run: func() { p.front(); p.focusSearch = true }},
 		command{title: "Findings strength…", ok: listed, run: func() { p.front(); p.later = p.strengthMenu }},
@@ -896,7 +902,7 @@ func (p *Findings) menuRow(r int) (menuItem, bool) {
 	}
 	p.pick(r, false)
 	row := p.row(r)
-	it := menuItem{text: row.text()}
+	it := menuItem{text: row.text(), frames: len(row.f.Frames) > 0}
 	switch sub := row.f.Subject; {
 	case len(sub.Endpoints) > 0:
 		it.kind, it.ids = selEndpoints, ids32(sub.Endpoints)
@@ -1000,10 +1006,18 @@ func chevron(ops *op.Ops, c f32.Point, s float32, col color.NRGBA) {
 const findingFilterHosts = 31
 
 // findingFilter is the filter "Filter to this finding" applies (D191(8)): the flows of findings of
-// f's kind on its subject's hosts, so other findings of that kind on those hosts show too; or ""
-// for a finding with no flows to match (a context finding, an ARP-only MAC finding).
-func findingFilter(c *engine.Capture, f *engine.Finding) string {
+// f's kind on its subject's hosts, so other findings of that kind there show too; a watch rule's
+// finding, the rule's own filter (rules are those served); or "" for a finding with no flows to
+// match (a context finding, an ARP-only MAC finding). One conversation or flow names both its
+// ends (`and host A and host B`), several or endpoints any of them (`and (host A or host B)`).
+func findingFilter(c *engine.Capture, f *engine.Finding, rules []detect.WatchRule) string {
 	if c == nil || f.Kind.Context() || len(f.Flows) == 0 && f.More == 0 {
+		return ""
+	}
+	if f.Kind.Family() == "watch" {
+		if int(f.Rule) < len(rules) {
+			return rules[f.Rule].Filter
+		}
 		return ""
 	}
 	sub := f.Subject
@@ -1021,14 +1035,13 @@ func findingFilter(c *engine.Capture, f *engine.Finding) string {
 		}
 	}
 	expr := "finding " + f.Kind.String()
-	switch len(hosts) {
-	case 0:
-	case 1:
-		expr += " and " + hosts[0]
-	default:
-		if len(hosts) <= findingFilterHosts {
-			expr += " and (" + strings.Join(hosts, " or ") + ")"
-		}
+	pair := len(sub.Conversations)+len(sub.Flows) == 1 && len(sub.Endpoints) == 0
+	switch {
+	case len(hosts) == 0:
+	case len(hosts) == 1 || pair:
+		expr += " and " + strings.Join(hosts, " and ")
+	case len(hosts) <= findingFilterHosts:
+		expr += " and (" + strings.Join(hosts, " or ") + ")"
 	}
 	return expr
 }

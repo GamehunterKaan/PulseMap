@@ -466,14 +466,18 @@ dir       = "src" | "dst"
   subject, such as a MAC finding for an address with no IP traffic, selects nothing and stays lit
   until another selection). A right-click picks it
   without moving the playhead and opens the menu with the finding's commands and Copy (one with
-  no subject: those and Copy, none of the window's selection commands). "Filter to this finding"
-  (D191(8); not for a context finding or one with no flows) puts `finding <kind> and host A` in
-  the filter field and applies it, as if typed: a conversation's or flow's two hosts, or several
-  endpoints, go in brackets joined by `or`; past 31 hosts, or with no subject, `finding <kind>`
-  alone. It shows the flows of findings of that kind on those hosts, so others of that kind there
-  show too. "Copy Wireshark filter" (D191(1), a MAC finding with ARP frames) copies
-  `frame.number in {…}` of its frames; Export and Open in Wireshark from a MAC finding whose
-  subject is selected add those frames (inside the window, D197(2)); Ctrl+C copies the cursor's finding
+  no subject: those and Copy, and the export commands if it has ARP frames). "Filter to this
+  finding" (D191(8); not for a context finding or one with no flows) puts `finding <kind> and
+  host A` in the filter field and applies it, as if typed: one conversation or flow names both
+  ends (`and host A and host B`), several endpoints or more any of them (`and (host A or host
+  B)`); past 31 hosts, or with no subject, `finding <kind>` alone; a watch rule's finding, the
+  rule's own filter. It shows the flows of findings of that kind on those hosts, so others of
+  that kind there show too. "Copy Wireshark filter" (D191(1), a MAC finding with ARP frames)
+  copies `frame.number in {…}` of its frames, through the window whichever tab is in front.
+  While a MAC finding is picked, Export and Open in Wireshark add its ARP frames (inside the
+  window, D197(2)); one with no subject is a selection of its frames alone, exported by "Export
+  selected packets…" ("Export shown packets…" waits until another selection). A capture of ARP
+  alone has no span, so its frames can't be exported (an engine limit); Ctrl+C copies the cursor's finding
   (kind · subject · time, then the summary). ↑ ↓ PageUp PageDown Ctrl+Home Ctrl+End move the
   cursor. Elsewhere (D192(2), D198(4)): the Graph rings each finding's subject (its endpoints, or
   a conversation's or flow's two ends; a folded node takes its strongest member) in the findings'

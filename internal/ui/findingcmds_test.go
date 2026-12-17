@@ -10,6 +10,7 @@ import (
 
 	"gioui.org/io/key"
 
+	"github.com/GamehunterKaan/PulseMap/internal/detect"
 	"github.com/GamehunterKaan/PulseMap/internal/engine"
 )
 
@@ -30,7 +31,7 @@ func pickKind(t *testing.T, h *harness, p *Findings, want func(f *engine.Finding
 	return nil
 }
 
-// "Filter to this finding" (D191(8)): it puts `finding <kind> and (host … or host …)` in the filter field
+// "Filter to this finding" (D191(8)): it puts `finding <kind> and host A and host B` in the filter field
 // and applies it, as if typed; the view then holds the finding's flows, and only flows of
 // findings of that kind, so others of that kind on those hosts show too. Not on a context
 // finding, which has no flows.
@@ -39,8 +40,8 @@ func TestFilterToFinding(t *testing.T) {
 	f := pickKind(t, h, p, func(f *engine.Finding) bool {
 		return f.Kind.String() == "scan.port" && len(f.Subject.Conversations) > 0 && f.More == 0
 	})
-	want := findingFilter(h.v.capture, f)
-	if !strings.HasPrefix(want, "finding scan.port and (host ") || strings.Count(want, " or ") != 1 { // a conversation's two hosts
+	want := findingFilter(h.v.capture, f, nil)
+	if !strings.HasPrefix(want, "finding scan.port and host ") || strings.Count(want, " and host ") != 2 { // a conversation's two ends
 		t.Fatalf("filter %q", want)
 	}
 	kind := f.Kind
@@ -87,8 +88,9 @@ func TestFilterToFinding(t *testing.T) {
 	}
 }
 
-// findingFilter names one host plainly, several in brackets, and the kind alone past a
-// filter's 32 terms (D38), or for a finding with no subject.
+// findingFilter names one host plainly, a conversation's two ends both, several endpoints in
+// brackets, the kind alone past a filter's 32 terms (D38) or with no subject, and a watch rule's
+// finding by the rule's own filter.
 func TestFindingFilterHosts(t *testing.T) {
 	h, _ := detected(t, caseFile(t, "scan"))
 	c := h.v.capture
@@ -101,24 +103,38 @@ func TestFindingFilterHosts(t *testing.T) {
 		return ids
 	}
 	f := &engine.Finding{Kind: k, Flows: []engine.FlowID{0}}
-	if got := findingFilter(c, f); got != "finding scan.sweep" {
+	if got := findingFilter(c, f, nil); got != "finding scan.sweep" {
 		t.Fatalf("no subject: %q", got)
 	}
 	f.Subject.Endpoints = eps(2)
-	got := findingFilter(c, f)
+	got := findingFilter(c, f, nil)
 	if !strings.HasPrefix(got, "finding scan.sweep and (host ") || strings.Count(got, " or ") != 1 {
 		t.Fatalf("two hosts: %q", got)
 	}
 	if _, err := engine.ParseFilter(got); err != nil {
 		t.Fatalf("%q: %v", got, err)
 	}
+	f.Subject = engine.Selection{Conversations: []engine.ConversationID{0}}
+	conv := c.Conversations()[0]
+	if got := findingFilter(c, f, nil); got != "finding scan.sweep and host "+c.Endpoints()[conv.A].Addr.String()+" and host "+c.Endpoints()[conv.B].Addr.String() {
+		t.Fatalf("a conversation: %q", got)
+	}
+	watch := &engine.Finding{Kind: kindOf(t, "watch"), Rule: 1, Flows: []engine.FlowID{0}}
+	rules := []detect.WatchRule{{Name: "a", Filter: "tcp"}, {Name: "b", Filter: "udp port 53"}}
+	if got := findingFilter(c, watch, rules); got != "udp port 53" {
+		t.Fatalf("a watch rule's: %q", got)
+	}
+	if got := findingFilter(c, watch, rules[:1]); got != "" {
+		t.Fatalf("a rule no longer served: %q", got)
+	}
+	f.Subject = engine.Selection{}
 	if len(c.Endpoints()) > findingFilterHosts {
 		f.Subject.Endpoints = eps(findingFilterHosts)
-		if _, err := engine.ParseFilter(findingFilter(c, f)); err != nil {
+		if _, err := engine.ParseFilter(findingFilter(c, f, nil)); err != nil {
 			t.Fatalf("%d hosts: %v", findingFilterHosts, err)
 		}
 		f.Subject.Endpoints = eps(findingFilterHosts + 1)
-		if got := findingFilter(c, f); got != "finding scan.sweep" {
+		if got := findingFilter(c, f, nil); got != "finding scan.sweep" {
 			t.Fatalf("%d hosts: %q", findingFilterHosts+1, got)
 		}
 	}
@@ -146,6 +162,19 @@ func TestCopyWiresharkFilter(t *testing.T) {
 	if text != wiresharkFrames(f.Frames) {
 		t.Fatalf("clipboard %q, want %q", text, wiresharkFrames(f.Frames))
 	}
+	// From the command list with Findings behind Detection settings in its stack (D207): copied
+	// all the same, through the window.
+	h.v.dock.Show(PaneSettings)
+	h.frame()
+	if r := h.v.dock.Root; r.stackOf(PaneSettings) != r.stackOf(PaneFindings) {
+		t.Fatal("the settings aren't tabbed with Findings")
+	}
+	h.r.WriteClipboard() // read and forget the first copy
+	h.run("Copy Wireshark filter")
+	h.frame()
+	if _, b, ok := h.r.WriteClipboard(); !ok || string(b) != text {
+		t.Fatalf("with Findings behind: clipboard %q (%v)", b, ok)
+	}
 
 	h2, p2 := detected(t, caseFile(t, "scan"))
 	pickKind(t, h2, p2, func(f *engine.Finding) bool { return len(f.Frames) == 0 })
@@ -157,7 +186,8 @@ func TestCopyWiresharkFilter(t *testing.T) {
 }
 
 // Export from a MAC finding with an IP endpoint writes its ARP frames besides the endpoint's
-// packets (D191(1)); with another selection it doesn't.
+// packets (D191(1)); the same endpoint selected otherwise writes no ARP frame; a MAC finding with
+// no subject exports its ARP frames alone, as "Export selected packets…".
 func TestExportFindingFrames(t *testing.T) {
 	h, p := detected(t, caseFile(t, "mac"))
 	f := pickKind(t, h, p, func(f *engine.Finding) bool { return len(f.Frames) > 0 && len(f.Subject.Endpoints) > 0 })
@@ -176,6 +206,40 @@ func TestExportFindingFrames(t *testing.T) {
 	if st.IP != ip || st.NonIP == 0 || st.NonIP > int64(len(f.Frames)) {
 		t.Fatalf("%d IP packets (%d shown) and %d others; the finding has %d ARP frames (bar %q)", st.IP, ip, st.NonIP, len(f.Frames), h.v.notice.text)
 	}
+	c.Close()
+
+	h.v.selectOnly(selEndpoints, uint32(f.Subject.Endpoints[0]))
+	h.frame()
+	if st := exported(t, h, dst, "Export selected packets…"); st.IP != ip || st.NonIP != 0 {
+		t.Fatalf("the endpoint alone: %d IP packets, %d others", st.IP, st.NonIP)
+	}
+
+	h, p = detected(t, arpBesideIP(t)) // with ARP alone the capture has no span to export in
+	dst = filepath.Join(t.TempDir(), "arp.pcap")
+	h.v.hooks.pickSave = func(uintptr, string) (string, error) { return dst, nil }
+	f = pickKind(t, h, p, func(f *engine.Finding) bool { return len(f.Frames) > 0 && len(f.Subject.Endpoints) == 0 })
+	for i := range h.v.commands {
+		if h.v.commands[i].title == "Export shown packets…" && h.v.commands[i].available() {
+			t.Fatal(`"Export shown packets…" offered while the frames are what is selected`)
+		}
+	}
+	if st := exported(t, h, dst, "Export selected packets…"); st.IP != 0 || st.NonIP == 0 || st.NonIP > int64(len(f.Frames)) {
+		t.Fatalf("frames alone: %d IP packets, %d others of %d frames", st.IP, st.NonIP, len(f.Frames))
+	}
+}
+
+// exported runs the export command title to dst and reads back what was written.
+func exported(t *testing.T, h *harness, dst, title string) engine.Stats {
+	t.Helper()
+	h.run(title)
+	h.waitExport()
+	c, err := engine.Open(dst)
+	if err != nil {
+		t.Fatalf("%v (bar %q)", err, h.v.notice.text)
+	}
+	defer c.Close()
+	c.Wait()
+	return c.Stats()
 }
 
 // While detection reruns, a `finding` filter in effect says "updating…" in the filter field
@@ -197,6 +261,10 @@ func TestFilterUpdating(t *testing.T) {
 	if got := f.hint(v, f.pending(v)); got != "updating…" {
 		t.Fatalf("a rerun: %q", got)
 	}
+	f.setText("finding scan and")
+	if got := f.hint(v, f.pending(v)); got != "" || f.err == nil {
+		t.Fatalf("a fault, with its \"!\": hint %q", got)
+	}
 	f.setText("finding scan and tcp")
 	if got := f.hint(v, f.pending(v)); got == "updating…" || got == "" {
 		t.Fatalf("typed, not applied: %q", got)
@@ -209,7 +277,7 @@ func TestFilterUpdating(t *testing.T) {
 
 // A finding's right-click menu holds the finding commands that apply: "Filter to this finding"
 // for one with flows, "Copy Wireshark filter" for one with ARP frames. One with no subject still
-// opens its menu, with Copy and the pane's commands but none of the window's selection commands.
+// opens its menu: with ARP frames, the export commands too, which export those frames.
 func TestFindingMenuCommands(t *testing.T) {
 	h, p := detected(t, caseFile(t, "scan"))
 	h.rightClick(findingAt(t, h, p, 0))
@@ -232,7 +300,7 @@ func TestFindingMenuCommands(t *testing.T) {
 	}
 	h.rightClick(findingAt(t, h, p, r))
 	got = h.v.menu.titles()
-	want := []string{"Copy Wireshark filter", "Copy"}
+	want := []string{"Copy Wireshark filter", "Export selected packets…", "Export without decryption secrets…", "Open in Wireshark", "Copy"}
 	if !h.v.menu.open || !slices.Equal(got, want) {
 		t.Fatalf("%s: menu %v %q, want %q", p.row(r).title, h.v.menu.open, got, want)
 	}

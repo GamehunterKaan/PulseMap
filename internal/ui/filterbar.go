@@ -80,7 +80,7 @@ func (f *filterBar) setText(s string) {
 // hint is what the field says at its right end: that the text typed isn't in effect yet, else
 // "updating…" while a `finding` filter keeps the last findings until a rerun's (D197(1)).
 func (f *filterBar) hint(v *View, pending string) string {
-	if pending != "" || v.filter == nil || v.capture == nil {
+	if pending != "" || f.err != nil || v.filter == nil || v.capture == nil { // never over the "!"
 		return pending
 	}
 	if _, _, ok := v.filter.UsesFindings(); !ok {

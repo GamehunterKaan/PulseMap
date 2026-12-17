@@ -108,8 +108,8 @@ func (v *View) exportable() bool {
 
 func (v *View) exportCommands() []command {
 	return []command{
-		{title: "Export shown packets…", run: func() { v.startExport(false) }, ok: func() bool { return v.exportable() && v.sel.count() == 0 }},
-		{title: "Export selected packets…", run: func() { v.startExport(false) }, ok: func() bool { return v.exportable() && v.sel.count() > 0 }, onSelection: true},
+		{title: "Export shown packets…", run: func() { v.startExport(false) }, ok: func() bool { return v.exportable() && v.sel.count() == 0 && !v.framesOnly() }},
+		{title: "Export selected packets…", run: func() { v.startExport(false) }, ok: func() bool { return v.exportable() && (v.sel.count() > 0 || v.framesOnly()) }, onSelection: true},
 		{title: "Export without decryption secrets…", run: func() { v.startExportWith(false, true) }, ok: v.exportable, onSelection: true},
 		{title: "Open in Wireshark", run: func() { v.startExport(true) }, ok: v.exportable, onSelection: true},
 		{title: "Cancel export", run: v.cancelExport, ok: func() bool { return v.export.running }},
@@ -117,8 +117,23 @@ func (v *View) exportCommands() []command {
 }
 
 // exportView is what an export writes: the shown view, narrowed to the selection if there is one.
+// findingFrames are the picked finding's ARP frames (D191(1)): what an export adds to its packets.
+func (v *View) findingFrames() []uint64 {
+	if f := v.selectedFinding(); f != nil {
+		return f.Frames
+	}
+	return nil
+}
+
+// framesOnly reports whether the selection is a picked MAC finding with no subject: what is
+// selected, and exported, is its ARP frames alone.
+func (v *View) framesOnly() bool { return v.sel.count() == 0 && len(v.findingFrames()) > 0 }
+
 func (v *View) exportView() *engine.View {
 	view := v.view()
+	if v.framesOnly() {
+		return view.Select(engine.Selection{}) // no packets: the frames are added
+	}
 	if v.sel.count() == 0 {
 		return view
 	}
@@ -165,11 +180,7 @@ func (v *View) startExportWith(handoff, withoutSecrets bool) {
 	j.read.Store(0)
 	j.total.Store(0)
 	c, view, win, owner, hooks, name, path := v.capture, j.view, v.window(), v.owner, v.hooks, v.name, v.path
-	// A MAC finding's ARP frames, when its selection is what is exported (D191(1)).
-	var frames []uint64
-	if f := v.shared.selectedFinding(); f != nil && v.sel.count() > 0 {
-		frames = f.Frames
-	}
+	frames := v.findingFrames()
 	done, ended, wake := j.done, j.ended, v.redraw
 	go func() {
 		defer close(ended)
