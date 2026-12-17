@@ -244,6 +244,19 @@ func (m *messages) findings(r *run) {
 		}
 	}
 	for _, f := range out {
+		// The span is the messages' own stretch: the window (or the capture) cut to the first and
+		// last packets of the flows that carried them (D185(3)).
+		if len(f.members) > 0 {
+			w, m := f.spans[0], in.spanOf(f.members)
+			if cut := (engine.Window{Start: max(w.Start, m.Start), End: min(w.End, m.End)}); cut.End > cut.Start {
+				f.spans[0] = cut
+				for k := range f.nums {
+					if f.nums[k].key == nWindow {
+						f.nums[k].v = int64(cut.End - cut.Start)
+					}
+				}
+			}
+		}
 		if f.kind != "icmp-msg.burst" && f.kind != "header.fragments" && f.kind != "icmp-msg.redirect" {
 			f.nums = append(f.nums, num{nPeers, int64(peersOf(in, f))})
 		}

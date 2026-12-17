@@ -91,6 +91,7 @@ type finding struct {
 	grade   grade
 	subject engine.Selection // one kind set (D89(1))
 	proto   engine.Proto     // spike.protocol only
+	rule    uint16           // watch only: the rule's index in Config.Watch
 	members []engine.FlowID  // every flow it is made of, sorted, uncut (may be shared: never modified)
 	more    int              // flows it is made of left out of members already
 	spans   []engine.Window
@@ -161,6 +162,7 @@ func rank(a, b finding) int {
 		cmp.Compare(b.weight, a.weight),
 		cmp.Compare(subjectKey(a.subject), subjectKey(b.subject)),
 		cmp.Compare(a.proto, b.proto),
+		cmp.Compare(a.rule, b.rule),
 		slices.Compare(a.macEntries, b.macEntries),
 		slices.Compare(a.macSenders, b.macSenders),
 	)
@@ -197,9 +199,9 @@ func finish(fs []finding) (kept []finding, omitted map[string]int) {
 }
 
 // identity is what makes a finding itself across reruns (M3-contract §11 C2): kind, subject and
-// protocol and MAC rows (rules join it as watch lands).
+// protocol, MAC rows and watch rule.
 func identity(f *finding) string {
-	return fmt.Sprint(f.kind, "|", f.proto, "|", f.subject.Endpoints, f.subject.Conversations, f.subject.Flows, "|", f.macEntries, f.macSenders)
+	return fmt.Sprint(f.kind, "|", f.proto, "|", f.rule, "|", f.subject.Endpoints, f.subject.Conversations, f.subject.Flows, "|", f.macEntries, f.macSenders)
 }
 
 // merge joins findings with one identity, which the engine refuses twice (a pair scanning each

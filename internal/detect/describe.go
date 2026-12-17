@@ -280,6 +280,8 @@ func (d describer) summary() string {
 			who = macString(sd.MAC)
 		}
 		s = fmt.Sprintf("%s asked for %d addresses over %s, up to %d messages a second", who, n(nHosts), dur(n(nDuration)), n(nPeak))
+	case "watch":
+		s = fmt.Sprintf("%d packets matching the rule, in %s", n(nPackets), plural(n(nFlows), "flow"))
 	case "context.table-full":
 		s = fmt.Sprintf("%d packets past the table caps were counted but not indexed", n(nPackets))
 		var full []string

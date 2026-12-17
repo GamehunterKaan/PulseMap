@@ -267,10 +267,12 @@ func arpCapture(t *testing.T, withIP bool) string {
 }
 
 // detectOn runs detection on c to the end and returns its list.
-func detectOn(t *testing.T, c *engine.Capture) []engine.Finding {
+func detectOn(t *testing.T, c *engine.Capture) []engine.Finding { return detectWith(t, c, Config{}) }
+
+func detectWith(t *testing.T, c *engine.Capture, cfg Config) []engine.Finding {
 	t.Helper()
 	ch := make(chan struct{}, 1)
-	Start(c, Config{}, signal(ch))
+	Start(c, cfg, signal(ch))
 	if st := waitFinal(t, c, ch); st.Phase != engine.FindingsDone || st.Err != nil {
 		t.Fatalf("phase %d, err %v", st.Phase, st.Err)
 	}
@@ -294,7 +296,7 @@ func TestMACFindingsOnACapture(t *testing.T) {
 	want := map[string]string{
 		"mac.change":     "10.0.1.20|bound to 2 MACs one after another: 02:00:00:00:00:01, then 02:00:00:00:00:02",
 		"mac.two-macs":   "10.0.1.1|claimed by 02:00:00:00:00:05 and 02:00:00:00:00:66 at once",
-		"mac.sweep":      "02:00:00:00:00:25|02:00:00:00:00:25 asked for 253 addresses", // its own address is a gratuitous request, no target
+		"mac.sweep":      "10.0.2.5|02:00:00:00:00:25 asked for 253 addresses", // its own address is a gratuitous request, no target
 		"mac.gratuitous": "10.0.3.1 and 1 more|150 unsolicited announcements from 02:00:00:00:00:21 for 2 addresses",
 	}
 	var macs []engine.Finding

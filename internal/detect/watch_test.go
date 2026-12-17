@@ -1,0 +1,86 @@
+package detect
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/GamehunterKaan/PulseMap/internal/engine"
+)
+
+func TestCheckWatch(t *testing.T) {
+	if err := CheckWatch("tcp port 23"); err != nil {
+		t.Errorf("a plain rule refused: %v", err)
+	}
+	var fe *engine.FilterError
+	if err := CheckWatch("tcp port 23 and finding scan"); !errors.As(err, &fe) || fe.Pos != 16 || fe.End != 23 || !strings.Contains(fe.Msg, "finding") {
+		t.Errorf("finding: %v, want an error at 16–23", err)
+	}
+	if err := CheckWatch("tcp port"); !errors.As(err, &fe) {
+		t.Errorf("a broken rule: %v", err)
+	}
+}
+
+// Rules over a fake match: one finding per rule and conversation, counting the packets of the
+// ways matched, at least MinPackets; a broken rule and one using finding are left out.
+func TestWatchRules(t *testing.T) {
+	b := newBuilder()
+	background(b, 300*time.Second)
+	telnet := b.flow(engine.ProtoTCP, "10.0.1.50", 40000, "10.0.0.40", 23, 30*time.Second, 30, 20)
+	telnet2 := b.flow(engine.ProtoTCP, "10.0.1.50", 40001, "10.0.0.40", 23, 60*time.Second, 5, 5)
+	few := b.flow(engine.ProtoTCP, "10.0.1.51", 40000, "10.0.0.40", 23, 30*time.Second, 2, 1)
+	in := b.done()
+	var asked []*engine.Filter
+	in.match = func(ctx context.Context, fs []*engine.Filter) ([]engine.FlowDirBits, error) {
+		asked = fs
+		out := make([]engine.FlowDirBits, len(fs))
+		for i := range out {
+			out[i] = make(engine.FlowDirBits, (2*len(in.flows)+63)/64)
+		}
+		set := func(rule int, f engine.FlowID, fromB bool) {
+			bit := uint64(f)<<1 | map[bool]uint64{false: 0, true: 1}[fromB]
+			out[rule][bit>>6] |= 1 << (bit & 63)
+		}
+		for _, f := range []engine.FlowID{telnet, telnet2, few} { // rule 0, both ways
+			set(0, f, false)
+			set(0, f, true)
+		}
+		set(1, telnet, false) // rule 1 (src only): the client's packets
+		return out, nil
+	}
+	cfg := Config{Watch: []WatchRule{
+		{Name: "telnet", Filter: "tcp port 23", Grade: "high", MinPackets: 10},
+		{Name: "from client", Filter: "src host 10.0.1.50", Grade: "low"},
+		{Name: "broken", Filter: "tcp port"},
+		{Name: "uses finding", Filter: "finding scan"},
+	}}
+	cfg.Normalize()
+	fs, _ := detect(in, resolve(cfg))
+	if len(asked) != 2 {
+		t.Fatalf("%d rules asked, want 2", len(asked))
+	}
+	got := ofKind(in, fs, "watch")
+	if len(got) != 2 {
+		t.Fatalf("%d watch findings, want 2: %+v", len(got), got)
+	}
+	for _, f := range got {
+		pk, _ := numOf(f, nPackets)
+		switch f.rule {
+		case 0:
+			if fl, _ := numOf(f, nFlows); f.grade != high || pk != 60 || fl != 2 || len(f.members) != 2 {
+				t.Errorf("telnet: grade %d, %d packets, %d flows", f.grade, pk, fl)
+			}
+		case 1:
+			if f.grade != low || pk != 30 {
+				t.Errorf("from client: grade %d, %d packets, want 30 (one way)", f.grade, pk)
+			}
+		default:
+			t.Errorf("rule %d", f.rule)
+		}
+	}
+	if len(ofKind(in, fs, "watch", "10.0.1.51")) != 0 {
+		t.Error("3 packets passed MinPackets 10")
+	}
+}

@@ -126,8 +126,9 @@ The UI uses only these exported names of package `internal/detect`. As landed (8
 |---|---|
 | `Start(c, cfg, onChange) *Run` | Attaches detection to `c`: calls `ExpectFindings` at once (a `finding` filter then waits), waits off the caller for indexing to end, then hands `c` its kept findings unchanged if `CachedFindings` has a set with this pass's key (the same `Version`, settings and rules on the same capture), or runs every detector switched on in `cfg` and hands the list to `c` with `SetFindings`, reporting `FindingsProgress` after each detector. `onChange`, if set, is called off the caller whenever the findings' state changes and must not block. Every way out reaches a final phase: done, failed (a panic included, with `EndFindings`) or stopped. A capture closed meanwhile ends it quietly. |
 | `(*Run).Rerun(cfg)`, `Stop()` | `Rerun` supersedes the running pass (which returns without setting anything) and runs again with `cfg`, keeping the earlier list served meanwhile (D196). `Stop` ends a running pass as stopped and never blocks; a pass already handing its list over finishes. |
-| `Config{Off, Thresholds, Watch}`, `WatchRule{Name, Filter, Grade, MinPackets}`, `(*Config).Normalize()` | The user's overrides, kept in settings.json as `findings` (S2): kinds switched off, values by kind and threshold key, at most 32 watch rules. A missing entry means the default. `Normalize` drops unknown kinds and keys and non-numbers, clamps each value to its threshold's range (rounding whole ones), sorts and dedupes `Off`, keeps the first 32 rules and gives a rule without a valid grade `medium`; one bad entry never discards the rest. Watch rules are kept but not run until the engine's `MatchFlows` lands. The findings key, which the cache will compare, covers `Version`, every detector's on-state and values and the rules. |
+| `Config{Off, Thresholds, Watch}`, `WatchRule{Name, Filter, Grade, MinPackets}`, `(*Config).Normalize()` | The user's overrides, kept in settings.json as `findings` (S2): kinds switched off, values by kind and threshold key, at most 32 watch rules. A missing entry means the default. `Normalize` drops unknown kinds and keys and non-numbers, clamps each value to its threshold's range (rounding whole ones), sorts and dedupes `Off`, keeps the first 32 rules and gives a rule without a valid grade `medium`; one bad entry never discards the rest. The findings key, which the cache will compare, covers `Version`, every detector's on-state and values and the rules. |
 | `Detectors() []Detector`; `Detector{Name, Title, Help, On, Thresholds}`, `Threshold{Key, Label, Unit, Default, Min, Max, Step, Integer}` | Every kind in the engine's order (D192), for the settings pane: its kept name, title, one-line help, whether it is on by default, and its adjustable numbers. Every default is provisional until tuned on real captures (D148(9)). Shared, read-only. |
+| `CheckWatch(expr) error` | Whether `expr` can be a watch rule: the filter grammar accepts it and it doesn't use `finding` (K5). The error is an `*engine.FilterError` whose `Pos` and `End` mark what to underline (the `finding` token for K5). |
 | `KindTitle(k)`, `FamilyTitle(family)` | A kind's title ("Port scan") and a family's ("Scans"). |
 | `Describe(f, c) Description{Subject, Summary}` | A finding in words: the subject ("10.99.1.1", "10.99.1.1 → 10.0.0.10" with the side that opened its flows first, "host:port → host:port" for a flow, a protocol, or "the capture") and a summary in numbers ("reached 100 ports in 5s, 95 % unanswered or refused; most pairs here reach 1"). Counts that saturate in the engine read as a lower bound ("65,535 or more"); a fallback to a fixed threshold and a step down for a one-way capture are said. |
 | `HealthReliable(c) bool` | Whether `c`'s TCP health counts can be trusted: `Backwards` under 1 % of IP packets and `Repeats` under 10 % of TCP packets (the `context.out-of-order` and `context.repeats` defaults, D180(6), D182(2)). The Flows pane flags its health columns when false; true until indexing has ended. Health findings are left out when false. |
@@ -154,9 +155,13 @@ there is one (none otherwise, the rows telling such findings apart), and, from n
 discovery, has the ICMPv6 flows its endpoints sent those messages in. `header.ttl` takes a way's
 TTL spread only from one starting TTL (64, 128, 255) or with RSTs starting from 255 and other
 packets not; `header.ip-proto` counts IPv6 in IPv4, GRE, ESP and AH as usual; `pattern.long-lived`
-needs at least an hour (D184). Not yet landed: UDP probes
-refused by ICMP port unreachable, watch rules and `CheckWatch` (on `MatchFlows` and
-`UsesFindings`).
+needs at least an hour (D184). Watch rules run in one `MatchFlows` pass (D185): a finding per
+rule and conversation it matches, made of the matched flows, its numbers the packets sent the
+ways that matched (at least the rule's `MinPackets`), graded as the rule says, `Rule` its index in
+`Config.Watch`; a rule `CheckWatch` refuses is left out and logged. ICMP message, fragment and
+redirect findings span their messages: the window (or the capture) cut to the first and last
+packets of the flows that carried them; a sweep names its sender's own addresses as MAC entry
+rows. Not yet landed: UDP probes refused by ICMP port unreachable.
 
 ## 3. Captures and decoding
 

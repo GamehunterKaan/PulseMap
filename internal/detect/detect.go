@@ -34,6 +34,7 @@ var steps = []func(r *run){
 	(*run).tableFull,
 	(*run).records,
 	(*run).macs,
+	(*run).watch,
 	func(r *run) {
 		if r.oneWay() {
 			r.qualifyOneWay()

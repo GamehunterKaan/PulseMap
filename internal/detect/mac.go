@@ -277,8 +277,12 @@ func (r *run) sweep(t *engine.MACTable, row int, rows []int, nd map[engine.Endpo
 	if isND {
 		members, more = ndMembers(nd, sel)
 	}
+	var entries []uint32 // the sender's own addresses, so a sweeper without IP traffic is named
+	for _, er := range rows[:min(len(rows), maxRows)] {
+		entries = append(entries, uint32(er))
+	}
 	r.add(finding{kind: kind, grade: gradeBy(scaled, need), subject: sel, members: members, more: more, spans: []engine.Window{span(s.First, s.Last)},
-		weight: int64(s.Targets), frames: pickFrames(s.Frames), macSenders: []uint32{uint32(row)},
+		weight: int64(s.Targets), frames: pickFrames(s.Frames), macEntries: sortedIDs(entries), macSenders: []uint32{uint32(row)},
 		nums: []num{{nHosts, int64(s.Targets)}, {nDuration, int64(d)}, {nPeak, int64(s.PeakPerSecond)}}})
 }
 

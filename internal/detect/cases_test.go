@@ -16,20 +16,21 @@ import (
 // TestCases runs detection with the defaults on every pmgen case family (D190(3)) and holds it to
 // the manifest, strictly: every finding listed is found, by kind, subject and time (±1 s); no near
 // miss is; and a finding the manifest doesn't list fails unless graded low, which is logged.
-// Families not in strictFamilies yet log their mismatches instead of failing.
 func TestCases(t *testing.T) {
 	for _, fam := range cases.Families() {
 		t.Run(fam, func(t *testing.T) {
 			fail := t.Errorf
-			if !strictFamilies[fam] {
-				fail = t.Logf
-			}
 			cc, err := cases.Generate(fam, 1)
 			if err != nil {
 				t.Fatal(err)
 			}
 			c := openCase(t, cc)
-			got := detectOn(t, c)
+			var cfg Config
+			for _, r := range cc.Rules {
+				cfg.Watch = append(cfg.Watch, WatchRule{Name: r.Name, Filter: r.Filter, Grade: r.Grade})
+			}
+			cfg.Normalize()
+			got := detectWith(t, c, cfg)
 			subj := make([]caseSubject, len(got))
 			for i, f := range got {
 				subj[i] = subjectOf(c, f)
@@ -38,6 +39,9 @@ func TestCases(t *testing.T) {
 			matches := func(e cases.Expect, i int, timed bool) bool {
 				f := got[i]
 				if f.Kind.String() != e.Kind || !subj[i].is(e.Subject) || (e.Proto != "" && f.Proto.String() != e.Proto) {
+					return false
+				}
+				if e.Rule != "" && (int(f.Rule) >= len(cc.Rules) || cc.Rules[f.Rule].Name != e.Rule) {
 					return false
 				}
 				return !timed || inTime(f.Spans, e)
@@ -55,7 +59,7 @@ func TestCases(t *testing.T) {
 			}
 			for _, e := range cc.NotFindings {
 				for i := range got {
-					if matches(e, i, false) {
+					if matches(e, i, e.From != "") {
 						used[i] = true
 						fail("near miss fired: %s on %v (%s): %s", e.Kind, e.Subject, e.Why, Describe(got[i], c).Summary)
 					}
@@ -75,11 +79,6 @@ func TestCases(t *testing.T) {
 		})
 	}
 }
-
-// strictFamilies are the families held strictly; the rest wait on matching spans as detect
-// reports them (windows of 1.5 w, the whole capture for counts), time on near misses without a
-// subject, and the watch detector.
-var strictFamilies = map[string]bool{"scan": true}
 
 func openCase(t *testing.T, cc *cases.Capture) *engine.Capture {
 	t.Helper()

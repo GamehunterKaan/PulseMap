@@ -168,7 +168,7 @@ func toSet(fs []finding, omitted map[string]int, key [32]byte, nflows int) engin
 			panic("detect: no engine kind " + f.kind)
 		}
 		e := engine.Finding{Kind: k, Grade: engine.Grade(f.grade), Subject: f.subject, Spans: f.spans, Proto: f.proto,
-			Frames: f.frames, MACEntries: f.macEntries, MACSenders: f.macSenders}
+			Frames: f.frames, MACEntries: f.macEntries, MACSenders: f.macSenders, Rule: f.rule}
 		if !k.Context() && len(f.members) > 0 {
 			if set.KindFlows[k] == nil {
 				set.KindFlows[k] = make(engine.FlowBits, words)
