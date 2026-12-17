@@ -120,6 +120,12 @@ session the same afternoon.
   first one's answer. Give each test script its own URL. Windows' auto-proxy service
   (`WinHttpAutoProxySvc`) can't be stopped even by a CI runner's administrator (error 5).
 
+- **A "directory is not empty" from `t.TempDir` cleanup is a late writer, not Windows being slow.**
+  `TestClearIndexCache` flaked once in about 50 (#38): detection, stopped without waiting, still
+  renamed `findings.tmp` into the cache entry after `Close` returned. To find such a writer,
+  register a cleanup before the one that closes, list the folder, sleep, list again, and log the
+  difference; then make the closing call wait rather than retrying the removal.
+
 ### PowerShell (the gate)
 - **`$x = if (...) { @('a') } else { @('b') }` gives a string, not an array**: PowerShell unrolls
   a one-element array, and splatting the string (`go vet @x`) passes it one character at a time.

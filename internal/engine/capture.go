@@ -275,6 +275,10 @@ func (c *Capture) Close() error {
 		}
 		if c.entry != nil {
 			c.entry.discard() // cancelled, closed early or too large: not kept (D66)
+			// A findings write under way finishes before Close returns, and none starts after:
+			// saveFindings checks closed under this lock (#38).
+			c.entry.saving.Lock()
+			c.entry.saving.Unlock()
 		}
 	})
 	return err

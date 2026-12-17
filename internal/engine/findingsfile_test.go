@@ -289,3 +289,26 @@ func TestFindingsUnread(t *testing.T) {
 		t.Errorf("a set with Unread was kept: %v", err)
 	}
 }
+
+// Close waits for a findings write under way: a caller removing the cache folder after Close never
+// races a late findings.tmp (#38).
+func TestCloseWaitsForFindingsWrite(t *testing.T) {
+	_, _, c := findingsEntry(t)
+	c.entry.saving.Lock() // a write under way
+	closed := make(chan struct{})
+	go func() {
+		c.Close()
+		close(closed)
+	}()
+	select {
+	case <-closed:
+		t.Fatal("Close returned during a findings write")
+	case <-time.After(50 * time.Millisecond):
+	}
+	c.entry.saving.Unlock()
+	select {
+	case <-closed:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Close never returned")
+	}
+}
