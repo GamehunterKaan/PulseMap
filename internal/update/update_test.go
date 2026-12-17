@@ -189,6 +189,39 @@ func TestChoiceDuringCheckKept(t *testing.T) {
 	}
 }
 
+// A dismissed notice stays hidden until a newer release appears (D210(3)); the choice is kept.
+func TestDismissed(t *testing.T) {
+	clock, _ := fake(t, 200, `{"tag_name":"v1.1.0"}`)
+	dir := t.TempDir()
+	SetChoice(dir, true)
+	rel, newer, _ := check(t, dir, "1.0.0")
+	if !newer {
+		t.Fatal("v1.1.0 not offered")
+	}
+	for _, bad := range []string{"", "1.1", "v1.1.0-rc.1", "1.1.0; x"} {
+		if err := Dismiss(dir, bad); err == nil {
+			t.Errorf("Dismiss(%q) accepted", bad)
+		}
+	}
+	if err := Dismiss(dir, rel.Version); err != nil {
+		t.Fatal(err)
+	}
+	if s := Load(dir); s.Dismissed != "1.1.0" || !s.Asked || !s.On {
+		t.Errorf("state %+v", s)
+	}
+	if _, newer, _ := check(t, dir, "1.0.0"); newer {
+		t.Error("dismissed v1.1.0 offered again the same day")
+	}
+	*clock = clock.Add(25 * time.Hour) // asks GitHub again, which still says v1.1.0
+	if _, newer, _ := check(t, dir, "1.0.0"); newer {
+		t.Error("dismissed v1.1.0 offered again the next day")
+	}
+	fake(t, 200, `{"tag_name":"v1.2.0"}`) // a fresh clock: LastCheck is in its future, so it asks
+	if rel, newer, _ := check(t, dir, "1.0.0"); !newer || rel.Version != "1.2.0" {
+		t.Errorf("v1.2.0 after dismissing v1.1.0: %+v, %v", rel, newer)
+	}
+}
+
 // A missing, damaged or other-version file reads as never asked, off; a saved one reads back.
 func TestStateFile(t *testing.T) {
 	dir := t.TempDir()
@@ -198,6 +231,10 @@ func TestStateFile(t *testing.T) {
 		if s := Load(dir); s.Asked || s.On && b != `{"version":1,"on":true,"latest":"v1.0.0; x"}` || s.Latest != "" {
 			t.Errorf("%q read as %+v", b, s)
 		}
+	}
+	os.WriteFile(path, []byte(`{"version":1,"asked":true,"dismissed":"1.0.0; x"}`), 0o644)
+	if s := Load(dir); !s.Asked || s.Dismissed != "" {
+		t.Errorf("a damaged dismissed version read as %+v", s)
 	}
 	os.Remove(path)
 	if s := Load(dir); s != (State{}) {

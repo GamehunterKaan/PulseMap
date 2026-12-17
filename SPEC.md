@@ -882,7 +882,8 @@ by hand (D172).
   command "Check for updates daily", ticked when on, changes the answer. A newer release shows in
   the same strip, "PulseMap <version> is out.", with [Open release page], which opens the link
   `internal/update` built in the default browser, and [Dismiss], which hides it until a newer
-  version appears. The strip pushes the panes down by its height; every pane keeps its place.
+  version appears: `update.json` keeps the dismissed version, and the check offers nothing up to
+  it. The strip pushes the panes down by its height; every pane keeps its place.
 - **Uninstall:** the MSI removes the program; settings stay.
 
 ## 12. Platforms and build (D5)

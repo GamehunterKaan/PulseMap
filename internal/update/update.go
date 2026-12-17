@@ -26,6 +26,7 @@ type State struct {
 	On        bool      // the user agreed to the check
 	LastCheck time.Time // when the last request was started, whether it worked or not
 	Latest    string    // the latest release's tag the last request saw, "" if none yet
+	Dismissed string    // the version whose notice the user dismissed, "1.2.0", or ""
 }
 
 // Release is a newer release to tell the user about.
@@ -58,6 +59,7 @@ type stateFile struct {
 	On        bool      `json:"on"`
 	LastCheck time.Time `json:"lastCheck"`
 	Latest    string    `json:"latest"`
+	Dismissed string    `json:"dismissed"`
 }
 
 // Load reads dir/update.json. A missing, damaged or other-version file reads as never asked, off.
@@ -76,11 +78,15 @@ func load(dir string) State {
 	if _, ok := parseTag(f.Latest); !ok {
 		f.Latest = ""
 	}
-	return State{Asked: f.Asked, On: f.On, LastCheck: f.LastCheck, Latest: f.Latest}
+	if _, ok := parseTag(f.Dismissed); !ok {
+		f.Dismissed = ""
+	}
+	return State{Asked: f.Asked, On: f.On, LastCheck: f.LastCheck, Latest: f.Latest, Dismissed: f.Dismissed}
 }
 
 func save(dir string, s State) error {
-	b, err := json.MarshalIndent(stateFile{stateVersion, s.Asked, s.On, s.LastCheck, s.Latest}, "", "  ")
+	f := stateFile{stateVersion, s.Asked, s.On, s.LastCheck, s.Latest, s.Dismissed}
+	b, err := json.MarshalIndent(f, "", "  ")
 	if err != nil {
 		return err
 	}
@@ -113,7 +119,21 @@ func SetChoice(dir string, on bool) error {
 	return save(dir, s)
 }
 
-// Check says whether a release newer than version exists. Only with the check on, for a release
+// Dismiss records that the user dismissed the notice for version (a Release's Version): Check
+// doesn't offer it, or anything older, again (D210(3)).
+func Dismiss(dir, version string) error {
+	v, ok := parseTag(version)
+	if !ok {
+		return fmt.Errorf("update: can't dismiss %.40q: not a release version", version)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	s := load(dir)
+	s.Dismissed = v.String()
+	return save(dir, s)
+}
+
+// Check says whether a release newer than version, and newer than a dismissed one, exists. Only with the check on, for a release
 // version, and 24 hours after the last attempt (or with that attempt in the future, from a wrong
 // clock) does it ask GitHub; the attempt is stamped first, so a failure, a hang or a second
 // instance doesn't ask again that day. Otherwise it answers from the last answer seen. Off, or
@@ -130,7 +150,7 @@ func Check(ctx context.Context, dir, version string) (Release, bool, error) {
 	t := now()
 	if !s.LastCheck.IsZero() && !s.LastCheck.After(t) && t.Sub(s.LastCheck) < interval {
 		mu.Unlock()
-		rel, newer := answer(s.Latest, cur)
+		rel, newer := answer(s.Latest, cur, s.Dismissed)
 		return rel, newer, nil
 	}
 	s.LastCheck = t
@@ -141,7 +161,7 @@ func Check(ctx context.Context, dir, version string) (Release, bool, error) {
 	}
 	tag, err := latestTag(ctx)
 	if err != nil {
-		rel, newer := answer(s.Latest, cur)
+		rel, newer := answer(s.Latest, cur, s.Dismissed)
 		return rel, newer, err
 	}
 	mu.Lock()
@@ -149,13 +169,16 @@ func Check(ctx context.Context, dir, version string) (Release, bool, error) {
 	s.Latest = tag
 	err = save(dir, s)
 	mu.Unlock()
-	rel, newer := answer(tag, cur)
+	rel, newer := answer(tag, cur, s.Dismissed)
 	return rel, newer, err
 }
 
-func answer(tag string, cur version) (Release, bool) {
+func answer(tag string, cur version, dismissed string) (Release, bool) {
 	v, ok := parseTag(tag)
 	if !ok || !v.newerThan(cur) {
+		return Release{}, false
+	}
+	if d, ok := parseTag(dismissed); ok && !v.newerThan(d) {
 		return Release{}, false
 	}
 	return Release{Version: v.String(), URL: releasesPage + url.PathEscape(tag)}, true
