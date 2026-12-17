@@ -544,6 +544,15 @@ func (v *View) settleFindings(now time.Time) time.Time {
 	return time.Time{}
 }
 
+// servedRules are the watch rules the findings shown were made with; none before any list.
+func (v *View) servedRules() []detect.WatchRule {
+	if v.detect == nil {
+		return nil
+	}
+	cfg, _ := v.detect.Served()
+	return cfg.Watch
+}
+
 func (v *View) stopDetect() {
 	if v.detect != nil {
 		v.detect.Stop()

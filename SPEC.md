@@ -441,8 +441,9 @@ dir       = "src" | "dst"
   read"), and another names, by title, the kinds not looked for because their packets couldn't be
   read (a damaged index, `Unread`), saying the log has why; with no list that sentence replaces
   "Every detector that is on ran over the whole capture". A list shows two lines a finding: a three-step strength meter in the findings' colour
-  (coral red #ff6b6b dark, crimson #c8283c light), or an "i" for a context finding; the kind, its
-  subject and its start; then the summary, cut with "…" where the pane is too narrow. Above it a
+  (coral red #ff6b6b dark, crimson #c8283c light), or an "i" for a context finding; the kind (a
+  watch finding "Watch rule: <name>", named by the rules its list was made with, so an edit not
+  yet run renames nothing), its subject and its start; then the summary, cut with "…" where the pane is too narrow. Above it a
   search field (every word must match: a subnet such as 10.0.0.0/24 by the subject's addresses
   and a MAC finding's addresses, which may have no endpoint; any other word anywhere in the
   finding's words), a strength menu (any, medium and up, high), a

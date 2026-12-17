@@ -36,7 +36,7 @@ import (
 
 func init() {
 	registerPane(PaneFindings, func(v *View) pane {
-		p := &Findings{s: &v.shared, wake: v.redraw, focused: func() bool { return v.hasFocus(PaneFindings) },
+		p := &Findings{s: &v.shared, wake: v.redraw, focused: func() bool { return v.hasFocus(PaneFindings) }, rules: v.servedRules,
 			menu:  func(at image.Point, entries []menuEntry) { v.paneMenu(PaneFindings, at, entries) },
 			front: func() { v.dock.Show(PaneFindings); v.focus = PaneFindings }}
 		p.reset()
@@ -64,6 +64,7 @@ var findingStrengths = [...]string{engine.GradeLow: "any", engine.GradeMedium: "
 
 // Findings is the Findings pane.
 type Findings struct {
+	rules   func() []detect.WatchRule // the watch rules of the list served (detect's Served)
 	s       *shared
 	wake    func()
 	focused func() bool
@@ -103,8 +104,9 @@ type findingRow struct {
 
 // findingRows is a list's words, made once per list.
 type findingRows struct {
-	list []engine.Finding
-	rows []findingRow
+	list  []engine.Finding
+	rules []detect.WatchRule // the watch rules the list was made with, which name its watch findings
+	rows  []findingRow
 }
 
 // shownKey is what the rows shown were chosen and ordered by.
@@ -119,7 +121,7 @@ type shownKey struct {
 }
 
 func (p *Findings) reset() {
-	*p = Findings{s: p.s, wake: p.wake, focused: p.focused, menu: p.menu, front: p.front, made: make(chan *findingRows, 1),
+	*p = Findings{s: p.s, wake: p.wake, focused: p.focused, menu: p.menu, front: p.front, rules: p.rules, made: make(chan *findingRows, 1),
 		bold: cellText{font: font.Font{Weight: font.Bold}}}
 	p.search.SingleLine, p.search.Submit = true, true
 	p.s.choice = findingChoice{minGrade: engine.GradeLow, hidden: map[engine.FindingKind]bool{}}
@@ -143,9 +145,12 @@ func (p *Findings) layout(gtx layout.Context, th *Theme) {
 		p.copy = nil
 	}
 	list, marks, st := p.s.view().Findings()
+	rules := p.rules()
 	p.receive(list)
-	if !p.making && (p.rows == nil || !sameList(p.rows.list, list)) {
-		p.describe(c, list)
+	// Detect notes the rules a list was made with just after handing it over: words made in
+	// between are made again once they're known.
+	if !p.making && (p.rows == nil || !sameList(p.rows.list, list) || !slices.Equal(p.rows.rules, rules)) {
+		p.describe(c, list, rules)
 		p.receive(list)
 	}
 
@@ -198,12 +203,15 @@ func sameList(a, b []engine.Finding) bool {
 
 // describe words list off the frame: detect's Describe costs microseconds a finding, and a list
 // holds up to 10,000.
-func (p *Findings) describe(c *engine.Capture, list []engine.Finding) {
+func (p *Findings) describe(c *engine.Capture, list []engine.Finding, rules []detect.WatchRule) {
 	job := func() *findingRows {
-		out := &findingRows{list: list, rows: make([]findingRow, len(list))}
+		out := &findingRows{list: list, rules: rules, rows: make([]findingRow, len(list))}
 		eps, convs, flows := c.Endpoints(), c.Conversations(), c.Flows()
 		for i := range list {
 			out.rows[i] = wordFinding(&list[i], c, eps, convs, flows)
+			if f := &list[i]; f.Kind == kindWatch && int(f.Rule) < len(rules) && rules[f.Rule].Name != "" {
+				out.rows[i].title += ": " + rules[f.Rule].Name
+			}
 		}
 		return out
 	}
@@ -242,6 +250,16 @@ func sameFinding(a, b *engine.Finding) bool {
 		slices.Equal(a.Subject.Flows, b.Subject.Flows) &&
 		slices.Equal(a.MACEntries, b.MACEntries) && slices.Equal(a.MACSenders, b.MACSenders)
 }
+
+// kindWatch is the watch rules' kind, whose findings are named by their rule.
+var kindWatch = func() engine.FindingKind {
+	for _, k := range engine.Kinds() {
+		if k.String() == "watch" {
+			return k
+		}
+	}
+	panic("ui: no watch kind")
+}()
 
 // describeFinding words a finding: detect's, replaced in render tests so their pictures don't
 // follow detect's wording.

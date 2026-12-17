@@ -701,6 +701,37 @@ func TestWatchRulesRerun(t *testing.T) {
 			t.Fatalf("a watch finding names rule %d of %d", f.Rule, len(cfg.Watch))
 		}
 	}
+	// Its row is named by the rule the list was made with: an edit not yet run leaves it.
+	p := v.panes[PaneFindings].(*Findings)
+	named := func(want string) bool {
+		for range 500 {
+			h.frame()
+			if p.rows != nil {
+				for _, r := range p.rows.rows {
+					if r.f.Kind == kindWatch && r.title == "Watch rule: "+want {
+						return true
+					}
+				}
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		return false
+	}
+	first := cfg.Watch[0].Name
+	if !named(first) {
+		t.Fatalf("no row named %q", "Watch rule: "+first)
+	}
+	edited := clone(cfg)
+	edited.Watch[0].Name = "renamed"
+	v.setFindingsConfig(edited)
+	h.frame()
+	if !named(first) {
+		t.Fatal("an edit not yet run renamed the rows")
+	}
+	v.settleFindings(time.Now().Add(settleTime))
+	if !named("renamed") {
+		t.Fatal("the rerun's rows don't carry the new name")
+	}
 
 	// A capture opened after the change starts with the saved rules.
 	v.prefs.settings.Findings.Config = cfg
