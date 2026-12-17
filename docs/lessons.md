@@ -151,6 +151,9 @@ session the same afternoon.
 ### This machine
 - **Use `python3`, not `python`, from Git Bash here.** A stray `python -` waited forever on stdin (the
   Windows Store alias) and blocked a command for 5 minutes. There is no Python in this project.
+- **Python's `open()` reads and writes cp1252 here unless told `encoding='utf-8'`.** A script that
+  added a row with an en dash wrote byte 0x96 into `docs/test-results.md`, invalid UTF-8, and a
+  later script then failed to read `SPEC.md` at all. Pass `encoding='utf-8'` every time.
 - **Python's text mode writes CRLF on Windows**, and gofmt then fails every line of a Go file.
   When a script edits files, open them with `newline=''`.
 - **The shell is not elevated**, and Npcap on this machine lets ordinary users capture (spike S1):
