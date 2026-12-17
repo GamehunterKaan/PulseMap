@@ -177,6 +177,22 @@ type findingsStore struct {
 	setAt bool // a list has been set on this capture
 }
 
+// findingsIdent is what a finding filter's pass is built for: the list served, and whether its
+// view waits for one (no list set and detection not in a final phase, D196 K3).
+type findingsIdent struct {
+	gen     uint64
+	waiting bool
+}
+
+// findingsIdent returns the capture's findings identity and the served list's flows by kind.
+func (x *index) findingsIdent() (findingsIdent, []FlowBits) {
+	s := &x.findings
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	final := s.state.Phase != FindingsExpected && s.state.Phase != FindingsRunning
+	return findingsIdent{gen: s.state.Gen, waiting: !final && !s.setAt}, s.set.KindFlows
+}
+
 func (x *index) changeFindings(f func(s *findingsStore)) {
 	if x.closed.Load() {
 		return
@@ -410,7 +426,8 @@ func (v *View) Findings() ([]Finding, []bool, FindingsState) {
 type markCache struct {
 	mu        sync.Mutex
 	gen       uint64
-	evaluated int // flows of the pass evaluated when the marks were worked out
+	epoch     uint64 // the pass's
+	evaluated int    // flows of the pass evaluated when the marks were worked out
 	finished  bool
 	marks     []bool
 	busy      bool
@@ -427,15 +444,14 @@ func (v *View) findingMarks(list []Finding, gen uint64) []bool {
 		}
 		return marks
 	}
-	fs := v.pass.flows()
-	finished := v.pass.finished.Load()
+	fs, epoch, finished := v.pass.state()
 	m := &v.marks
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	fresh := m.gen == gen && m.evaluated == len(fs)/2 && m.finished == finished
+	fresh := m.gen == gen && m.epoch == epoch && m.evaluated == len(fs)/2 && m.finished == finished
 	if !fresh && !m.busy {
 		m.busy = true
-		go v.workMarks(list, gen, fs, finished)
+		go v.workMarks(list, gen, epoch, fs, finished)
 	}
 	if m.gen != gen || len(m.marks) != len(list) {
 		return make([]bool, len(list))
@@ -444,14 +460,14 @@ func (v *View) findingMarks(list []Finding, gen uint64) []bool {
 }
 
 // workMarks works out marks for list against fs, on its own goroutine.
-func (v *View) workMarks(list []Finding, gen uint64, fs flowSet, finished bool) {
+func (v *View) workMarks(list []Finding, gen, epoch uint64, fs flowSet, finished bool) {
 	x := v.x
 	x.mu.RLock()
 	marks := computeMarks(list, fs, x.flows, x.flowTotals)
 	x.mu.RUnlock()
 	m := &v.marks
 	m.mu.Lock()
-	m.gen, m.evaluated, m.finished, m.marks, m.busy = gen, len(fs)/2, finished, marks, false
+	m.gen, m.epoch, m.evaluated, m.finished, m.marks, m.busy = gen, epoch, len(fs)/2, finished, marks, false
 	m.mu.Unlock()
 	x.changes.Add(1)
 }

@@ -192,7 +192,7 @@ func TestFilterHostIsFullPrefix(t *testing.T) {
 // FuzzParseFilter: no panic, a bounded error position, and a parsed filter evaluates (D25).
 func FuzzParseFilter(f *testing.F) {
 	for _, s := range []string{"tcp", "host 10.0.0.1 and not port 53", "(tcp || icmp) && ip6",
-		"src net fd00::/16 or dst portrange 1-1024", "port 80 or 443", "udp dst port 53", "!(!(ip))"} {
+		"src net fd00::/16 or dst portrange 1-1024", "port 80 or 443", "udp dst port 53", "!(!(ip))", "finding scan.port or not finding", "tcp and finding mac"} {
 		f.Add(s)
 	}
 	keys := []packetKey{key("10.0.0.1", "10.0.0.2", 6, 1, 2), key("fd00::1", "::ffff:10.0.0.1", 17, 53, 53),

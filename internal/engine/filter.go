@@ -20,12 +20,14 @@ import (
 //	          | ["tcp" | "udp"] [dir] ("port" N | "portrange" N "-" N)
 //	          | "tcp" | "udp"
 //	          | [dir] "host" ADDR | [dir] "net" CIDR | dir (ADDR | CIDR)
+//	          | "finding" [NAME]
 //	dir       = "src" | "dst"
 //
 // ADDR is an IPv4 or IPv6 literal, CIDR an address and prefix length with no host bits set (D37);
 // N is 0–65535. At most maxFilterTerms primitives (D38). Without dir,
 // host, net and port match either side. Ports match TCP and UDP only. icmp matches ICMP and
-// ICMPv6. There are no names, no byte offsets and no inherited qualifiers: "port 80 or 443" is an
+// ICMPv6. NAME is a finding kind (scan.port) or family (scan) with flows; finding alone is any
+// finding (D196 §4.3). There are no other names, no byte offsets and no inherited qualifiers: "port 80 or 443" is an
 // error at "443". One evaluator serves the index and, later, live capture.
 
 const (
@@ -38,8 +40,11 @@ const (
 
 // Filter is a parsed filter expression: immutable and safe to share.
 type Filter struct {
-	expr string
-	root node
+	expr    string
+	root    node
+	finding bool // it uses the finding keyword: its first at [fpos, fend)
+	fpos    int
+	fend    int
 }
 
 // String is the expression the filter was parsed from.
@@ -50,6 +55,8 @@ type packetKey struct {
 	src, dst     netip.Addr
 	sport, dport uint16
 	ipProto      uint8
+	flow         FlowID
+	kindFlows    []FlowBits // the served findings' flows by kind (finding); nil: none
 }
 
 // FilterError says what is wrong with an expression and where: [Pos, End) are byte offsets of
@@ -83,6 +90,8 @@ type (
 		src, dst bool
 		protos   []uint8 // 6 and 17, or one of them
 	}
+	// findingNode matches the flows of the served findings of these kinds; nil: of any kind.
+	findingNode struct{ kinds []FindingKind }
 )
 
 func (n orNode) eval(k *packetKey) bool  { return n.a.eval(k) || n.b.eval(k) }
@@ -97,6 +106,22 @@ func (n protoNode) eval(k *packetKey) bool {
 	return false
 }
 func (n familyNode) eval(k *packetKey) bool { return k.src.Is6() == n.v6 }
+func (n findingNode) eval(k *packetKey) bool {
+	if n.kinds == nil {
+		for _, b := range k.kindFlows {
+			if b.Has(k.flow) {
+				return true
+			}
+		}
+		return false
+	}
+	for _, kind := range n.kinds {
+		if int(kind) < len(k.kindFlows) && k.kindFlows[kind].Has(k.flow) {
+			return true
+		}
+	}
+	return false
+}
 func (n addrNode) eval(k *packetKey) bool {
 	return (n.src && n.prefix.Contains(k.src)) || (n.dst && n.prefix.Contains(k.dst))
 }
@@ -144,11 +169,12 @@ func lex(expr string) []token {
 }
 
 type parser struct {
-	expr  string
-	toks  []token
-	i     int
-	depth int
-	terms int
+	expr    string
+	toks    []token
+	i       int
+	depth   int
+	terms   int
+	finding *token // the first finding keyword
 }
 
 func (p *parser) peek() (token, bool) {
@@ -182,7 +208,11 @@ func ParseFilter(expr string) (*Filter, error) {
 		}
 		return nil, p.fail(t, "unexpected %q", t.text)
 	}
-	return &Filter{expr: expr, root: root}, nil
+	f := &Filter{expr: expr, root: root}
+	if t := p.finding; t != nil {
+		f.finding, f.fpos, f.fend = true, t.pos, t.end
+	}
+	return f, nil
 }
 
 func (p *parser) or() (node, error) {
@@ -258,7 +288,7 @@ func (p *parser) unary() (node, error) {
 
 func isPrimitiveStart(s string) bool {
 	switch s {
-	case "ip", "ip6", "icmp", "tcp", "udp", "src", "dst", "host", "net", "port", "portrange":
+	case "ip", "ip6", "icmp", "tcp", "udp", "src", "dst", "host", "net", "port", "portrange", "finding":
 		return true
 	}
 	return false
@@ -306,6 +336,11 @@ func (p *parser) primitive() (node, error) {
 			return p.portPrimitive([]uint8{6, 17})
 		}
 		return p.addrPrimitive()
+	case "finding":
+		if p.finding == nil {
+			p.finding = &t
+		}
+		return p.findingPrimitive()
 	case ")":
 		return nil, p.fail(t, "unexpected \")\"")
 	case "and", "or", "&&", "||":
@@ -318,6 +353,44 @@ func (p *parser) primitive() (node, error) {
 		return nil, p.fail(t, "%q needs a primitive before it, such as \"host\" or \"port\"", t.text)
 	}
 	return nil, p.fail(t, "unknown word %q", t.text)
+}
+
+// findingPrimitive is what follows "finding": a kind or family name, taken before any test for
+// a literal since kind names hold a dot, or nothing.
+func (p *parser) findingPrimitive() (node, error) {
+	t, ok := p.peek()
+	switch {
+	case !ok, isPrimitiveStart(t.text):
+		return findingNode{}, nil
+	}
+	switch t.text {
+	case "and", "or", "&&", "||", "not", "!", "(", ")":
+		return findingNode{}, nil
+	}
+	p.i++
+	var kinds []FindingKind
+	if k, ok := KindByName(t.text); ok {
+		kinds = []FindingKind{k}
+	} else {
+		for _, k := range Kinds() {
+			if k.Family() == t.text {
+				kinds = append(kinds, k)
+			}
+		}
+	}
+	switch {
+	case kinds == nil:
+		return nil, p.fail(t, "%q is no finding kind or family, such as scan or scan.port", t.text)
+	case kinds[0].Context():
+		return nil, p.fail(t, "%q findings have no flows to match", t.text)
+	}
+	return findingNode{kinds}, nil
+}
+
+// UsesFindings reports whether f uses the finding keyword and where its first is, as byte offsets
+// [pos, end) of the expression: a watch rule can't (D196 K5).
+func (f *Filter) UsesFindings() (pos, end int, ok bool) {
+	return f.fpos, f.fend, f.finding
 }
 
 // lookAfterDir returns the word after an optional src or dst, without consuming anything.
@@ -456,14 +529,23 @@ var flowStep = 1 << 14
 // far, so until the set is complete they undercount and never overcount. Then, chunk by chunk as
 // indexing seals them, it builds the filter's per-block totals, so filtered activity costs what
 // unfiltered does (D67). s.mu is a leaf: x.mu is never taken while holding it.
+//
+// A pass whose filter uses finding is built for one findings identity (findingsIdent) and is
+// reset in place, from nothing, when the capture's moves (D196 §4.3, §11 (b)); its goroutine
+// then lives until its view is released or the capture closes. While no list is set and
+// detection hasn't reached a final phase, it evaluates no flows: its view matches nothing.
 type filterPass struct {
 	f        *Filter
 	mu       sync.Mutex
 	set      flowSet         // the flows evaluated so far; never nil
 	blocks   [][]protoTotals // per chunk passed: the filter's totals per block
+	ident    findingsIdent   // what the set is built for (finding only)
+	epoch    uint64          // moves on every reset
 	passed   atomic.Int64
 	finished atomic.Bool
 	stopped  atomic.Bool // its view was released
+
+	kindFlows []FlowBits // the findings evaluated against; the pass goroutine's own
 }
 
 func newFilterPass(f *Filter) *filterPass { return &filterPass{f: f, set: flowSet{}} }
@@ -476,6 +558,25 @@ func (s *filterPass) flows() flowSet {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.set[:len(s.set):len(s.set)]
+}
+
+// state returns the flow set evaluated so far, the pass's epoch and whether it had finished.
+func (s *filterPass) state() (flowSet, uint64, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.set[:len(s.set):len(s.set)], s.epoch, s.finished.Load()
+}
+
+// done reports whether the pass has caught up with a finished index for the capture's findings
+// identity as it is now: false again once that moves (D196 §11 (b)).
+func (s *filterPass) done(x *index) bool {
+	if !s.f.finding {
+		return s.finished.Load()
+	}
+	id, _ := x.findingsIdent()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.finished.Load() && s.ident == id
 }
 
 // filtered returns the pass's block totals of chunk ci, or nil if it hasn't got there.
@@ -494,7 +595,10 @@ func (s *filterPass) run(x *index) {
 	for !x.closed.Load() && !s.stopped.Load() {
 		switch s.step(x) {
 		case stepDone:
-			return
+			if !s.f.finding {
+				return
+			}
+			time.Sleep(20 * time.Millisecond) // until the findings identity moves
 		case stepIdle:
 			time.Sleep(20 * time.Millisecond)
 		}
@@ -519,13 +623,33 @@ func (s *filterPass) step(x *index) stepResult {
 	if x.closed.Load() {
 		return stepDone
 	}
+	if s.f.finding {
+		id, kf := x.findingsIdent()
+		s.mu.Lock()
+		reset := id != s.ident || s.epoch == 0
+		s.mu.Unlock()
+		if reset { // only this goroutine writes the set: fresh slices, so no query's snapshot changes
+			s.finished.Store(false)
+			s.passed.Store(0)
+			s.mu.Lock()
+			s.set, s.blocks, s.ident = flowSet{}, nil, id
+			s.epoch++
+			s.mu.Unlock()
+			s.kindFlows = kf
+			x.changes.Add(1)
+		}
+		if id.waiting {
+			return stepIdle
+		}
+	}
 	s.mu.Lock()
 	evaluated, next := len(s.set)/2, len(s.blocks)
 	s.mu.Unlock()
 	if evaluated < len(flows) { // only this goroutine appends to the set
 		add := make(flowSet, 0, 2*flowStep)
 		for _, fl := range flows[evaluated:min(evaluated+flowStep, len(flows))] {
-			k := packetKey{src: eps[fl.A].Addr, dst: eps[fl.B].Addr, sport: fl.APort, dport: fl.BPort, ipProto: fl.IPProto}
+			k := packetKey{src: eps[fl.A].Addr, dst: eps[fl.B].Addr, sport: fl.APort, dport: fl.BPort, ipProto: fl.IPProto,
+				flow: fl.ID, kindFlows: s.kindFlows}
 			fromA := s.f.matchKey(&k)
 			k.src, k.dst, k.sport, k.dport = k.dst, k.src, k.dport, k.sport
 			add = append(add, fromA, s.f.matchKey(&k))
@@ -564,8 +688,9 @@ func (s *filterPass) step(x *index) stepResult {
 		return stepMore
 	}
 	if finished {
-		s.finished.Store(true)
-		x.changes.Add(1)
+		if !s.finished.Swap(true) {
+			x.changes.Add(1)
+		}
 		return stepDone
 	}
 	return stepIdle
@@ -589,7 +714,8 @@ func b2u(v bool) uint64 {
 }
 
 // MatchFlows evaluates each filter on every flow, each direction, in one pass over the flow
-// table off the caller's lock (D196 D4, C3): watch rules. Returns ErrIndexing before indexing
+// table off the caller's lock (D196 D4, C3): watch rules. Refuses a filter using finding (K5),
+// naming its index. Returns ErrIndexing before indexing
 // has ended, ErrClosed once the capture is closed, and ctx's error once it is done.
 func (c *Capture) MatchFlows(ctx context.Context, fs []*Filter) ([]FlowDirBits, error) {
 	x := c.x
@@ -602,6 +728,11 @@ func (c *Capture) MatchFlows(ctx context.Context, fs []*Filter) ([]FlowDirBits, 
 		return nil, ErrClosed
 	case !finished:
 		return nil, ErrIndexing
+	}
+	for i, f := range fs {
+		if f.finding {
+			return nil, fmt.Errorf("engine: watch rule %d uses \"finding\"", i)
+		}
 	}
 	out := make([]FlowDirBits, len(fs))
 	for i := range out {

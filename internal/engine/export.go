@@ -38,7 +38,8 @@ type ExportOptions struct {
 
 // Export writes the packets of v (its filter and selection) in w to a new capture file at dst
 // (D122). It first waits, cancellable by ctx, until indexing has ended and v's Progress is Done,
-// so it never writes too few packets (D90). It refuses dst being the
+// so it never writes too few packets (D90); a view whose filter uses finding is waited for again
+// if new findings reset its pass while its packets were marked. It refuses dst being the
 // capture itself, an empty result, a damaged index and a capture file changed since it was opened
 // or while it is exported (by size or modification time); it writes a temporary file in dst's
 // folder and renames it to dst, leaving nothing behind on failure. Unlike queries it returns an
@@ -76,8 +77,29 @@ func (c *Capture) Export(ctx context.Context, dst string, v *View, w Window, opt
 		return ExportResult{}, err
 	}
 	// A record takes at least 16 bytes of the file, which bounds the frame numbers a cached
-	// index may claim (#18).
-	want, last, err := v.frames(ctx, w, uint64(info.Size()/16))
+	// index may claim (#18). A finding view's pass reset by new findings meanwhile (its epoch
+	// moved) is waited for again, so the packets come from one complete flow set (D196 R2).
+	var want []uint64
+	var last uint64
+	for {
+		var epoch uint64
+		if v.pass != nil {
+			_, epoch, _ = v.pass.state()
+			if !v.pass.done(c.x) {
+				if err = c.settle(ctx, v); err != nil {
+					break
+				}
+				continue
+			}
+		}
+		want, last, err = v.frames(ctx, w, uint64(info.Size()/16))
+		if err != nil || v.pass == nil {
+			break
+		}
+		if _, now, _ := v.pass.state(); now == epoch {
+			break // done when marking began and not reset since: one complete set
+		}
+	}
 	if err == nil && c.x.readErr.Load() != nil {
 		err = errIndexDamaged // a block that failed its check was left out: too few packets (#18)
 	}

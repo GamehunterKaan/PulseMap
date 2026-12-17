@@ -320,7 +320,7 @@ func (v *View) Progress() Progress {
 		v.x.mu.RLock()
 		p.TotalBytes = v.x.fileEnd + int64(len(v.x.tail))*recordSize
 		v.x.mu.RUnlock()
-		p.BytesRead, p.Done = s.passed.Load()*recordSize, s.finished.Load()
+		p.BytesRead, p.Done = s.passed.Load()*recordSize, s.done(v.x)
 	}
 	return p
 }

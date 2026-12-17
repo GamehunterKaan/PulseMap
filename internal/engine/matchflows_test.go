@@ -3,7 +3,9 @@ package engine
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
+	"time"
 )
 
 // TestMatchFlows: every rule on every flow, per direction, in one call (D196 D4, C3).
@@ -61,5 +63,34 @@ func TestMatchFlows(t *testing.T) {
 	c.Close()
 	if _, err := c.MatchFlows(context.Background(), fs); !errors.Is(err, ErrClosed) {
 		t.Errorf("closed: %v", err)
+	}
+}
+
+// TestMatchFlowsWide: flows past the first word of bits; a rule using finding is refused by index.
+func TestMatchFlowsWide(t *testing.T) {
+	var pkts []timed
+	for i := range 70 {
+		pkts = append(pkts, timed{time.Duration(i) * time.Millisecond, v4(1, 2, 17, ports(uint16(1000+i), 53, 8))})
+	}
+	c := openBytes(t, pcapOf(t, pkts...))
+	if n := len(c.Flows()); n != 70 {
+		t.Fatalf("%d flows", n)
+	}
+	odd, _ := ParseFilter("src port 1033 or dst port 1069")
+	got, err := c.MatchFlows(context.Background(), []*Filter{odd})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, fl := range c.Flows() {
+		for _, fromB := range []bool{false, true} {
+			want := (fl.APort == 1033 && !fromB) || (fl.APort == 1069 && fromB)
+			if got[0].Has(fl.ID, fromB) != want {
+				t.Errorf("flow %d (port %d) from B %v: %v", fl.ID, fl.APort, fromB, !want)
+			}
+		}
+	}
+	fin, _ := ParseFilter("finding")
+	if _, err := c.MatchFlows(context.Background(), []*Filter{odd, fin}); err == nil || !strings.Contains(err.Error(), "rule 1") {
+		t.Errorf("finding rule: %v", err)
 	}
 }
