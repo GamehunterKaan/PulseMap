@@ -613,12 +613,13 @@ func (c *Capture) MatchFlows(ctx context.Context, fs []*Filter) ([]FlowDirBits, 
 		}
 		k := packetKey{src: eps[fl.A].Addr, dst: eps[fl.B].Addr, sport: fl.APort, dport: fl.BPort, ipProto: fl.IPProto}
 		r := packetKey{src: k.dst, dst: k.src, sport: k.dport, dport: k.sport, ipProto: k.ipProto}
+		word, bit := id>>5, uint(id)%32*2
 		for i, f := range fs {
 			if f.matchKey(&k) {
-				out[i][id>>5] |= 1 << (uint(id)&31<<1)
+				out[i][word] |= 1 << bit
 			}
 			if f.matchKey(&r) {
-				out[i][id>>5] |= 1 << (uint(id)&31<<1 | 1)
+				out[i][word] |= 2 << bit
 			}
 		}
 	}
