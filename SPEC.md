@@ -369,7 +369,9 @@ dir       = "src" | "dst"
   is written. Both wait for indexing to finish, run one at a time off the frame with "Exporting
   n%" in the bar and "Cancel export", and say the result in the bar for at least eight seconds and until the next key press or click after them, input during them not counting (D147(6); "Exported n
   packets to x", "includes decryption secrets" in the warning colour when the file has them;
-  "Wireshark wasn't found in App Paths, %ProgramFiles%\Wireshark or PATH"). An export writes what
+  "Wireshark wasn't found in App Paths, %ProgramFiles%\Wireshark or PATH"; on Windows, while
+  another program holds the capture open for writing, "Can't export while another program is
+  writing <capture>: close it and try again", D147(4)). An export writes what
   was shown when it started: a filter or selection changed meanwhile doesn't change it, and the
   old filter's view is released when it ends. A cancelled or failed export leaves no file, and
   opening another capture cancels it without the window waiting: the old capture closes once

@@ -284,6 +284,8 @@ func (v *View) receiveExport() {
 		v.notify("Wireshark wasn't found in "+orList(r.tried), roleWarning)
 	case errors.Is(r.err, context.Canceled):
 		v.notify("Export cancelled", roleMuted)
+	case errors.Is(r.err, engine.ErrCaptureInUse): // D147(4)
+		v.notify("Can't export while another program is writing "+v.name+": close it and try again", roleWarning)
 	case r.err != nil:
 		v.notify("Export failed: "+strings.TrimPrefix(r.err.Error(), "export: "), roleWarning)
 	case r.dst == "": // the dialog was cancelled
