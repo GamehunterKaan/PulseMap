@@ -1027,7 +1027,8 @@ repeated short connections); outliers (fan-out, fan-in, rate spikes for the whol
 protocol, per endpoint and per conversation; broadcast or multicast storms); ICMP (bursts, sweeps,
 types); patterns (beaconing by connection, long-lived flows, amplification, DNS volume by port,
 more than one DHCP server, odd addresses, unusual IP protocols, fragments, TTL changes, most
-one-sided flows); TCP health per flow (retransmissions, zero windows, duplicate ACKs, resets);
+one-sided flows); TCP health per flow (retransmissions, zero windows, duplicate ACKs, resets,
+also shown as columns in the Flows pane, as round M3-A3 put it);
 ARP (an IP whose MAC changes, gratuitous floods, sweeps, two MACs for one IP); and context that
 qualifies the others (table cap reached, gaps in time, a capture that saw one direction only).
 (3) **How it runs:** the indexer keeps per-flow fields (kinds of TCP packet seen each way, SYN-only
@@ -1055,8 +1056,9 @@ findings.
 their own milestone after v1.0, with "DNS names" from Later; signature rules never.
 (9) **False alarms** are measured on the product owner's own captures, kept on this machine and
 never committed, and on public capture sets once each download is approved separately.
-*The price:* v1.0 ships after the findings are proven; the index grows by about 16 bytes a flow
-plus TCP-health state while indexing and MACs per endpoint; every cached index is rebuilt once; a
+*The price:* v1.0 ships after the findings are proven; the index grows by about 28 bytes a flow
+(16 for the per-flow fields, the rest the health counts; advisor, M3 decisions ahead H2) plus
+TCP-health state while indexing and a bounded MAC table; every cached index is rebuilt once; a
 seventh pane and a settings pane; thresholds that need real captures to tune.
 
 **D149. M3 is Findings, M4 the v1.0 release, in four tracks (the product owner, 2026-12-17).**
@@ -1074,4 +1076,16 @@ agree the contract (what a finding is, how panes ask for findings) through the m
 SPEC §2.1, and C builds against a stand-in meanwhile. (3) Fresh sessions for every track.
 Decision numbers: A D150–D159, B D160–D169, C D170–D179, D D180–D189; the main session continues
 from D190. *The price:* v1.0 later; a fourth package and its session.
+
+**D190. M3's file ownership and the findings cache (main session, 2026-12-17).**
+From the advisor's M3 decisions ahead (PulseMap-notes\advisor-m3-decisions-ahead.md, section 0),
+refining D149. *Decision:* (1) Track C owns all of `internal/ui` in M3, the shared files included
+(`view.go`, `prefs.go`, the filter bar, the Graph, the Timeline, Flows): track B works outside it.
+Track C starts the detection pass where a capture is opened. (2) The engine owns the `Finding`
+type, the kind names, the findings store and its cache file in the capture's entry; track D owns
+the detectors, the pass, the thresholds and each finding's wording. SPEC §13 follows. (3) `pmgen`'s
+manifest lists the findings a generated capture must produce (kind, subject, time); track D says
+what it needs, track A writes it. (4) D148(3)'s "detection while indexing" in round M3-A1 means
+what D148 records: one pass when indexing ends. *The price:* track C touches files the M2 tracks
+shared; the cache file is the engine's, so track D asks track A for a format change.
 

@@ -632,8 +632,8 @@ mentions (closed or open) opens at its default place.
 | `cmd/pulsemap/` | the app binary: CLI, settings, logs, wiring | track B |
 | `cmd/pmgen/` | test-capture generator | track A |
 | `internal/engine/...` | reading, decoding, index, aggregates, filter, queries | track A |
-| `internal/ui/...` | Gio window, docking, panes, themes | track B |
-| `internal/detect/...` | detectors, the detection pass, the findings cache (M3) | track D |
+| `internal/ui/...` | Gio window, docking, panes, themes | track B in M1; tracks B and C in M2; track C in M3 (D190) |
+| `internal/detect/...` | detectors, the detection pass, thresholds, each finding's wording (M3; the `Finding` type and its cache file are the engine's, D190) | track D |
 | `testdata/` | small generated captures | track A |
 | `scripts/` | gate and helper scripts | main session |
 | `go.mod`, `go.sum`, `.github/` | module, dependencies, CI workflows | main session; tracks ask it to add a dependency |
