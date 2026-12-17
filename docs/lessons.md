@@ -121,6 +121,8 @@ session the same afternoon.
   frame the timer sat: #22's "worst frame 19.6 ms" was two such jumps, and the frames really took
   at most 5.4 ms. Call `QueryPerformanceCounter` (`spikes/fold/zz_qpc_test.go.txt`) for anything
   under a few tens of milliseconds, and print both clocks once to see which one you have.
+  The coarse clock is the test process's: in the app, with its window open, `time.Now` and Gio's
+  frame time step by about 0.5 ms (test-results, 2026-12-17).
 
 ### This machine
 - **Use `python3`, not `python`, from Git Bash here.** A stray `python -` waited forever on stdin (the
