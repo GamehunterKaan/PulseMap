@@ -88,8 +88,8 @@ func (r *run) conns() {
 			}
 			if in.established(f) {
 				established = append(established, f)
-				d := &in.facts[f].Dir
-				if (d[0].Seen|d[1].Seen)&engine.SeenRST != 0 {
+				// Only the service's RSTs: clients commonly end connections with one (D209(2)).
+				if in.facts[f].Dir[1-in.opener(f)].Seen&engine.SeenRST != 0 {
 					resets = append(resets, f)
 				}
 			}

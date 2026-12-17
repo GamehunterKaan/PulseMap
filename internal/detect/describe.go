@@ -216,9 +216,9 @@ func (d describer) summary() string {
 	case "conn.repeated":
 		s = fmt.Sprintf("%d similar connections to port %d within %s, about %s each", n(nFlows), n(nPort), dur(n(nDuration)), size(n(nBytes)))
 	case "outlier.fan-out":
-		s = fmt.Sprintf("exchanged traffic with %d peers it contacted; the median endpoint here contacts %d", n(nPeers), n(nMedian))
+		s = fmt.Sprintf("exchanged traffic with %d peers it contacted; the median endpoint here contacts %d", n(nPeers), n(nMedian)) + d.ownHost()
 	case "outlier.fan-in":
-		s = fmt.Sprintf("contacted by %d peers; the median endpoint here is contacted by %d", n(nPeers), n(nMedian))
+		s = fmt.Sprintf("contacted by %d peers; the median endpoint here is contacted by %d", n(nPeers), n(nMedian)) + d.ownHost()
 	case "beacon.connection":
 		s = fmt.Sprintf("%d connections to port %d, one every %s ± %s", n(nFlows), n(nPort), dur(n(nInterval)), pct(n(nJitter)))
 	case "pattern.long-lived":
@@ -226,7 +226,7 @@ func (d describer) summary() string {
 	case "pattern.amplification":
 		s = fmt.Sprintf("received %s from %d sources on amplifier ports, having sent them %s", size(n(nBytesBack)), n(nSources), size(n(nBytes)))
 	case "pattern.dns-volume":
-		s = fmt.Sprintf("sent %d packets on ports 53, 5353 or 853, %s each on average; the median source sends %d", n(nPackets), size(n(nBytes)), n(nMedian))
+		s = fmt.Sprintf("sent %d packets on ports 53 or 853, %s each on average; the median source sends %d", n(nPackets), size(n(nBytes)), n(nMedian))
 	case "pattern.dhcp-servers":
 		s = fmt.Sprintf("%d endpoints sent from UDP port 67 to port 68", n(nSources))
 	case "pattern.asymmetric":
@@ -306,6 +306,14 @@ func (d describer) summary() string {
 		s += "; graded down: the capture saw one direction only"
 	}
 	return s
+}
+
+// ownHost says that a fan finding's endpoint is the capture's own host (D209(1)).
+func (d describer) ownHost() string {
+	if !d.has(nOwnHost) {
+		return ""
+	}
+	return fmt.Sprintf("; it is the capture's own host, in %s of its conversations", pct(d.n(nOwnHost)))
 }
 
 // side names the address that sent the way a finding's nSide picks of its flow.

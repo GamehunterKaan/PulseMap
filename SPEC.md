@@ -168,7 +168,11 @@ rows; `health.resent` counts a way only if the other way answered (a SYN-ACK, an
 SYNs sent again to no one stay `conn.failed`'s or a flood's. From the owner's captures (D208):
 `beacon.connection` leaves out connections to a broadcast or multicast address (SSDP, mDNS), and a
 `spike.endpoint` is folded into the `spike.conversation` of that endpoint that peaks in the same
-bucket with at least 90 % of the endpoint's packets there. Not yet landed: UDP probes refused by ICMP port unreachable.
+bucket with at least 90 % of the endpoint's packets there. D209: an endpoint in at least 80 % of the
+capture's conversations is the capture's own host for `outlier.fan-out` and `outlier.fan-in`, said
+as such ("it is the capture's own host, in 85 % of its conversations") and graded low;
+`conn.resets` counts a connection only if the service (the side reached) sent a RST; and
+`pattern.dns-volume` counts ports 53 and 853, not mDNS's 5353. Not yet landed: UDP probes refused by ICMP port unreachable.
 
 ## 3. Captures and decoding
 

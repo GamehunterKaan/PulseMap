@@ -7,7 +7,7 @@ package detect
 // Version names the detector set, the thresholds' meanings and the evidence keys. It is part of
 // the findings key, so any change to a detector's logic, a default or a key's meaning bumps it
 // and cached findings are recomputed rather than misread.
-const Version = 8
+const Version = 9
 
 // Threshold is one adjustable number of a detector, as the settings pane shows it.
 type Threshold struct {
@@ -63,7 +63,7 @@ var detectors = []Detector{
 		count("flows", "Connections at least", "flows", 20, 1, 1<<20)}},
 	{"conn.failed", "Failed connections", "Connection attempts to one service refused or never answered.", true, []Threshold{
 		count("attempts", "Attempts at least", "flows", 20, 1, 1<<20), share("failed", "Failed at least", 50)}},
-	{"conn.resets", "Reset-heavy", "An endpoint or service whose connections end in RST more often than not.", true, []Threshold{
+	{"conn.resets", "Reset-heavy", "A service that ends its connections with RST more often than not.", true, []Threshold{
 		count("flows", "Connections at least", "flows", 20, 1, 1<<20), share("resets", "Reset at least", 50)}},
 	{"conn.repeated", "Repeated short connections", "Many small, similar connections from one source to one service.", true, []Threshold{
 		count("flows", "Connections at least", "flows", 50, 3, 1<<20), count("packets", "Packets each at most", "packets", 20, 1, 10000),
@@ -103,7 +103,7 @@ var detectors = []Detector{
 		share("share", "Of the capture at least", 90), seconds("seconds", "And at least", 3600, 1, 86400*7)}},
 	{"pattern.amplification", "Amplification", "UDP from amplifier ports (19, 53, 123, 161, 389, 1900, 11211) bringing one destination far more bytes than it sent.", true, []Threshold{
 		factor("factor", "Bytes back times bytes sent at least", 10), count("bytes", "Bytes back at least", "bytes", 1<<20, 1024, 1<<40)}},
-	{"pattern.dns-volume", "Port 53 volume", "One source sending far more on ports 53, 5353 or 853 than the others, or unusually large queries.", true, []Threshold{
+	{"pattern.dns-volume", "Port 53 volume", "One source sending far more on ports 53 or 853 than the others, or unusually large queries.", true, []Threshold{
 		factor("factor", "Times the median source at least", 10), count("packets", "Packets at least", "packets", 1000, 10, 1<<30), count("size", "Or mean query at least", "bytes", 200, 64, 65535)}},
 	{"pattern.dhcp-servers", "Several DHCP servers", "More than one endpoint sending from UDP port 67 to port 68.", true, []Threshold{
 		count("servers", "Servers at least", "servers", 2, 2, 1000)}},

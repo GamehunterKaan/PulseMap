@@ -112,6 +112,10 @@ func (r *run) fan() {
 	r.fanKind("outlier.fan-in", inn, in.dst, low)
 }
 
+// ownHostShare is the share of a capture's conversations (ppm) an endpoint must be in to be the
+// capture's own host for fan-out and fan-in (D209(1)): 80 %.
+const ownHostShare = 800_000
+
 func (r *run) fanKind(kind string, peers []int64, side func(engine.FlowID) engine.EndpointID, top grade) {
 	in, s := r.in, r.s
 	var nonzero []int64
@@ -140,10 +144,24 @@ func (r *run) fanKind(kind string, peers []int64, side func(engine.FlowID) engin
 			flagged[side(f)] = append(ms, f)
 		}
 	}
+	convsOf := map[engine.EndpointID]int64{}
+	for _, cv := range in.convs {
+		for _, e := range []engine.EndpointID{cv.A, cv.B} {
+			if _, ok := flagged[e]; ok {
+				convsOf[e]++
+			}
+		}
+	}
 	for e, ms := range flagged {
-		r.add(finding{kind: kind, grade: min(gradeBy(float64(peers[e]), need), top), subject: engine.Selection{Endpoints: []engine.EndpointID{e}},
-			members: ms, spans: []engine.Window{in.spanOf(ms)}, weight: peers[e],
-			nums: []num{{nPeers, peers[e]}, {nMedian, med}, {nFallback, fallback}}})
+		g := min(gradeBy(float64(peers[e]), need), top)
+		nums := []num{{nPeers, peers[e]}, {nMedian, med}, {nFallback, fallback}}
+		// An endpoint in nearly every conversation is the capture's own host (or the one it was
+		// taken for): its fan is the capture's shape, so it is said and graded low (D209(1)).
+		if share := ppm(convsOf[e], int64(len(in.convs))); share >= ownHostShare {
+			g, nums = low, append(nums, num{nOwnHost, share})
+		}
+		r.add(finding{kind: kind, grade: g, subject: engine.Selection{Endpoints: []engine.EndpointID{e}},
+			members: ms, spans: []engine.Window{in.spanOf(ms)}, weight: peers[e], nums: nums})
 	}
 }
 
@@ -256,7 +274,7 @@ func (r *run) amplification() {
 	}
 }
 
-var dnsPorts = []uint16{53, 5353, 853}
+var dnsPorts = []uint16{53, 853} // not mDNS's 5353: service discovery, its records large by nature (D209(3))
 
 // dnsVolume finds sources sending far more on the DNS ports than the others, or unusually large
 // queries (pattern.dns-volume). By port number only (D6): nothing is decoded.

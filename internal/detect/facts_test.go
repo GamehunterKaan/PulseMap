@@ -179,13 +179,19 @@ func TestConnDetectors(t *testing.T) {
 			back |= rst
 		}
 		b.tcp(host("10.9", i), 50002, "10.0.0.26", 443, 200*time.Second+time.Duration(i)*time.Second, syn|data, back)
+		// Near miss: clients ending 40 of 50 with their own RST, the service never (D209(2)).
+		open := uint16(syn | data)
+		if i < 40 {
+			open |= rst
+		}
+		b.tcp(host("10.11", i), 50002, "10.0.0.28", 443, 200*time.Second+time.Duration(i)*time.Second, open, synack|data)
 	}
 	in := b.done()
 	fs := detectAll(t, in)
 	check(t, in, fs, "conn.syn-flood", map[string]bool{"10.0.0.20": true, "10.0.0.21": false, "10.0.0.27": false})
 	check(t, in, fs, "conn.failed", map[string]bool{"10.0.0.20": false, "10.0.0.23": true, "10.0.0.24": false, "10.0.0.27": false})
 	check(t, in, fs, "conn.half-open", map[string]bool{"10.0.0.20": false, "10.0.0.22": true, "10.0.0.122": false})
-	check(t, in, fs, "conn.resets", map[string]bool{"10.0.0.25": true, "10.0.0.26": false})
+	check(t, in, fs, "conn.resets", map[string]bool{"10.0.0.25": true, "10.0.0.26": false, "10.0.0.28": false})
 	if f := ofKind(in, fs, "conn.syn-flood", "10.0.0.20"); len(f) == 1 {
 		for k, want := range map[nkey]int64{nPeak: 500, nDuration: int64(4 * time.Second), nShare: 1_000_000, nSources: 2000, nPort: 80} {
 			if v, _ := numOf(f[0], k); v != want {

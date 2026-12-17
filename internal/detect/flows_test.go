@@ -48,7 +48,9 @@ func TestFlowTableDetectors(t *testing.T) {
 	b.bytes(nm, 6_000, 18_000)
 	dv := b.flow(engine.ProtoUDP, "10.0.1.11", 42000, "10.0.0.2", 53, 50*s, 5000, 5000) // pattern.dns-volume
 	b.bytes(dv, 5000*250, 5000*300)
-	b.flow(engine.ProtoUDP, "10.0.1.12", 42000, "10.0.0.2", 53, 50*s, 300, 300)               // near miss
+	b.flow(engine.ProtoUDP, "10.0.1.12", 42000, "10.0.0.2", 53, 50*s, 300, 300)         // near miss
+	md := b.flow(engine.ProtoUDP, "10.0.1.14", 5353, "224.0.0.251", 5353, 50*s, 300, 0) // near miss: mDNS (D209(3))
+	b.bytes(md, 300*250, 0)
 	up := b.flow(engine.ProtoTCP, "10.0.1.13", 43000, "203.0.113.60", 443, 60*s, 40000, 5000) // pattern.asymmetric
 	b.bytes(up, 50_000_000, 200_000)
 	even := b.flow(engine.ProtoTCP, "10.0.1.130", 43000, "203.0.113.61", 443, 60*s, 2000, 1000) // near miss
@@ -70,7 +72,7 @@ func TestFlowTableDetectors(t *testing.T) {
 	check(t, in, fs, "beacon.connection", map[string]bool{"10.0.1.7": true, "10.0.1.70": false, "10.0.1.71": false})
 	check(t, in, fs, "pattern.long-lived", map[string]bool{"10.0.1.8": false, "10.0.1.80": false}) // a 12-minute capture: under an hour (TestLongLived)
 	check(t, in, fs, "pattern.amplification", map[string]bool{"10.0.1.9": true, "10.0.1.10": false})
-	check(t, in, fs, "pattern.dns-volume", map[string]bool{"10.0.1.11": true, "10.0.1.12": false})
+	check(t, in, fs, "pattern.dns-volume", map[string]bool{"10.0.1.11": true, "10.0.1.12": false, "10.0.1.14": false})
 	check(t, in, fs, "pattern.asymmetric", map[string]bool{"10.0.1.13": true, "10.0.1.130": false})
 	check(t, in, fs, "header.odd-address", map[string]bool{"127.0.0.1": true, "224.0.0.5": true, "10.0.1.14": true,
 		"0.0.0.0": false, "255.255.255.255": false})
@@ -93,6 +95,30 @@ func TestFlowTableDetectors(t *testing.T) {
 		if f.grade != low {
 			t.Errorf("fan-in graded %d, want low", f.grade)
 		}
+	}
+	if f := ofKind(in, fs, "outlier.fan-out", "10.99.8.1"); len(f) == 1 && f[0].grade == low {
+		t.Error("fan-out of an endpoint in few conversations graded low")
+	}
+}
+
+// The capture's own host (in nearly every conversation) fanning out is said and graded low,
+// not skipped (D209(1)).
+func TestFanOfTheCapturesOwnHost(t *testing.T) {
+	b := newBuilder()
+	for i := range 300 {
+		b.flow(engine.ProtoTCP, "10.0.1.105", uint16(40000+i), host("203.0", i), 443, time.Duration(i)*time.Second, 10, 10)
+	}
+	for i := range 20 { // a few conversations without it: it is in 300 of 320
+		b.flow(engine.ProtoUDP, host("10.2", i), 5000, "10.0.2.250", 9, 0, 1, 1)
+	}
+	in := b.done()
+	fs := detectAll(t, in)
+	got := ofKind(in, fs, "outlier.fan-out", "10.0.1.105")
+	if len(got) != 1 {
+		t.Fatalf("%d fan-out findings for the capture's own host, want 1", len(got))
+	}
+	if share, ok := numOf(got[0], nOwnHost); got[0].grade != low || !ok || share != 937_500 {
+		t.Errorf("grade %d, own-host share %d (%v); want low and 93.75 %%", got[0].grade, share, ok)
 	}
 }
 
