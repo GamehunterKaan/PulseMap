@@ -1377,3 +1377,10 @@ Findings pane's Strength and Kinds choices let through, so hiding a noisy kind a
 and marks (search and the two toggles narrow the list only). *The price:* a hidden kind's subject
 loses its ring until the kind is shown again.
 
+**D204. The update check uses Windows' fixed proxy and proxy script, not auto-detect (the product
+owner, 2026-12-17).** Round M4-B3 (#33). *Decision:* after `HTTPS_PROXY`, the update check uses
+the proxy script (PAC) URL and the fixed proxy set in Windows, through WinHTTP's lookup; Windows'
+automatic proxy detection (WPAD) is not used in v1.0. *The price:* fetching a configured proxy
+script is one more request, to the server the admin set; networks that rely on automatic detection
+alone still fail the check silently.
+

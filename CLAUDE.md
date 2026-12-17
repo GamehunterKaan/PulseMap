@@ -52,7 +52,7 @@ flow, pulse, timeline, playhead, window, pane, layout, selection, filter, index.
   the main session's.
 - **Decision log:** `docs/decisions.md`, entries `**D<n>. Title (who, date).**`. Numbers: D1–D27
   interview; D30–D39 M1 track A; D40–D49 M1 track B; D50–D89 main session; M2: D90–D99 track A,
-  D100–D109 track B, D110–D119 track C (D88); the main session D120–D129; track B also D130–D139; the main session D140–D149; M3: A D150–D159, B D160–D169, C D170–D179, D D180–D189 (D149); the main session continues from D204.
+  D100–D109 track B, D110–D119 track C (D88); the main session D120–D129; track B also D130–D139; the main session D140–D149; M3: A D150–D159, B D160–D169, C D170–D179, D D180–D189 (D149); the main session continues from D205.
 - **Spec:** `SPEC.md`.
 - **Lessons:** `docs/lessons.md`.
 - **Test plan and results:** `docs/test-plan.md`, `docs/test-results.md`.
