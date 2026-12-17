@@ -33,6 +33,7 @@ type Graph struct {
 	s      *shared       // the selection a click changes and the highlight shows; nil in some tests
 	worker *layoutWorker // started on the first frame; nil after stop
 	still  *forceLayout  // tests only: counting and layout run on the frame goroutine, settled
+	small  bool          // the pane said it is too small, last frame
 
 	// What is drawn: counted off the frame when the index grows, at most twice a second while
 	// indexing, as copying and sorting the tables of a large capture takes longer than a frame.
@@ -2047,6 +2048,7 @@ func (g *Graph) drawLabels(gtx layout.Context, th *Theme) {
 			off := op.Offset(at).Push(gtx.Ops)
 			text.Add(gtx.Ops)
 			off.Pop()
+			logText(g.cut.name[id], g.cut.name[id], box, bounds)
 			placed++
 			break
 		}
@@ -2166,6 +2168,7 @@ func (g *Graph) drawSubnetLabels(gtx layout.Context, th *Theme, free func(image.
 			}
 			g.labels = append(g.labels, box)
 			g.subLabels = append(g.subLabels, subnetLabel{box, grp})
+			logText(g.cut.prefix[grp], g.cut.prefix[grp], box, image.Rectangle{Max: g.size})
 			off := op.Offset(at).Push(gtx.Ops)
 			text.Add(gtx.Ops)
 			off.Pop()
@@ -2235,8 +2238,11 @@ func (g *Graph) drawLegend(gtx layout.Context, th *Theme) image.Rectangle {
 	}
 	rows = append(rows, "Subnet") // the shaded area (D84)
 	rowH := gtx.Dp(18)
-	h := len(rows)*rowH + gtx.Dp(12)
-	return box(gtx, th, image.Pt(gtx.Dp(8), g.size.Y-h-gtx.Dp(8)), rows, func(i int, at image.Point) {
+	sz := boxSize(gtx, th, rows, true)
+	if sz.X > g.size.X/2 || sz.Y > g.size.Y/2 { // it would hide the drawing: left out (#39)
+		return image.Rectangle{}
+	}
+	return box(gtx, th, image.Pt(gtx.Dp(8), g.size.Y-sz.Y-gtx.Dp(8)), rows, func(i int, at image.Point) {
 		c := layout.FPt(at).Add(f32.Pt(0, float32(rowH)/2))
 		r := pulseRadius * gtx.Metric.PxPerDp
 		if i == len(legendOrder) {
@@ -2265,6 +2271,23 @@ func (g *Graph) drawTip(gtx layout.Context, th *Theme, rows []string) {
 	box(gtx, th, at, rows, nil)
 }
 
+// boxSize is how big box draws rows, with a gutter if marked.
+func boxSize(gtx layout.Context, th *Theme, rows []string, marked bool) image.Point {
+	var mark func(int, image.Point)
+	if marked {
+		mark = func(int, image.Point) {}
+	}
+	log := textLog
+	textLog = nil // measured, not shown
+	m := op.Record(gtx.Ops)
+	g := gtx
+	g.Constraints.Max.X = 1 << 20
+	r := box(g, th, image.Point{}, rows, mark)
+	m.Stop()
+	textLog = log
+	return r.Size()
+}
+
 // box draws rows of text on a framed surface at at and returns where; mark, if not nil, draws
 // something in a gutter before each row.
 func box(gtx layout.Context, th *Theme, at image.Point, rows []string, mark func(i int, at image.Point)) image.Rectangle {
@@ -2273,19 +2296,30 @@ func box(gtx layout.Context, th *Theme, at image.Point, rows []string, mark func
 	if mark != nil {
 		gutter = gtx.Dp(18)
 	}
+	// Rows end inside the pane, shortened with "…" (#39).
+	most := min(gtx.Dp(600), gtx.Constraints.Max.X-at.X-2*pad-gutter-gtx.Dp(8))
+	if most <= 0 {
+		return image.Rectangle{}
+	}
 	m := op.Record(gtx.Ops)
 	w := 0
 	lg := gtx
-	lg.Constraints = layout.Constraints{Max: image.Pt(gtx.Dp(600), rowH)}
+	lg.Constraints = layout.Constraints{Max: image.Pt(most, rowH)}
+	ws := make([]int, len(rows))
 	for i, r := range rows {
 		off := op.Offset(image.Pt(pad+gutter, pad+i*rowH)).Push(gtx.Ops)
 		l := material.Label(th.M, unit.Sp(12), r)
-		l.Color = th.Text
-		w = max(w, l.Layout(lg).Size.X)
+		l.Color, l.MaxLines = th.Text, 1
+		ws[i] = l.Layout(lg).Size.X
+		w = max(w, ws[i])
 		off.Pop()
 	}
 	text := m.Stop()
 	r := image.Rectangle{Min: at, Max: at.Add(image.Pt(w+2*pad+gutter, len(rows)*rowH+2*pad))}
+	for i, s := range rows {
+		x, y := at.X+pad+gutter, at.Y+pad+i*rowH
+		logText(s, s, image.Rect(x, y, x+ws[i], y+rowH), r)
+	}
 	fillRect(gtx.Ops, r, withAlpha(th.Surface, 235))
 	frame(gtx.Ops, r, max(gtx.Dp(1), 1), th.Divider)
 	off := op.Offset(at).Push(gtx.Ops)

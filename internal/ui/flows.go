@@ -12,9 +12,6 @@ import (
 	"gioui.org/io/clipboard"
 	"gioui.org/io/key"
 	"gioui.org/layout"
-	"gioui.org/op"
-	"gioui.org/unit"
-	"gioui.org/widget/material"
 
 	"github.com/GamehunterKaan/PulseMap/internal/engine"
 )
@@ -61,6 +58,7 @@ type Flows struct {
 	s       *shared
 	wake    func()
 	focused func() bool
+	small   bool // the pane said it is too small, last frame
 	t       table
 
 	sortCol int
@@ -106,6 +104,13 @@ func (p *Flows) layout(gtx layout.Context, th *Theme) {
 	default:
 	}
 	p.receive()
+	// Below room for the header, two rows and the footer, or the protocol and some of A, say so
+	// (#39).
+	size := gtx.Constraints.Max
+	if p.small = size.X < gtx.Dp(flowColumns[flowProto].width+80) || size.Y < 4*gtx.Dp(tableRowH); p.small {
+		hint(gtx, th, "Too small for the flows: make the pane larger.")
+		return
+	}
 	tot := p.s.totals()
 	if tot == nil {
 		hint(gtx, th, "Counting the window…")
@@ -120,7 +125,6 @@ func (p *Flows) layout(gtx layout.Context, th *Theme) {
 		return
 	}
 
-	size := gtx.Constraints.Max
 	footH := gtx.Dp(tableRowH)
 	tg := gtx
 	tg.Constraints = layout.Exact(image.Pt(size.X, max(size.Y-footH, 0)))
@@ -140,11 +144,7 @@ func (p *Flows) layout(gtx layout.Context, th *Theme) {
 	if p.sorting {
 		note += " · sorting…"
 	}
-	l := material.Label(th.M, unit.Sp(12), note)
-	l.Color, l.MaxLines = th.TextMuted, 1
-	st := op.Offset(image.Pt(gtx.Dp(tablePad), size.Y-footH+gtx.Dp(2))).Push(gtx.Ops)
-	l.Layout(gtx)
-	st.Pop()
+	p.t.text.fitPaint(gtx, note, gtx.Dp(tablePad), size.Y-footH, size.X-2*gtx.Dp(tablePad), footH, false, th.TextMuted)
 }
 
 // row is the count of the flow drawn at row r.

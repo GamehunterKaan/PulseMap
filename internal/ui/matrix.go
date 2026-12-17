@@ -7,7 +7,6 @@ import (
 	"image/color"
 	"math"
 	"slices"
-	"strings"
 
 	"gioui.org/f32"
 	"gioui.org/io/event"
@@ -61,20 +60,14 @@ type Matrix struct {
 	gap      int // between the labels and the grid, in pixels
 	labelW   int // the widest label of data's endpoints, in pixels, measured at labelPx
 	labelPx  float32
-	labelN   int // how many of data's busiest endpoints labelW covers
+	labelN   int  // how many of data's busiest endpoints labelW covers
+	tooSmall bool // the pane said it is too small, last frame
 	labelFor *matrixData
 	cur      image.Point // the cell cursor: X a column, Y a row of shown
 	hovering bool
 	hover    f32.Point
 	eps      []engine.Endpoint
-	key      bool        // the key is drawn, right of the grid
-	texts    []shownText // every text drawn, where, for tests
-}
-
-// shownText is a text as drawn: s, from whole, inside r.
-type shownText struct {
-	s, whole string
-	r        image.Rectangle
+	key      bool // the key is drawn, right of the grid
 }
 
 // matrixData is one count's busiest endpoints and the packets between them, each way.
@@ -200,7 +193,6 @@ func (p *Matrix) layout(gtx layout.Context, th *Theme) {
 	pad, gap, keyW := gtx.Dp(10), gtx.Dp(4), gtx.Dp(matrixKeyDp)
 	line := measure(gtx, th, "+0").Y
 	p.cs, p.gap = gtx.Dp(matrixCellDp), gap
-	p.texts = p.texts[:0]
 	most := min(len(d.ranked), max(min(size.X, size.Y)/p.cs, 1))
 	if p.labelFor != d || p.labelPx != gtx.Metric.PxPerSp || p.labelN < most {
 		p.labelW, p.labelFor, p.labelPx, p.labelN = 0, d, gtx.Metric.PxPerSp, most
@@ -224,7 +216,7 @@ func (p *Matrix) layout(gtx layout.Context, th *Theme) {
 	if ft := p.footer(gtx, th, d.all-n, pad+p.labelW+gap, pad+p.labelW+gap+n*p.cs, p.key); n > 0 && ft[len(ft)-1].line > 0 {
 		n = fit(p.key, 2) // the footer takes two lines: make room
 	}
-	if n < fewest || n < 1 {
+	if p.tooSmall = n < fewest || n < 1; p.tooSmall {
 		p.shown = p.shown[:0]
 		p.grid = image.Rectangle{}
 		hint(gtx, th, "Too small for the matrix: make the pane larger.")
@@ -440,19 +432,19 @@ func (p *Matrix) draw(gtx layout.Context, th *Theme, d *matrixData) {
 		}
 		at := image.Pt(g.Min.X-gap-sz.X, g.Min.Y+i*cs+(cs-sz.Y)/2)
 		textAt(gtx, th, at, s, tc)
-		p.texts = append(p.texts, shownText{s, s, image.Rectangle{Min: at, Max: at.Add(sz)}})
+		logText(s, s, image.Rectangle{Min: at, Max: at.Add(sz)}, image.Rectangle{Max: gtx.Constraints.Max})
 		cx, cy := g.Min.X+i*cs+(cs-sz.Y)/2, g.Min.Y-gap
 		st := op.Affine(f32.AffineId().Rotate(f32.Point{}, -math.Pi/2).Offset(f32.Pt(float32(cx), float32(cy)))).Push(gtx.Ops)
 		textAt(gtx, th, image.Point{}, s, tc)
 		st.Pop()
-		p.texts = append(p.texts, shownText{s, s, image.Rect(cx, cy-sz.X, cx+sz.Y, cy)})
+		logText(s, s, image.Rect(cx, cy-sz.X, cx+sz.Y, cy), image.Rectangle{Max: gtx.Constraints.Max})
 	}
 	rects(gtx.Ops, bars, warm)
 
 	// Under the grid: what isn't shown, and how to read it.
 	y := g.Max.Y + gap
 	for _, ft := range p.footer(gtx, th, d.all-n, g.Min.X, g.Max.X, p.key) {
-		p.text(gtx, th, image.Pt(ft.x, y+ft.line*measure(gtx, th, "+0").Y), ft.s, ft.w, th.TextMuted)
+		fitText(gtx, th, image.Pt(ft.x, y+ft.line*measure(gtx, th, "+0").Y), ft.s, ft.w, th.TextMuted)
 	}
 	kx := g.Max.X + gtx.Dp(24)
 
@@ -461,16 +453,16 @@ func (p *Matrix) draw(gtx layout.Context, th *Theme, d *matrixData) {
 		return
 	}
 	ky, keyW := g.Min.Y, gtx.Dp(matrixKeyDp-24) // the key's room from kx to the pane's padding
-	p.text(gtx, th, image.Pt(kx, ky), "packets", keyW, th.TextMuted)
+	fitText(gtx, th, image.Pt(kx, ky), "packets", keyW, th.TextMuted)
 	ky += gtx.Dp(20)
 	for v := int64(1); v <= peak; v *= 10 {
 		lv := level(v, peak)
 		fillRect(gtx.Ops, image.Rect(kx, ky, kx+cs, ky+cs), th.Surface)
 		fillRect(gtx.Ops, p.square(gtx, kx, ky, lv), lerpColor(th.Bars, th.NodeStroke, float32(lv)/(matrixLevels-1)))
-		p.text(gtx, th, image.Pt(kx+cs+gtx.Dp(8), ky+(cs-measure(gtx, th, "1").Y)/2), countText(v), keyW-cs-gtx.Dp(8), th.TextMuted)
+		fitText(gtx, th, image.Pt(kx+cs+gtx.Dp(8), ky+(cs-measure(gtx, th, "1").Y)/2), countText(v), keyW-cs-gtx.Dp(8), th.TextMuted)
 		ky += cs + gtx.Dp(6)
 	}
-	p.text(gtx, th, image.Pt(kx, ky+gtx.Dp(4)), "most "+countText(peak), keyW, th.TextMuted)
+	fitText(gtx, th, image.Pt(kx, ky+gtx.Dp(4)), "most "+countText(peak), keyW, th.TextMuted)
 }
 
 type footText struct {
@@ -512,18 +504,6 @@ func (p *Matrix) footer(gtx layout.Context, th *Theme, more, gx0, gx1 int, key b
 		out = append(out, footText{s, x0, x1 - x0, i})
 	}
 	return out
-}
-
-// text draws s at at, shortened with "…" to w pixels, and keeps where it went.
-func (p *Matrix) text(gtx layout.Context, th *Theme, at image.Point, s string, w int, c color.NRGBA) image.Point {
-	t := s
-	for r := []rune(s); len(r) > 0 && measure(gtx, th, t).X > w; {
-		r = r[:len(r)-1]
-		t = strings.TrimRight(string(r), " ,") + "…"
-	}
-	sz := textAt(gtx, th, at, t, c)
-	p.texts = append(p.texts, shownText{t, s, image.Rectangle{Min: at, Max: at.Add(sz)}})
-	return sz
 }
 
 // drawHover outlines the cell or label under the pointer and shows its numbers.

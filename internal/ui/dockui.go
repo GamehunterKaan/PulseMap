@@ -2,6 +2,7 @@ package ui
 
 import (
 	"image"
+	"image/color"
 
 	"gioui.org/f32"
 	"gioui.org/io/event"
@@ -155,18 +156,35 @@ func (u *dockUI) stack(gtx layout.Context, th *Theme, d *Dock, n *dockNode, r im
 	x := strip.Min.X
 	pad, closeW := gtx.Dp(12), gtx.Dp(18)
 	tabs, active := append([]PaneKind(nil), n.Tabs...), n.Active // a click may change n
-	for i, k := range tabs {
-		l := material.Label(th.M, unit.Sp(13), k.Title())
-		l.Color = th.TextMuted
-		if i == active {
-			l.Color = th.Text
-		}
+	title := func(s string, c color.NRGBA) (layout.Dimensions, op.CallOp) {
+		l := material.Label(th.M, unit.Sp(13), s)
+		l.Color, l.MaxLines = c, 1
 		m := op.Record(gtx.Ops)
 		lg := gtx
-		lg.Constraints = layout.Constraints{Max: image.Pt(max(strip.Max.X-x, 0), strip.Dy())}
-		dims := l.Layout(lg)
-		call := m.Stop()
-		tab := image.Rect(x, strip.Min.Y, min(x+pad+dims.Size.X+closeW+gtx.Dp(4), strip.Max.X), strip.Max.Y)
+		lg.Constraints = layout.Constraints{Max: image.Pt(1<<20, strip.Dy())}
+		return l.Layout(lg), m.Stop()
+	}
+	logTab := func(s, whole string, r, room image.Rectangle) { // in the strip, in dock coordinates
+		textPane = strip
+		logText(s, whole, r.Sub(strip.Min), room.Sub(strip.Min))
+		textPane = image.Rectangle{}
+	}
+	for i, k := range tabs {
+		tc := th.TextMuted
+		if i == active {
+			tc = th.Text
+		}
+		// The title shortens with "…" to the room before its ×; a tab with no room for a
+		// shortened title isn't drawn, nor those after it (#39).
+		room := strip.Max.X - x - pad - closeW - gtx.Dp(4)
+		s := shorten(k.Title(), room, func(s string) int { d, _ := title(s, tc); return d.Size.X })
+		if s == "" {
+			break
+		}
+		dims, call := title(s, tc)
+		tab := image.Rect(x, strip.Min.Y, x+pad+dims.Size.X+closeW+gtx.Dp(4), strip.Max.Y)
+		tp := image.Pt(tab.Min.X+pad, tab.Min.Y+(tab.Dy()-dims.Size.Y)/2)
+		logTab(s, k.Title(), image.Rectangle{Min: tp, Max: tp.Add(dims.Size)}, image.Rect(tp.X, strip.Min.Y, tp.X+room, strip.Max.Y))
 		x = tab.Max.X + 1
 		u.tabs = append(u.tabs, paneRect{k, tab})
 		if i == active {
@@ -192,6 +210,7 @@ func (u *dockUI) stack(gtx layout.Context, th *Theme, d *Dock, n *dockNode, r im
 			d.Close(k)
 			changed = true
 		}
+		logTab("×", "×", cr, strip)
 		off = op.Offset(cr.Min).Push(gtx.Ops)
 		cg := gtx
 		cg.Constraints = layout.Exact(cr.Size())
@@ -220,7 +239,9 @@ func (u *dockUI) stack(gtx layout.Context, th *Theme, d *Dock, n *dockNode, r im
 	cl := clip.Rect(image.Rectangle{Max: content.Size()}).Push(gtx.Ops)
 	pg := gtx
 	pg.Constraints = layout.Exact(content.Size())
+	textPane = content
 	pane(pg, k)
+	textPane = image.Rectangle{}
 	cl.Pop()
 	off.Pop()
 

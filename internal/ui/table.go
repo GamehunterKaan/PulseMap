@@ -17,7 +17,6 @@ import (
 	"gioui.org/op/paint"
 	"gioui.org/text"
 	"gioui.org/unit"
-	"gioui.org/widget/material"
 	"golang.org/x/image/math/fixed"
 )
 
@@ -131,6 +130,7 @@ func (t *table) layout(gtx layout.Context, th *Theme, tv tableView) {
 	t.events(gtx, size, hh, rh)
 
 	// Header.
+	t.text.prepare(th, gtx.Sp(12))
 	fillRect(gtx.Ops, image.Rect(0, 0, size.X, hh), th.Surface)
 	fillRect(gtx.Ops, image.Rect(0, hh-gtx.Dp(1), size.X, hh), th.Divider)
 	x := 0
@@ -147,17 +147,8 @@ func (t *table) layout(gtx layout.Context, th *Theme, tv tableView) {
 				title += " ↑"
 			}
 		}
-		l := material.Label(th.M, unit.Sp(12), title)
-		l.Color, l.MaxLines = th.TextMuted, 1
-		if c.right {
-			l.Alignment = text.End
-		}
 		pad := gtx.Dp(tablePad)
-		st := op.Offset(image.Pt(x+pad, (hh-rh)/2+gtx.Dp(2))).Push(gtx.Ops)
-		g := gtx
-		g.Constraints = layout.Exact(image.Pt(max(w-2*pad, 0), rh))
-		l.Layout(g)
-		st.Pop()
+		t.text.fitPaint(gtx, title, x+pad, 0, min(x+w, size.X-bw)-pad-(x+pad), hh, c.right, th.TextMuted)
 		x += w
 	}
 
@@ -180,7 +171,6 @@ func (t *table) layout(gtx layout.Context, th *Theme, tv tableView) {
 		}
 	}
 	pad := gtx.Dp(tablePad)
-	t.text.prepare(th, gtx.Sp(12))
 	for r := t.top; r < last; r++ {
 		y := hh + (r-t.top)*rh
 		if tv.draw != nil {
@@ -191,7 +181,7 @@ func (t *table) layout(gtx layout.Context, th *Theme, tv tableView) {
 		for c, col := range t.cols {
 			w := gtx.Dp(col.width)
 			cl := clip.Rect(image.Rect(x, y, min(x+w, size.X-bw), y+rh)).Push(gtx.Ops)
-			t.text.draw(gtx, th, tv.cell(r, c), x+pad, y, w-2*pad, rh, col.right)
+			t.text.fitPaint(gtx, tv.cell(r, c), x+pad, y, min(x+w, size.X-bw)-pad-(x+pad), rh, col.right, th.Text)
 			cl.Pop()
 			x += w
 		}
@@ -359,6 +349,24 @@ func (c *cellText) fit(s string, w int) string {
 		}
 	}
 	return s
+}
+
+// fitPaint is paint of s shortened to w with "…", or nothing when not even that fits; it
+// records what it drew (texts.go). The last row, cut by the pane's edge, isn't recorded.
+func (c *cellText) fitPaint(gtx layout.Context, s string, x, y, w, h int, right bool, col color.NRGBA) {
+	t := shorten(s, w, c.width)
+	if t == "" {
+		return
+	}
+	c.paint(gtx, t, x, y, w, h, right, col)
+	tw := c.width(t)
+	at := x
+	if right {
+		at += w - tw
+	}
+	if y+h <= gtx.Constraints.Max.Y {
+		logText(t, s, image.Rect(at, y, at+tw, y+h), image.Rect(x, y, x+w, y+h))
+	}
 }
 
 // paint is draw in colour col.

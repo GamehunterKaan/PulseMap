@@ -42,6 +42,8 @@ const (
 	laneDp       = 34  // a lane's height
 	laneBucketDp = 3   // a bucket's width: a 2 dp bar and a 1 dp gap
 	lanesTopDp   = 26  // the caption line
+	lanesLabelDp = 60  // the narrowest the names may be
+	lanesPlotDp  = 40  // the narrowest the bars may be
 	lanesSettle  = 250 * time.Millisecond
 )
 
@@ -75,8 +77,11 @@ type Lanes struct {
 	top     int // the first lane shown
 	cur     int // the lane cursor
 	shownN  int // lanes that fit, last frame
-	labelW  int
+	labelW  int // the widest name: the names' column is at most this
 	labelOf *lanesData
+	names   int  // the names' column, last frame
+	scaleAt bool // the caption has room for "Scale:"
+	small   bool // the pane said it is too small, last frame
 
 	hovering bool
 	hover    f32.Point
@@ -184,14 +189,23 @@ func (p *Lanes) layout(gtx layout.Context, th *Theme) {
 		return
 	}
 	p.receive()
+	size := gtx.Constraints.Max
+	pad := gtx.Dp(10)
+	p.laneH = gtx.Dp(laneDp)
+	// Below room for the chips, a lane, and a short name beside a few bars, say so (#39).
+	chipsW, scaleW := p.chipsWidth(gtx, th)
+	most := size.X - 2*pad - gtx.Dp(18) - gtx.Dp(lanesPlotDp) // the names' widest
+	if p.small = chipsW > size.X-2*pad || most < gtx.Dp(lanesLabelDp) || size.Y < gtx.Dp(lanesTopDp)+p.laneH; p.small {
+		p.chips = [3]image.Rectangle{}
+		hint(gtx, th, "Too small for the lanes: make the pane larger.")
+		return
+	}
+	p.scaleAt = chipsW+scaleW <= size.X-2*pad
 	tot := p.s.totals()
 	if tot == nil {
 		hint(gtx, th, "Counting the window…")
 		return
 	}
-	size := gtx.Constraints.Max
-	pad := gtx.Dp(10)
-	p.laneH = gtx.Dp(laneDp)
 
 	// Labels first: the plot takes the width they leave.
 	if p.data != nil && p.labelOf != p.data {
@@ -200,7 +214,8 @@ func (p *Lanes) layout(gtx layout.Context, th *Theme) {
 			p.labelW = max(p.labelW, measure(gtx, th, p.name(l.Conv)).X)
 		}
 	}
-	x0, x1 := pad+p.labelW+gtx.Dp(12), size.X-pad-gtx.Dp(6)
+	p.names = min(p.labelW, most)
+	x0, x1 := pad+p.names+gtx.Dp(12), size.X-pad-gtx.Dp(6)
 	n := max((x1-x0)/gtx.Dp(laneBucketDp), 1)
 	if n != p.wantN {
 		p.wantN, p.wantAt = n, gtx.Now
@@ -263,7 +278,10 @@ func (p *Lanes) name(c engine.ConversationID) string {
 func (p *Lanes) caption(gtx layout.Context, th *Theme, d *lanesData, k int) {
 	size, topH, pad := gtx.Constraints.Max, gtx.Dp(lanesTopDp), gtx.Dp(10)
 	fillRect(gtx.Ops, image.Rect(0, 0, size.X, topH), th.Surface)
-	x := pad + textAt(gtx, th, image.Pt(pad, gtx.Dp(6)), "Scale:", th.TextMuted).X + gtx.Dp(8)
+	x := pad
+	if p.scaleAt { // the first to give way
+		x += fitText(gtx, th, image.Pt(pad, gtx.Dp(6)), "Scale:", size.X-2*pad, th.TextMuted).X + gtx.Dp(8)
+	}
 	for i, sc := range lanesScales {
 		sz := measure(gtx, th, sc.chip)
 		r := image.Rect(x, gtx.Dp(3), x+sz.X+gtx.Dp(16), topH-gtx.Dp(3))
@@ -273,7 +291,7 @@ func (p *Lanes) caption(gtx layout.Context, th *Theme, d *lanesData, k int) {
 			tc = th.Text
 		}
 		frame(gtx.Ops, r, max(gtx.Dp(1), 1), th.Divider)
-		textAt(gtx, th, image.Pt(r.Min.X+gtx.Dp(8), r.Min.Y+(r.Dy()-sz.Y)/2), sc.chip, tc)
+		fitText(gtx, th, image.Pt(r.Min.X+gtx.Dp(8), r.Min.Y+(r.Dy()-sz.Y)/2), sc.chip, sz.X, tc)
 		p.chips[i] = r
 		x = r.Max.X + gtx.Dp(6)
 	}
@@ -284,7 +302,17 @@ func (p *Lanes) caption(gtx layout.Context, th *Theme, d *lanesData, k int) {
 	if p.job != nil {
 		note += " · counting…"
 	}
-	textAt(gtx, th, image.Pt(max(size.X-pad-measure(gtx, th, note).X, x+gtx.Dp(12)), gtx.Dp(6)), note, th.TextMuted)
+	x += gtx.Dp(12) // right-aligned in what the chips leave, shortened with "…" or left out
+	nx := max(size.X-pad-measure(gtx, th, note).X, x)
+	fitText(gtx, th, image.Pt(nx, gtx.Dp(6)), note, size.X-pad-nx, th.TextMuted)
+}
+
+// chipsWidth is how wide the caption's scale chips are, and what "Scale:" before them adds.
+func (p *Lanes) chipsWidth(gtx layout.Context, th *Theme) (chips, scale int) {
+	for _, sc := range lanesScales {
+		chips += measure(gtx, th, sc.chip).X + gtx.Dp(16) + gtx.Dp(6)
+	}
+	return chips - gtx.Dp(6), measure(gtx, th, "Scale:").X + gtx.Dp(8)
 }
 
 // height is a bucket's bar height in pixels for p packets, at most half; a bucket with packets
@@ -332,8 +360,8 @@ func (p *Lanes) draw(gtx layout.Context, th *Theme, d *lanesData, k, pad int) {
 		if st != notSelected {
 			tc, mc = warm, withAlpha(warm, 0xc0)
 		}
-		textAt(gtx, th, image.Pt(pad, y+gtx.Dp(2)), p.name(l.Conv), tc)
-		textAt(gtx, th, image.Pt(pad, y+gtx.Dp(17)), fmt.Sprintf("↑ %s   ↓ %s packets", countText(d.sums[li][0]), countText(d.sums[li][1])), mc)
+		fitText(gtx, th, image.Pt(pad, y+gtx.Dp(2)), p.name(l.Conv), p.names, tc)
+		fitText(gtx, th, image.Pt(pad, y+gtx.Dp(17)), fmt.Sprintf("↑ %s   ↓ %s packets", countText(d.sums[li][0]), countText(d.sums[li][1])), p.names, mc)
 	}
 	rects(gtx.Ops, tint, withAlpha(warm, 0x30))
 	rects(gtx.Ops, lit, withAlpha(warm, 0x1c))

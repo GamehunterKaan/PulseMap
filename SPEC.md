@@ -461,6 +461,16 @@ dir       = "src" | "dst"
   toolbar, the footer and two findings, it says "Too small for the findings: make the pane
   larger." (#36); narrower rows drop the start time before the kind, and the footer's count
   shortens with "…" before it meets the sort menu.
+- **Small panes** (#36, #39): no text overlaps another or is cut mid-word; a text that has no
+  room shortens with "…" or is left out. Lanes' names take at most what leaves a few bars beside
+  them and "Scale:" gives way before the chips; the Flows table's headers and cells shorten to
+  their column and the pane's edge; the Graph's legend is left out where it would take more than
+  half the pane's width or height; a tab's title shortens before its ×, and a tab with no room
+  for a shortened title is left out with those after it. Below a useful size a pane says "Too
+  small for the … : make the pane larger." instead: the Matrix under three endpoints, Findings as
+  above, Lanes without room for its chips, a lane, or 60 dp of names beside 40 dp of bars, Flows
+  under the header, two rows and the footer or the protocol and 80 dp of A, the Graph under
+  140 × 100 dp. A note that can't fit whole words in the pane is left out.
 - **Times** (D121(1)): the bar and the Timeline's axis show offsets since the first packet
   (m:ss.mmm, h:mm:ss past an hour); Details and hover text show the offset and the clock time in
   local time with its UTC offset ("0:12.345 · 14:02:23.801 +03:00"; a date where a moment stands

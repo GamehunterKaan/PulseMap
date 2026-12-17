@@ -3,6 +3,7 @@ package ui
 import (
 	"image"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -12,6 +13,7 @@ import (
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/op/clip"
+	"gioui.org/text"
 	"gioui.org/unit"
 	"gioui.org/widget/material"
 
@@ -453,10 +455,37 @@ func (v *View) Frame(gtx layout.Context) layout.Dimensions {
 
 // hint fills a pane and centres a muted line of text in it.
 func hint(gtx layout.Context, th *Theme, s string) {
-	fillRect(gtx.Ops, image.Rectangle{Max: gtx.Constraints.Max}, th.Background)
+	size := gtx.Constraints.Max
+	fillRect(gtx.Ops, image.Rectangle{Max: size}, th.Background)
+	pad := gtx.Dp(8)
+	room := image.Rectangle{Max: size}.Inset(pad)
+	size14 := func(s string) image.Point {
+		m := op.Record(gtx.Ops)
+		l := material.Label(th.M, unit.Sp(14), s)
+		g := gtx
+		g.Constraints = layout.Constraints{Max: image.Pt(1<<20, 1<<20)}
+		sz := l.Layout(g).Size
+		m.Stop()
+		return sz
+	}
+	lines := room.Dy() / max(size14("Ag").Y, 1)
+	for _, w := range strings.Fields(s) { // a word cut in two, or no line, says nothing
+		if lines < 1 || size14(w).X > room.Dx() {
+			return
+		}
+	}
 	l := material.Label(th.M, unit.Sp(14), s)
-	l.Color = th.TextMuted
-	layout.Center.Layout(gtx, l.Layout)
+	l.Color, l.MaxLines, l.Alignment = th.TextMuted, lines, text.Middle
+	m := op.Record(gtx.Ops)
+	g := gtx
+	g.Constraints = layout.Constraints{Max: room.Size()}
+	sz := l.Layout(g).Size
+	call := m.Stop()
+	at := room.Min.Add(room.Size().Sub(sz).Div(2))
+	st := op.Offset(at).Push(gtx.Ops)
+	call.Add(gtx.Ops)
+	st.Pop()
+	logText(s, s, image.Rectangle{Min: at, Max: at.Add(sz)}, room)
 }
 
 // Close stops the panes and releases the capture.

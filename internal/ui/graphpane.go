@@ -7,6 +7,7 @@ import (
 	"gioui.org/io/key"
 	"gioui.org/layout"
 	"gioui.org/op"
+	"gioui.org/unit"
 )
 
 // The Graph on the pane seam (D88): what the window needs to draw it and the commands it offers.
@@ -21,10 +22,18 @@ func init() {
 
 type graphPane struct{ v *View }
 
+// graphFewestDp is the smallest pane the Graph draws in.
+var graphFewestDp = struct{ X, Y unit.Dp }{140, 100}
+
 func (p graphPane) layout(gtx layout.Context, th *Theme) {
 	v := p.v
 	if v.capture == nil {
 		hint(gtx, th, "No capture open. Open one with Ctrl+O.")
+		return
+	}
+	sz := gtx.Constraints.Max // below room for a few nodes and their names, say so (#39)
+	if v.graph.small = sz.X < gtx.Dp(graphFewestDp.X) || sz.Y < gtx.Dp(graphFewestDp.Y); v.graph.small {
+		hint(gtx, th, "Too small for the graph: make the pane larger.")
 		return
 	}
 	v.graph.Layout(gtx, th, v.view(), v.window(), p.pulseClock(gtx), v.travel())
