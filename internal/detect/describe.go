@@ -1,0 +1,199 @@
+package detect
+
+import (
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/GamehunterKaan/PulseMap/internal/engine"
+)
+
+// Description is a finding in words: a short subject label for the pane's Subject column and a
+// one-line summary of its evidence.
+type Description struct{ Subject, Summary string }
+
+// KindTitle is a kind's display name ("Port scan").
+func KindTitle(k engine.FindingKind) string { return titleOf(k.String()) }
+
+// Describe words f, which c's findings hold, from its numbers. It reads only c's shared tables,
+// so it is safe on any goroutine and costs a few microseconds.
+func Describe(f engine.Finding, c *engine.Capture) Description {
+	d := describer{f: f, eps: c.Endpoints(), convs: c.Conversations(), flows: c.Flows()}
+	return Description{Subject: d.subject(), Summary: d.summary()}
+}
+
+type describer struct {
+	f     engine.Finding
+	eps   []engine.Endpoint
+	convs []engine.Conversation
+	flows []engine.Flow
+}
+
+func (d describer) n(k nkey) int64 {
+	for _, x := range d.f.Numbers {
+		if nkey(x.Key) == k {
+			return x.Value
+		}
+	}
+	return 0
+}
+
+func (d describer) has(k nkey) bool {
+	for _, x := range d.f.Numbers {
+		if nkey(x.Key) == k {
+			return true
+		}
+	}
+	return false
+}
+
+func (d describer) addr(e engine.EndpointID) string {
+	if int(e) < len(d.eps) {
+		return d.eps[e].Addr.String()
+	}
+	return "?"
+}
+
+func (d describer) subject() string {
+	s := d.f.Subject
+	switch {
+	case len(s.Endpoints) == 1:
+		return d.addr(s.Endpoints[0])
+	case len(s.Endpoints) > 1:
+		return fmt.Sprintf("%s and %d more", d.addr(s.Endpoints[0]), len(s.Endpoints)-1)
+	case len(s.Conversations) == 1 && int(s.Conversations[0]) < len(d.convs):
+		return d.pair(s.Conversations[0])
+	case len(s.Flows) == 1 && int(s.Flows[0]) < len(d.flows):
+		fl := d.flows[s.Flows[0]]
+		return fmt.Sprintf("%s → %s", hostPort(d.addr(fl.A), fl.APort), hostPort(d.addr(fl.B), fl.BPort))
+	case d.f.Proto != engine.ProtoOther:
+		return d.f.Proto.String()
+	}
+	return "the capture"
+}
+
+// pair names a conversation with the side its flows came from first, when the finding's flows
+// say so ("10.99.1.1 → 10.0.0.10"), else both ends.
+func (d describer) pair(c engine.ConversationID) string {
+	cv := d.convs[c]
+	if len(d.f.Flows) > 0 && int(d.f.Flows[0]) < len(d.flows) {
+		fl := d.flows[d.f.Flows[0]]
+		return d.addr(fl.A) + " → " + d.addr(fl.B)
+	}
+	return d.addr(cv.A) + " ↔ " + d.addr(cv.B)
+}
+
+func hostPort(a string, p uint16) string {
+	if p == 0 {
+		return a
+	}
+	if strings.Contains(a, ":") {
+		return fmt.Sprintf("[%s]:%d", a, p)
+	}
+	return fmt.Sprintf("%s:%d", a, p)
+}
+
+func (d describer) summary() string {
+	n := d.n
+	var s string
+	switch d.f.Kind.String() {
+	case "scan.port", "scan.udp":
+		s = fmt.Sprintf("reached %d ports in %s, %s unanswered; most pairs here reach %d", n(nPorts), dur(n(nWindow)), pct(n(nUnanswered)), n(nMedian))
+	case "scan.sweep":
+		s = fmt.Sprintf("reached %d hosts on port %d in %s, %s unanswered", n(nHosts), n(nPort), dur(n(nWindow)), pct(n(nUnanswered)))
+		if n(nPorts) > 1 {
+			s += fmt.Sprintf("; %d ports swept", n(nPorts))
+		}
+	case "scan.slow":
+		if d.has(nTotalPorts) {
+			s = fmt.Sprintf("reached %d ports over %s, %s unanswered, never many at once", n(nTotalPorts), dur(n(nDuration)), pct(n(nUnanswered)))
+		} else {
+			s = fmt.Sprintf("reached %d hosts over %s, %s unanswered, never many at once", n(nTotalHosts), dur(n(nDuration)), pct(n(nUnanswered)))
+		}
+	case "conn.repeated":
+		s = fmt.Sprintf("%d similar connections to port %d within %s, about %s each", n(nFlows), n(nPort), dur(n(nDuration)), size(n(nBytes)))
+	case "outlier.fan-out":
+		s = fmt.Sprintf("exchanged traffic with %d peers it contacted; the median endpoint here contacts %d", n(nPeers), n(nMedian))
+	case "outlier.fan-in":
+		s = fmt.Sprintf("contacted by %d peers; the median endpoint here is contacted by %d", n(nPeers), n(nMedian))
+	case "beacon.connection":
+		s = fmt.Sprintf("%d connections to port %d, one every %s ± %s", n(nFlows), n(nPort), dur(n(nInterval)), pct(n(nJitter)))
+	case "pattern.long-lived":
+		s = fmt.Sprintf("lasted %s, %s of the capture, %d packets", dur(n(nDuration)), pct(n(nShare)), n(nPackets))
+	case "pattern.amplification":
+		s = fmt.Sprintf("received %s from %d sources on amplifier ports, having sent them %s", size(n(nBytesBack)), n(nSources), size(n(nBytes)))
+	case "pattern.dns-volume":
+		s = fmt.Sprintf("sent %d packets on ports 53, 5353 or 853, %s each on average; the median source sends %d", n(nPackets), size(n(nBytes)), n(nMedian))
+	case "pattern.dhcp-servers":
+		s = fmt.Sprintf("%d endpoints sent from UDP port 67 to port 68", n(nSources))
+	case "pattern.asymmetric":
+		s = fmt.Sprintf("sent %s one way and %s back, %s to one", size(n(nBytes)), size(n(nBytesBack)), ratio(n(nRatio)))
+	case "header.odd-address":
+		s = map[int64]string{oddSelf: "sent packets to itself", oddLoopback: "sent packets from a loopback address",
+			oddMulticast: "sent packets from a multicast address", oddBroadcast: "sent packets from the broadcast address",
+			oddReserved: "sent packets from a reserved address"}[n(nReason)]
+		s += fmt.Sprintf(": %d packets in %d flows", n(nPackets), n(nFlows))
+	case "header.ip-proto":
+		var ps []string
+		for _, x := range d.f.Numbers {
+			if nkey(x.Key) == nProto {
+				ps = append(ps, protoName(x.Value))
+			}
+		}
+		s = fmt.Sprintf("used IP protocol %s: %d packets in %d flows", strings.Join(ps, ", "), n(nPackets), n(nFlows))
+	case "context.one-way":
+		s = fmt.Sprintf("%s of %d TCP flows have no packets back: the capture likely saw one direction", pct(n(nShare)), n(nFlows))
+	case "context.table-full":
+		s = fmt.Sprintf("%d packets past the table caps were counted but not indexed", n(nPackets))
+	default:
+		s = KindTitle(d.f.Kind)
+	}
+	if d.has(nFallback) && n(nFallback) == 1 {
+		s += " (too few endpoints for a relative threshold: the fixed one applied)"
+	}
+	if n(nOneWay) == 1 {
+		s += "; graded down: the capture saw one direction only"
+	}
+	return s
+}
+
+func pct(v int64) string {
+	if v%10_000 == 0 {
+		return fmt.Sprintf("%d %%", v/10_000)
+	}
+	return fmt.Sprintf("%.1f %%", float64(v)/10_000)
+}
+
+func ratio(v int64) string { return fmt.Sprintf("%.1f", float64(v)/1000) }
+
+func dur(ns int64) string {
+	d := time.Duration(ns)
+	switch {
+	case d >= time.Hour:
+		return d.Round(time.Minute).String()
+	case d >= time.Second:
+		return d.Round(100 * time.Millisecond).String()
+	}
+	return d.Round(time.Millisecond).String()
+}
+
+func size(b int64) string {
+	switch {
+	case b >= 1<<30:
+		return fmt.Sprintf("%.1f GB", float64(b)/(1<<30))
+	case b >= 1<<20:
+		return fmt.Sprintf("%.1f MB", float64(b)/(1<<20))
+	case b >= 1<<10:
+		return fmt.Sprintf("%.1f KB", float64(b)/(1<<10))
+	}
+	return fmt.Sprintf("%d B", b)
+}
+
+var protoNames = map[int64]string{4: "4 (IP in IP)", 41: "41 (IPv6 in IPv4)", 47: "47 (GRE)", 50: "50 (ESP)", 51: "51 (AH)", 132: "132 (SCTP)"}
+
+func protoName(p int64) string {
+	if s, ok := protoNames[p]; ok {
+		return s
+	}
+	return fmt.Sprint(p)
+}

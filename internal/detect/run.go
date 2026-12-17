@@ -1,0 +1,178 @@
+package detect
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"sync"
+	"sync/atomic"
+
+	"github.com/GamehunterKaan/PulseMap/internal/engine"
+)
+
+// Run is detection attached to one capture: Start makes it, Stop ends it, Rerun runs it again
+// with other settings.
+type Run struct {
+	c        *engine.Capture
+	onChange func()
+
+	mu  sync.Mutex
+	cur *pass // the pass running or last run
+}
+
+// pass is one run of the detectors. state moves once from running to stopped (by Stop or a
+// failure) or to setting (the pass hands its list to the engine), whichever comes first, so a
+// stopped pass never sets a list and a finished one is never marked stopped.
+type pass struct {
+	cancel context.CancelFunc
+	done   chan struct{}
+	state  atomic.Int32
+}
+
+const (
+	running int32 = iota
+	setting
+	stopped
+)
+
+// Start attaches detection to c: it says at once that findings are coming (so a `finding`
+// filter waits for them), waits off the caller for indexing to end, runs every detector with
+// cfg and hands the findings to c. onChange, if set, is called off the caller whenever the
+// findings' state changes; it must not block. Every way out reaches a final phase: done,
+// failed (a panic included) or stopped.
+func Start(c *engine.Capture, cfg Config, onChange func()) *Run {
+	r := &Run{c: c, onChange: onChange}
+	c.ExpectFindings()
+	r.notify()
+	r.start(cfg, false)
+	return r
+}
+
+// Rerun runs detection again with cfg, stopping a pass still running. The list served stays
+// until the new one replaces it. The caller waits for settings to settle first (S3: 1 s).
+func (r *Run) Rerun(cfg Config) { r.start(cfg, true) }
+
+// Stop stops a pass still running and marks the findings stopped; the list served stays. It
+// never blocks. A finished pass is left as it is.
+func (r *Run) Stop() {
+	r.mu.Lock()
+	p := r.cur
+	r.mu.Unlock()
+	if p != nil && p.state.CompareAndSwap(running, stopped) {
+		p.cancel()
+		r.c.EndFindings(nil)
+		r.notify()
+	}
+}
+
+func (r *Run) notify() {
+	if r.onChange != nil {
+		r.onChange()
+	}
+}
+
+func (r *Run) start(cfg Config, rerun bool) {
+	ctx, cancel := context.WithCancel(context.Background())
+	p := &pass{cancel: cancel, done: make(chan struct{})}
+	r.mu.Lock()
+	prev := r.cur
+	r.cur = p
+	r.mu.Unlock()
+	if prev != nil && prev.state.CompareAndSwap(running, stopped) {
+		prev.cancel() // superseded: the new pass reaches the final phase, not this one
+	}
+	go r.pass(ctx, p, prev, cfg, rerun)
+}
+
+func (r *Run) pass(ctx context.Context, p, prev *pass, cfg Config, rerun bool) {
+	defer close(p.done)
+	defer p.cancel()
+	defer func() {
+		if v := recover(); v != nil {
+			r.fail(p, fmt.Errorf("detect: %v", v))
+		}
+	}()
+	if prev != nil {
+		<-prev.done
+	}
+	waited := make(chan struct{})
+	go func() { r.c.Wait(); close(waited) }()
+	select {
+	case <-ctx.Done():
+		return
+	case <-waited:
+	}
+	s := resolve(cfg)
+	progress := func(done, total int) {
+		if p.state.Load() == running {
+			r.c.FindingsProgress(int64(done), int64(total))
+			r.notify()
+		}
+	}
+	if rerun {
+		progress(0, len(steps))
+	}
+	fs, omitted, err := detectCtx(ctx, load(r.c), s, progress)
+	if err != nil {
+		return // stopped or superseded: whoever did that set the phase
+	}
+	set := toSet(fs, omitted, s.key(), len(r.c.Flows()))
+	if !p.state.CompareAndSwap(running, setting) {
+		return
+	}
+	if err := r.c.SetFindings(set); err != nil {
+		if !errors.Is(err, engine.ErrClosed) {
+			r.c.EndFindings(err) // a bug: detect built a set the engine refuses
+		}
+	}
+	r.notify()
+}
+
+// fail ends p with err unless it was already stopped, so a panic anywhere, even while the list
+// is being set, still reaches a final phase.
+func (r *Run) fail(p *pass, err error) {
+	if p.state.Swap(stopped) != stopped {
+		r.c.EndFindings(err)
+		r.notify()
+	}
+}
+
+// toSet turns the detectors' findings into what the engine stores (M3-contract §3): flows cut at
+// 4,096 a finding and 1,048,576 in all (the rest counted in More), every flow kept uncut in its
+// kind's flow set.
+func toSet(fs []finding, omitted map[string]int, key [32]byte, nflows int) engine.FindingSet {
+	kinds := len(engine.Kinds()) + 1
+	set := engine.FindingSet{Key: key, Findings: make([]engine.Finding, 0, len(fs)), KindFlows: make([]engine.FlowBits, kinds), Omitted: make([]uint32, kinds)}
+	words := (nflows + 63) / 64
+	budget := maxSetFlows
+	for _, f := range fs {
+		k, ok := engine.KindByName(f.kind)
+		if !ok {
+			panic("detect: no engine kind " + f.kind)
+		}
+		e := engine.Finding{Kind: k, Grade: engine.Grade(f.grade), Subject: f.subject, Spans: f.spans, Proto: f.proto}
+		if !k.Context() && len(f.members) > 0 {
+			if set.KindFlows[k] == nil {
+				set.KindFlows[k] = make(engine.FlowBits, words)
+			}
+			for _, id := range f.members {
+				set.KindFlows[k].Set(id)
+			}
+			n := min(len(f.members), maxIDs, budget)
+			e.Flows, e.More = f.members[:n], uint32(len(f.members)-n)
+			budget -= n
+		}
+		for _, nm := range f.nums[:min(len(f.nums), maxNums)] {
+			e.Numbers = append(e.Numbers, engine.Number{Key: uint16(nm.key), Value: nm.v})
+		}
+		set.Findings = append(set.Findings, e)
+	}
+	for name, n := range omitted {
+		if k, ok := engine.KindByName(name); ok {
+			set.Omitted[k] = uint32(n)
+		}
+	}
+	return set
+}
+
+const maxSetFlows = 1 << 20 // flow IDs across all findings' Flows (M3-contract §3)

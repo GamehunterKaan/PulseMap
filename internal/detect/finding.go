@@ -2,6 +2,7 @@ package detect
 
 import (
 	"cmp"
+	"fmt"
 	"slices"
 	"time"
 
@@ -141,6 +142,7 @@ func subjectKey(s engine.Selection) uint32 {
 // finish applies the per-kind and total caps and puts the list in its order: by the detectors'
 // order, then grade, weight and subject. omitted counts what each kind lost to the caps.
 func finish(fs []finding) (kept []finding, omitted map[string]int) {
+	fs = merge(fs)
 	omitted = map[string]int{}
 	rank := func(a, b finding) int {
 		return cmp.Or(
@@ -175,4 +177,39 @@ func finish(fs []finding) (kept []finding, omitted map[string]int) {
 		slices.SortStableFunc(kept, order)
 	}
 	return kept, omitted
+}
+
+// identity is what makes a finding itself across reruns (M3-contract §11 C2): kind, subject and
+// protocol (MAC rows and rules join it as those detectors land).
+func identity(f *finding) string {
+	return fmt.Sprint(f.kind, "|", f.proto, "|", f.subject.Endpoints, f.subject.Conversations, f.subject.Flows)
+}
+
+// merge joins findings with one identity, which the engine refuses twice (a pair scanning each
+// other both ways; beacons to two ports of one conversation): the flows and spans of both, the
+// higher grade, and the numbers of the heavier.
+func merge(fs []finding) []finding {
+	at := make(map[string]int, len(fs))
+	out := fs[:0]
+	for _, f := range fs {
+		id := identity(&f)
+		i, dup := at[id]
+		if !dup {
+			at[id] = len(out)
+			out = append(out, f)
+			continue
+		}
+		g := &out[i]
+		if f.weight > g.weight {
+			g.nums, g.weight = f.nums, f.weight
+		}
+		g.grade = max(g.grade, f.grade)
+		g.members = sortedIDs(append(slices.Clone(g.members), f.members...))
+		var more int
+		g.spans, more = mergeSpans(append(slices.Clone(g.spans), f.spans...))
+		if more > 0 {
+			g.nums = append(slices.DeleteFunc(slices.Clone(g.nums), func(n num) bool { return n.key == nSpansMore }), num{nSpansMore, int64(more)})
+		}
+	}
+	return out
 }
