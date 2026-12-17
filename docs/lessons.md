@@ -130,6 +130,11 @@ session the same afternoon.
   renamed `findings.tmp` into the cache entry after `Close` returned. To find such a writer,
   register a cleanup before the one that closes, list the folder, sleep, list again, and log the
   difference; then make the closing call wait rather than retrying the removal.
+- **Float results differ on arm64: the compiler fuses `x*y+z` there.** The icon test compared
+  rasterized pixels exactly; `x/image/vector`'s float32 curve and line setup rounds differently on
+  arm64, moving edge pixels by up to 2 of 255, so master's arm64 CI went red (#37). Compare
+  generated images with a small tolerance. `GOAMD64=v3 go test` fuses on amd64 too and reproduces
+  it on this machine.
 
 ### PowerShell (the gate)
 - **`$x = if (...) { @('a') } else { @('b') }` gives a string, not an array**: PowerShell unrolls

@@ -1240,11 +1240,10 @@ needs no tool; no cgo (D5), nothing at run time (D13). (3) Gio's window loads ic
 (gioui.org v0.10.3, `app/os_windows.go`), so the window and title bar use the same icon with no
 change to `internal/ui`. (4) The MSI's Add/Remove Programs entry uses the `.ico`
 (`ARPPRODUCTICON`). The shortcut gets no icon of its own: it shows the exe's. (5) Tests: the
-committed files are what the generator makes (pixels for PNGs, bytes for bitmaps, SVGs and the
-objects), on amd64 and arm64; each architecture's built exe carries exactly the `.ico`'s images,
-read back through its resource directory; the MSI test checks the Add/Remove Programs icon. Every
-rasterizer stays at 512 px or less, where `x/image/vector` uses fixed-point math, so the pixels
-match across architectures. *The price:* about 500 lines of generator to keep; the small drawing is
+committed files are what the generator makes (images by pixels within 4 of 255, as arm64's fused
+multiply-adds move edge pixels by up to 2; SVGs and the objects by bytes), on amd64 and arm64; each
+architecture's built exe carries exactly the `.ico`'s images, read back through its resource
+directory; the MSI test checks the Add/Remove Programs icon. *The price:* about 500 lines of generator to keep; the small drawing is
 kept in step with the large one by hand; uploading the social preview to the repository's settings
 is the product owner's hand step.
 
