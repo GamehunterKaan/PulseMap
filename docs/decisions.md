@@ -1077,6 +1077,14 @@ SPEC §2.1, and C builds against a stand-in meanwhile. (3) Fresh sessions for ev
 Decision numbers: A D150–D159, B D160–D169, C D170–D179, D D180–D189; the main session continues
 from D190. *The price:* v1.0 later; a fourth package and its session.
 
+**D150. The contract's last three points are taken (track A, 2026-12-17; provisional).** The
+advisor agreed M3-contract.md "with 12.1 to 12.3 taken", and D196 named only its §10 and §11.
+*Decision:* (1) each packet's header byte has a bit saying it was read (`Packet.Header`), so a
+0 from a later fragment or a cut ICMP header is no NULL scan or echo reply; (2) a repeat needs
+more than a byte of data and the same IPv4 identification, so duplicate ACKs and keep-alives never
+count; (3) `FindingsState.Gen` moves on `SetFindings` only, so a rerun with the list unchanged
+restarts no `finding` view. *The price:* a doubled capture of pure ACKs gives no repeats.
+
 **D160. Logs: one file per run; the crash dialog from a monitor process (track B, 2026-12-17).**
 Provisional (advisor). *Decision:* (1) Each run logs to its own file in
 `%LOCALAPPDATA%\PulseMap\logs`, `pulsemap-<YYYYMMDD-HHMMSS>-<pid>.log`; at launch all but the

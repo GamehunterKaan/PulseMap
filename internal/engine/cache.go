@@ -172,15 +172,20 @@ func (k *Cache) reopen(dir string, key [32]byte, capture *os.File) *Capture {
 	capture.Close() // a cached index doesn't need the capture
 	done := make(chan struct{})
 	close(done)
-	return &Capture{View: &View{x: x}, cancel: func() {}, done: done}
+	return &Capture{View: &View{x: x}, cancel: func() {}, done: done, entry: &entry{k: k, key: key, final: dir, kept: true}}
 }
 
-// entry is a cache entry being built by a capture.
+// entry is a capture's cache entry: being built, or kept (built and renamed in this session, or
+// reopened). kept and final are read under k.lock.
 type entry struct {
 	k          *Cache
 	key        [32]byte
 	tmp, final string
 	kept       bool // renamed into place: kept after the capture closes
+
+	saving  sync.Mutex // serialises the findings file's writes and reads, and guards the fields below
+	onDisk  bool       // the findings file holds a set with diskKey
+	diskKey [32]byte
 }
 
 // commit runs on the indexing goroutine when indexing ended without cancel or error: it writes
@@ -223,6 +228,7 @@ func (e *entry) commit(x *index) {
 	x.mu.Unlock()
 	unlock()
 	if e.kept {
+		e.saveFindings(x) // a set handed over while the entry was being built
 		e.k.evict(e.final)
 	}
 }

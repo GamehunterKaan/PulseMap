@@ -174,7 +174,7 @@ func TestCacheRebuildsDamagedEntries(t *testing.T) {
 				}
 				c2.Close()
 				c2 = openCached(t, k, path)
-				if c2.entry == nil {
+				if !built(c2) {
 					t.Fatal("the damaged entry was reused")
 				}
 				got = summarise(c2)
@@ -509,7 +509,7 @@ func TestCacheSkipsEntriesInUse(t *testing.T) {
 	want := summarise(c)
 	c.Close()
 	c = openCached(t, k, path) // from the cache
-	if c.entry != nil {
+	if built(c) {
 		t.Fatal("expected a cached reopen")
 	}
 	k.Clear()
@@ -525,7 +525,7 @@ func TestCacheSkipsEntriesInUse(t *testing.T) {
 	k.capBytes = 1 << 30
 	c = openCached(t, k, path)
 	defer c.Close()
-	if c.entry != nil {
+	if built(c) {
 		t.Fatal("the entry in use was deleted")
 	}
 }
@@ -607,7 +607,7 @@ func TestMetaIsBounded(t *testing.T) {
 	os.WriteFile(filepath.Join(e, metaFn), big, 0o600)
 	c := openCached(t, k, path)
 	defer c.Close()
-	if c.entry == nil {
+	if !built(c) {
 		t.Fatal("an oversized meta was read")
 	}
 }
@@ -689,7 +689,7 @@ func TestCacheClearFromAnotherProcess(t *testing.T) {
 			t.Fatalf("open %d: %v", i, err)
 		}
 		c.Wait()
-		if c.entry != nil && i > 0 {
+		if built(c) && i > 0 {
 			rebuilt++ // the other process cleared the entry since the last open
 		}
 		got := summarise(c)
@@ -704,3 +704,6 @@ func TestCacheClearFromAnotherProcess(t *testing.T) {
 	}
 	t.Logf("%d of 150 opens rebuilt after the other process cleared", rebuilt)
 }
+
+// built reports whether c built its index rather than reopening a cached one.
+func built(c *Capture) bool { return c.entry != nil && c.entry.tmp != "" }

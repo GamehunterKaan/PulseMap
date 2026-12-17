@@ -237,6 +237,9 @@ func (c *Capture) SetFindings(s FindingSet) error {
 		st.state.Phase, st.state.Fresh, st.state.Partial, st.state.Err = FindingsDone, true, partial, nil
 		st.state.Omitted, st.state.NotKept = s.Omitted, true
 	})
+	if c.entry != nil {
+		c.entry.saveFindings(x)
+	}
 	return nil
 }
 
