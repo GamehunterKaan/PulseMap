@@ -111,6 +111,7 @@ type Graph struct {
 	legend    [4]int64
 	stride    int
 	segs      [3][]f32.Point
+	pieces    [3][]f32.Point // segs cut into pieces of at most edgePiece, as drawn (#23)
 	segActive []f32.Point
 	ctrs      []f32.Point
 	rads      []float32
@@ -171,6 +172,12 @@ type graphEdge struct {
 
 // drawnMost is how many nodes are drawn at most (D71, D44, D140; spike S13). Tests lower it.
 var drawnMost = 500
+
+// edgePiece is the longest piece, in pixels, a dim edge is drawn in (#23). Gio fills each side
+// of a path over the box from that side down to its contour's lowest point, so a long diagonal
+// edge drawn whole costs its bounding box on the GPU; pieces cost that over their number and
+// draw the same pixels. 128 was the fastest on net-large. A test sets 0 to draw edges whole.
+var edgePiece float32 = 128
 
 const (
 	maxPulses    = 2000 // per frame; more are sampled (D44, SPEC §6)
@@ -1587,7 +1594,8 @@ func (g *Graph) Layout(gtx layout.Context, th *Theme, v *engine.View, win engine
 	for i, segs := range g.segs {
 		col := th.Edge
 		col.A = uint8(min(float32(col.A)*tierAlpha[i]*fade, 255))
-		lines(gtx.Ops, segs, tierWidth[i]*dp, col)
+		g.pieces[i] = cutPieces(g.pieces[i][:0], segs, edgePiece)
+		lines(gtx.Ops, g.pieces[i], tierWidth[i]*dp, col)
 	}
 	lines(gtx.Ops, g.segActive, 1.6*dp, th.EdgeActive)
 	g.highlightEdges(gtx, th)
@@ -1652,6 +1660,27 @@ func (g *Graph) Layout(gtx layout.Context, th *Theme, v *engine.View, win engine
 		g.drawTip(gtx, th, tip)
 	}
 	return layout.Dimensions{Size: size}
+}
+
+// cutPieces appends segs (pairs of points) to out, each cut into equal pieces at most most
+// long; most <= 0 keeps them whole. The pieces of a segment meet end to end.
+func cutPieces(out, segs []f32.Point, most float32) []f32.Point {
+	for j := 0; j+1 < len(segs); j += 2 {
+		a, b := segs[j], segs[j+1]
+		d := b.Sub(a)
+		k := 1
+		if most > 0 {
+			k = max(int(math.Ceil(math.Hypot(float64(d.X), float64(d.Y))/float64(most))), 1)
+		}
+		prev := a
+		for i := 1; i < k; i++ {
+			next := a.Add(d.Mul(float32(i) / float32(k)))
+			out = append(out, prev, next)
+			prev = next
+		}
+		out = append(out, prev, b)
+	}
+	return out
 }
 
 // nearest finds each drawn node's distance to the nearest other: a grid of cells as wide as the

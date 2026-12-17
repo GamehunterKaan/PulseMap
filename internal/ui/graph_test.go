@@ -812,3 +812,78 @@ func TestGraphRest(t *testing.T) {
 		t.Fatalf("panned to it, %s is still in %s", busiest.prefix, g.cut.name[m])
 	}
 }
+
+// boxArea is the GPU fill a path of thin rectangles along segs costs in Gio: each long side fills
+// the box from it to its rectangle's far corner, about |dx|·|dy| (#23).
+func boxArea(segs []f32.Point) (a float64) {
+	for j := 0; j+1 < len(segs); j += 2 {
+		d := segs[j+1].Sub(segs[j])
+		a += 2 * math.Abs(float64(d.X)) * math.Abs(float64(d.Y))
+	}
+	return a
+}
+
+// The dim edges are drawn in pieces of at most edgePiece that meet end to end along each edge,
+// and so cost Gio's GPU a fraction of the edges' bounding area (#23). Drawn whole, the ratio is 1.
+func TestGraphEdgePieces(t *testing.T) {
+	h := newHarness(t, DarkPalette, "../../testdata/net-small.pcapng", image.Pt(1000, 640), 0.5)
+	g := &h.v.graph
+	mid := toWindow(t, h, layout.FPt(g.size).Mul(0.5))
+	for _, notches := range []float32{0, 3} { // the second scrolls 3 more
+		h.scroll(mid, notches)
+		var whole, cut float64
+		for tier, segs := range g.segs {
+			ps := g.pieces[tier]
+			k := 0
+			for j := 0; j+1 < len(segs); j += 2 {
+				a, b := segs[j], segs[j+1]
+				if k >= len(ps) || ps[k] != a {
+					t.Fatalf("tier %d: edge %v–%v does not start a run of pieces", tier, a, b)
+				}
+				for ; ; k += 2 {
+					if d := ps[k+1].Sub(ps[k]); float32(math.Hypot(float64(d.X), float64(d.Y))) > edgePiece+0.01 {
+						t.Fatalf("tier %d: a piece %v long", tier, d)
+					}
+					if ps[k+1] == b {
+						k += 2
+						break
+					}
+					if ps[k+2] != ps[k+1] {
+						t.Fatalf("tier %d: pieces of %v–%v do not meet", tier, a, b)
+					}
+				}
+			}
+			if k != len(ps) {
+				t.Fatalf("tier %d: %d points of pieces left over", tier, len(ps)-k)
+			}
+			whole, cut = whole+boxArea(segs), cut+boxArea(ps)
+		}
+		size := float64(g.size.X * g.size.Y)
+		t.Logf("%v notches: edges whole %.1f panes, in pieces %.1f", notches, whole/size, cut/size)
+		if cut > whole*2/3 { // 0.58 at the fitted view, 0.35 three notches in
+			t.Fatalf("%v notches: pieces cost %.1f panes, more than two thirds of the %.1f of whole edges", notches, cut/size, whole/size)
+		}
+	}
+}
+
+// Drawing the dim edges in pieces draws what whole edges draw (#23).
+func TestGraphEdgePiecesLookSame(t *testing.T) {
+	defer func(p float32) { edgePiece = p }(edgePiece)
+	for _, pal := range []Palette{DarkPalette, LightPalette} {
+		h := newHarness(t, pal, "../../testdata/net-small.pcapng", image.Pt(1000, 640), 0.5)
+		g := &h.v.graph
+		mid := toWindow(t, h, layout.FPt(g.size).Mul(0.5))
+		for _, notches := range []float32{0, 3} { // the second scrolls 3 more
+			h.scroll(mid, notches)
+			g.hovering = false
+			edgePiece = 0
+			h.frame()
+			whole := h.screenshot()
+			edgePiece = 128
+			h.frame()
+			if diff, bad := compare(h.screenshot(), whole); bad > 0 || diff > 8 {
+				t.Fatalf("%s, %v notches: %d pixels differ, by up to %d", pal.Name, notches, bad, diff)
+			}
+		}
+	}
+}
