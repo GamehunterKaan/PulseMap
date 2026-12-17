@@ -1593,7 +1593,8 @@ counts the changed ones. *The price:* in the default layout the pane is about 32
 sentences shorten with "…" and each threshold takes two lines (D172(4)), and Findings is hidden
 while the settings tab is in front.
 
-**D208. Three false alarms from the owner's own captures removed (the product owner, 2026-12-18).**
+**D208. Three false alarms from the owner's own captures removed (the product owner, 2026-12-18;
+(2) changed in D209).**
 Round M3-D3, from track D's false-alarm run on the owner's LAN and VM captures (test-results,
 bfb2185, d456780). *Decision:* (1) `beacon.connection` skips multicast and broadcast destinations
 (SSDP every 2 minutes was a beacon: 3 findings); (2) `outlier.fan-out` and `outlier.fan-in` skip an
@@ -1602,4 +1603,17 @@ endpoint in nearly every conversation, usually the capturing host (1 finding); (
 were repeats). Track D sets the thresholds and records them in SPEC §2.2. *The price:* a beacon to a
 multicast group, and fan-out by the capturing host itself, are no longer reported; an endpoint's
 spike made by one conversation shows only as that conversation's.
+
+**D209. Fan-out by the capture's own host kept; resets and mDNS narrowed; TTL unchanged (the
+product owner, 2026-12-18).** Round M3-D4, from track D's spikes on the owner's LAN and the four
+public captures (PulseMap-notes\fa\de). *Decision:* (1) changes D208(2): fan-out and fan-in by an
+endpoint in nearly every conversation are kept, their sentence names it "the capture's own host"
+and they are graded low; skipping them would lose Neris' bot (2,204 peers, about 460 an hour,
+against the owner's desktop's 300); (2) `conn.resets` counts only resets the service sends (owner's
+LAN 13 → 1, Neris 7 → 0, MAWI 144 → about 37, CTU-13 #42 442 → about 151); (3) mDNS (UDP 5353)
+is no longer a DNS port for `pattern.dns-volume` (owner's LAN 4 → 1; public captures unchanged);
+(4) `header.ttl` unchanged: the owner's four are real 11–14 hop changes and the public captures
+give no gap for a threshold. *The price:* a capture taken on an infected host shows its fan-out
+only as a low finding; a client's resets are never findings; mDNS floods aren't DNS-volume
+findings.
 
