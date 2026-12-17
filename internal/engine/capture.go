@@ -258,7 +258,7 @@ func start(r io.Reader, closer io.Closer, size int64, file backing, commit func(
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	c := &Capture{View: &View{x: x}, cancel: cancel, done: make(chan struct{}), closer: closer}
-	hold := indexHold.Load() // tests only: see HoldIndexingForTest
+	hold := indexHold.Load() // set by tests only (testhook.go)
 	go func() {
 		defer close(c.done)
 		if hold != nil {
