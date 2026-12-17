@@ -139,6 +139,7 @@ type View struct {
 	sel    *selection  // nil: no selection
 	parent *View       // the view Select was called on
 	dead   atomic.Bool // released
+	marks  markCache   // its findings marks (Findings)
 }
 
 // Release stops a filtered or selection view's background work; its window queries then answer

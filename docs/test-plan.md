@@ -235,6 +235,15 @@ own and must pass before it closes.
 | False alarms on the product owner's captures and on approved public sets: findings per kind per hour of traffic, each reviewed; defaults tuned | D148(9) | **LOCAL** (results log) |
 | By hand: open a capture, find, search, select, filter to a finding, change a threshold, add a watch rule; both themes | D148 | **HW** |
 
+### M3 track A: engine (D196)
+
+| Test | Proves | Venue |
+|---|---|---|
+| The kind table: 46 names in 12 families, each `family.kind` in letters, digits and `-`, none a filter word; `KindByName` round-trips; `Context()` only for `context` (`TestKindTable`) | D192, D196 | **LOCAL**; CI |
+| The findings state: phases, `Gen`, `Changes()`, a list kept through a rerun, failed and stopped, `Partial` after a cancel, nothing after `Close` (`TestFindingsState`, `TestFindingsPartialAfterCancel`) | D196 | **LOCAL**; CI |
+| `SetFindings` refuses each broken bound whole and keeps the list served; the kinds that may carry a rule, a protocol or frames; two watch rules on one flow set; the totals (10,000 findings, 1,000 a kind, 1,048,576 flow IDs) (`TestSetFindingsRefuses`, `TestSetFindingsTotalBounds`) | D25, D196 | **LOCAL**; CI |
+| Marks per view: the capture's view, a filter through a finding's flows and a cut finding's subject, a direction with no packets, a selection view, a released view (`TestFindingsMarks`) | D196 | **LOCAL**; CI |
+
 ### M4 track B: release (D149)
 
 | Test | Proves | Venue |

@@ -59,6 +59,8 @@ type index struct {
 	flowTimes  []flowTime  // per flow: its first and last packet so far (D124)
 	finished   bool
 	err        error
+
+	findings findingsStore // D196: the findings detect set
 }
 
 // flowTime is one flow's first and last packet offset, both directions (D124).
