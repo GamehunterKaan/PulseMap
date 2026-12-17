@@ -519,7 +519,8 @@ dir       = "src" | "dst"
   a field a 2 dp border, in the focus colour. A button that goes when pressed hands the keyboard
   on: Reset to its field, Reset all to the first box, Delete to Add rule. A warning (a rule's
   error, a threshold's note) is never shortened: it wraps onto as many lines as it needs, under
-  its field, and its row grows; help and hints may end in "…". A row taller than the pane makes
+  its field, and its row grows; so do the rules' two notes, the only place rules are explained;
+  a kind's help and hints may end in "…". A row taller than the pane makes
   it say it is too small.
 - **Small panes** (#36, #39): no text overlaps another or is cut mid-word; a text that has no
   room shortens with "…" or is left out. Lanes' names take at most what leaves a few bars beside

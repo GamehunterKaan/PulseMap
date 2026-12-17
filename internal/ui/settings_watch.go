@@ -28,7 +28,6 @@ const watchMost = 32
 
 const (
 	settingsRuleWideDp = unit.Dp(620) // the least width for a rule's fields on one line
-	settingsNoteH      = unit.Dp(44)
 	settingsAddH       = unit.Dp(40)
 )
 
@@ -146,11 +145,30 @@ func ruleH(gtx layout.Context, wide bool) int {
 	return gtx.Dp(30*4 + 20)
 }
 
-// watchNote says what a rule is and where it is kept (D191(2)).
+// watchNotes say what a rule is and where it is kept (D191(2)): the only place rules are
+// explained, so they wrap rather than shorten.
+var watchNotes = []string{
+	"A rule is a filter: each conversation it matches becomes a finding.",
+	"Rules are saved in settings.json with their filters, addresses included.",
+}
+
+// watchNoteH is the notes' height wrapped to a pane w wide.
+func (s *Settings) watchNoteH(gtx layout.Context, th *Theme, w int) int {
+	n := 0
+	for _, t := range watchNotes {
+		n += len(s.lines(gtx, th, t, w-2*gtx.Dp(12)))
+	}
+	return gtx.Dp(8) + n*gtx.Dp(settingsLineH)
+}
+
+// watchNote draws the notes.
 func (s *Settings) watchNote(gtx layout.Context, th *Theme) {
 	w, pad := gtx.Constraints.Max.X, gtx.Dp(12)
-	s.text(gtx, th, "A rule is a filter: each conversation it matches becomes a finding.", pad, gtx.Dp(4), w-2*pad, 12, th.TextMuted, false)
-	s.text(gtx, th, "Rules are saved in settings.json with their filters, addresses included.", pad, gtx.Dp(22), w-2*pad, 12, th.TextMuted, false)
+	y := gtx.Dp(4)
+	for _, t := range watchNotes {
+		s.wrapped(gtx, th, t, pad, y, w-2*pad, th.TextMuted)
+		y += len(s.lines(gtx, th, t, w-2*pad)) * gtx.Dp(settingsLineH)
+	}
 }
 
 // addRow holds "Add rule", off at watchMost with why.

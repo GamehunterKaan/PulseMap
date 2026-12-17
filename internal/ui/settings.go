@@ -335,7 +335,7 @@ func (s *Settings) layout(gtx layout.Context, th *Theme) {
 	revealAt := -1
 	// The rules: under the watch kind, whose family is titled "Watch rules".
 	addRules := func() {
-		rows = append(rows, row{gtx.Dp(settingsNoteH), func(gtx layout.Context) { s.watchNote(gtx, th) }, nil})
+		rows = append(rows, row{s.watchNoteH(gtx, th, size.X-bw), func(gtx layout.Context) { s.watchNote(gtx, th) }, nil})
 		for _, r := range s.rules {
 			if r == s.reveal {
 				revealAt = len(rows)

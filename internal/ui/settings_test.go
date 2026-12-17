@@ -447,8 +447,9 @@ func noteOf(vs *valueSetting) string {
 	return note
 }
 
-// A warning is never shortened (a help sentence may be): a broken rule's error and a threshold's
-// note wrap onto as many lines as they need, at the default narrow place and narrower.
+// A warning is never shortened (a kind's help may be): a broken rule's error, a threshold's note
+// and the rules' two notes wrap onto as many lines as they need, at the default narrow place
+// and narrower.
 func TestSettingsWarningsWhole(t *testing.T) {
 	msg := (&ruleSetting{err: &engine.FilterError{Msg: "expression ends too early"}}).message
 	want, _ := msg()
@@ -470,7 +471,7 @@ func TestSettingsWarningsWhole(t *testing.T) {
 			h.frame()
 			var warn []string
 			for _, x := range texts {
-				if x.s != x.whole && (strings.HasPrefix(x.whole, "!") || strings.Contains(x.whole, "is used")) {
+				if x.s != x.whole && (strings.HasPrefix(x.whole, "!") || strings.Contains(x.whole, "is used") || slices.Contains(watchNotes, x.whole)) {
 					t.Errorf("%d px: a warning shortened: %q from %q", width, x.s, x.whole)
 				}
 				if strings.Contains(want, x.s) && x.s != "" {
