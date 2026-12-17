@@ -332,10 +332,10 @@ func (r *run) dhcpServers() {
 		ms = append(ms, engine.FlowID(i))
 	}
 	servers = sortedIDs(servers)
-	if len(servers) < int(r.s.get(kind, "servers")) || len(servers) > maxIDs {
+	if len(servers) < int(r.s.get(kind, "servers")) {
 		return
 	}
-	r.add(finding{kind: kind, grade: medium, subject: engine.Selection{Endpoints: servers}, members: ms,
+	r.add(finding{kind: kind, grade: medium, subject: engine.Selection{Endpoints: servers[:min(len(servers), maxIDs)]}, members: ms,
 		spans: []engine.Window{in.spanOf(ms)}, weight: int64(len(servers)), nums: []num{{nSources, int64(len(servers))}}})
 }
 

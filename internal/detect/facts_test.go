@@ -339,3 +339,20 @@ func TestTableFullFromCap(t *testing.T) {
 		t.Errorf("tables full %d", v)
 	}
 }
+
+// More sources than a subject holds: the first 4,096 are the subject, the count is whole.
+func TestRouterAdvertsPastTheSubjectCap(t *testing.T) {
+	b := newBuilder()
+	for i := range 5000 {
+		f := b.flow(engine.ProtoICMP, fmt.Sprintf("fe80::%x", i+1), 0, "ff02::1", 0, time.Duration(i)*time.Millisecond, 1, 0)
+		b.seen(f, engine.SeenRouterAdvert, 0)
+	}
+	in := b.done()
+	got := ofKind(in, detectAll(t, in), "icmp-msg.router-adv")
+	if len(got) != 1 || len(got[0].subject.Endpoints) != maxIDs {
+		t.Fatalf("%d findings, want one with %d subject endpoints", len(got), maxIDs)
+	}
+	if v, _ := numOf(got[0], nSources); v != 5000 {
+		t.Errorf("sources %d, want 5000", v)
+	}
+}

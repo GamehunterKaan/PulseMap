@@ -306,10 +306,10 @@ func (r *run) routerAdverts() {
 		}
 	}
 	srcs = sortedIDs(srcs)
-	if len(srcs) < int(r.s.get(kind, "sources")) || len(srcs) > maxIDs {
+	if len(srcs) < int(r.s.get(kind, "sources")) {
 		return
 	}
-	r.add(finding{kind: kind, grade: medium, subject: engine.Selection{Endpoints: srcs}, members: ms,
+	r.add(finding{kind: kind, grade: medium, subject: engine.Selection{Endpoints: srcs[:min(len(srcs), maxIDs)]}, members: ms,
 		spans: []engine.Window{in.spanOf(ms)}, weight: int64(len(srcs)), nums: []num{{nSources, int64(len(srcs))}}})
 }
 
