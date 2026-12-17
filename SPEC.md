@@ -667,8 +667,15 @@ mentions (closed or open) opens at its default place.
   amd64 and arm64 as `PulseMap-<version>-windows-<arch>.zip`, windowed (`-H=windowsgui`, D197(3)),
   the version stamped into the exe (`-X main.version`, logged at launch), with `SHA256SUMS.txt`,
   into a draft release the product owner publishes; a tag with a `-` (`v1.0.0-rc.1`) makes a prerelease. Run by hand, the workflow
-  is a dry run that keeps the zips as the run's artifact and publishes nothing. MSI; winget;
-  `go install`. Unsigned until code signing is decided (Q-3).
+  is a dry run that keeps the zips as the run's artifact and publishes nothing. `go install`.
+  Unsigned until code signing is decided (Q-3).
+- **MSI** (D163, D200, D202): per machine, built with WiX 5.0.2 for x64 and arm64 and published
+  with each release (not prereleases): `pulsemap.exe` in Program Files\PulseMap, on the system
+  PATH, a Start-menu shortcut, publisher "GamehunterKaan". Each MSI upgrades the one before it and
+  refuses an older one. The release workflow installs, upgrades, refuses the downgrade and
+  uninstalls each on its own architecture before the draft release is made.
+- **winget** (D164): the release workflow writes the manifest for `GamehunterKaan.PulseMap`
+  pointing at the release's MSIs; it is submitted by hand, on the product owner's word.
 - **Logs and crashes** (D18, D160): rotated logs (§9). At launch the app starts a second copy of
   its exe as the crash monitor, which waits on a pipe the Go runtime writes its crash output to. A
   panic on any goroutine or a fatal runtime error is appended to the run's log under

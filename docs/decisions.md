@@ -1131,6 +1131,35 @@ equal or older is never offered. (5) The gate fails if any non-standard package 
 `internal/update` imports `net/http`. *The price:* two instances starting together may both ask
 once; the caller logs failures, the package doesn't.
 
+**D163. The MSI (track B, 2026-12-17).**
+Provisional (advisor), with D200 (WiX 5.0.2) and D202 (publisher, per machine). *Decision:*
+(1) `scripts/pulsemap.wxs`, built by `scripts/package.ps1 -MsiVersion` with no WiX extension:
+`pulsemap.exe` and `LICENSE.txt` in Program Files\PulseMap (`ProgramFiles6432Folder`), that
+folder appended to the system PATH, a Start-menu shortcut, an Add/Remove Programs entry with the
+GitHub URL and issues link; no file association; nothing names the profile folders, so settings,
+layout, cache and logs stay (D18). (2) One UpgradeCode (`31031D53-3EFC-4DB7-8B6A-FF73A465698E`)
+for both architectures, `MajorUpgrade`, downgrades refused ("A newer PulseMap is already
+installed."): Windows Installer's own upgrade, which D18 allows (main session's reading). (3) The
+MSI version is the release's three numbers; a prerelease tag publishes no MSI (its MSI would share
+its release's version and install beside it); builds that aren't published (dry runs, prerelease
+tags) are `0.0.<run number>`, so every release upgrades over them. (4) The release workflow
+installs, upgrades to a build one patch newer, refuses the downgrade and uninstalls each MSI on
+its own architecture (`scripts/test-msi.ps1`; the arm64 one on `windows-11-arm`), checking the
+files, the system PATH in the registry, the shortcut, the entry's version, publisher and URL, the
+exe's exit code by a waiting start, and that files placed in `%APPDATA%\PulseMap` and
+`%LOCALAPPDATA%\PulseMap\logs` survive; msiexec's logs are kept when it fails. WiX 5.0.2, built
+for .NET 6, runs on the runner as it is (dry run 50052096243). *The price:* an admin prompt
+naming an unknown publisher while unsigned (Q-3); release candidates are tested from the zip only.
+
+**D164. The winget manifest (track B, 2026-12-17).**
+*Decision:* `scripts/winget.ps1` writes `manifests/g/GamehunterKaan/PulseMap/<version>/` (schema
+1.6.0: version, en-US locale, installer) from the release's `SHA256SUMS.txt`: `InstallerType: msi`,
+`Scope: machine`, `UpgradeBehavior: install`, x64 and arm64 pointing at the release's MSIs,
+`Commands: pulsemap`, licence MIT. The release workflow writes it on a release tag and keeps it as
+the run's `winget` artifact; prereleases have none. Submitting it, a pull request to
+microsoft/winget-pkgs, is the product owner's separate yes with the files' text (CLAUDE.md).
+Checked with `winget validate` on a sample. *The price:* each release's submission is a hand step.
+
 **D190. M3's file ownership and the findings cache (main session, 2026-12-17).**
 From the advisor's M3 decisions ahead (PulseMap-notes\advisor-m3-decisions-ahead.md, section 0),
 refining D149. *Decision:* (1) Track C owns all of `internal/ui` in M3, the shared files included

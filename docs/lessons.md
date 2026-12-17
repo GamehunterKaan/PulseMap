@@ -126,6 +126,10 @@ session the same afternoon.
   after a failed gate and broke master's UI tests for one commit (track A, b56d380). Use
   `pwsh scripts/gate.ps1 && git pull --rebase && git push`.
 
+- **`@(@('a', 'b'))` is `@('a', 'b')`, not an array holding one pair**: PowerShell flattens it, so
+  a loop over "pairs" got single strings and `wix build -o $b[1]` got "." (track B's MSI). Write
+  `@(, @('a', 'b'))` for a one-element array of arrays, and `+= , @(...)` to add a pair.
+
 ### Across tracks
 - **An added field can break another track's tests.** Track B compared whole
   `ConversationActivity` structs, so new `FromA`/`FromB` fields failed its test though no call

@@ -1,0 +1,38 @@
+<!--
+  PulseMap's MSI (SPEC §11, D10, D18, D163), built by scripts/package.ps1 with WiX 5.0.2 (D200):
+    wix build -arch x64|arm64 -d Version=1.0.0 -d ExeDir=<folder holding pulsemap.exe> -d Root=<repo> pulsemap.wxs
+  Per machine, in Program Files\PulseMap, on PATH, with a Start-menu shortcut. Uninstalling removes
+  only what it installed: settings, layout, the index cache and logs stay (D18).
+  The UpgradeCode never changes, for both architectures: every PulseMap MSI upgrades the one before
+  it, and an older one is refused. Prereleases get no published MSI: theirs would share a version.
+  Nothing here may name %APPDATA%\PulseMap or %LOCALAPPDATA%\PulseMap (D18).
+-->
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package Name="PulseMap" Manufacturer="GamehunterKaan" Version="$(Version)"
+           UpgradeCode="31031D53-3EFC-4DB7-8B6A-FF73A465698E" Scope="perMachine" Compressed="yes">
+    <MajorUpgrade DowngradeErrorMessage="A newer PulseMap is already installed." />
+    <MediaTemplate EmbedCab="yes" />
+    <Property Id="ARPURLINFOABOUT" Value="https://github.com/GamehunterKaan/PulseMap" />
+    <Property Id="ARPHELPLINK" Value="https://github.com/GamehunterKaan/PulseMap/issues" />
+
+    <StandardDirectory Id="ProgramFiles6432Folder">
+      <Directory Id="INSTALLFOLDER" Name="PulseMap">
+        <Component Id="App">
+          <File Id="PulseMapExe" Source="$(ExeDir)\pulsemap.exe" KeyPath="yes" />
+          <Environment Id="PathEntry" Name="PATH" Value="[INSTALLFOLDER]" Part="last" Action="set" System="yes" />
+        </Component>
+        <Component Id="Licence">
+          <File Source="$(Root)\LICENSE" Name="LICENSE.txt" KeyPath="yes" />
+        </Component>
+      </Directory>
+    </StandardDirectory>
+
+    <StandardDirectory Id="ProgramMenuFolder">
+      <Component Id="StartMenu">
+        <Shortcut Id="PulseMapShortcut" Name="PulseMap" Description="See how traffic moves in a packet capture"
+                  Target="[#PulseMapExe]" WorkingDirectory="INSTALLFOLDER" />
+        <RegistryValue Root="HKLM" Key="Software\PulseMap" Name="StartMenuShortcut" Type="integer" Value="1" KeyPath="yes" />
+      </Component>
+    </StandardDirectory>
+  </Package>
+</Wix>
