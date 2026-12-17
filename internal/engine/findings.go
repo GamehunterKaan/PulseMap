@@ -161,7 +161,7 @@ type FindingsState struct {
 	Partial     bool     // the served list is of a partly read capture (indexing was cancelled)
 	Fresh       bool     // the served list is from the current run, not an earlier one
 	NotKept     bool     // the served list isn't in the index cache
-	Gen         uint64   // moves on every SetFindings and phase change
+	Gen         uint64   // moves on every SetFindings, never on a phase change
 	Omitted     []uint32 // the served set's, by kind
 	Err         error
 }
@@ -184,7 +184,6 @@ func (x *index) changeFindings(f func(s *findingsStore)) {
 	s := &x.findings
 	s.mu.Lock()
 	f(s)
-	s.state.Gen++
 	s.mu.Unlock()
 	x.changes.Add(1)
 }
@@ -234,6 +233,7 @@ func (c *Capture) SetFindings(s FindingSet) error {
 	partial := x.cancelled.Load()
 	x.changeFindings(func(st *findingsStore) {
 		st.set, st.setAt = s, true
+		st.state.Gen++
 		st.state.Phase, st.state.Fresh, st.state.Partial, st.state.Err = FindingsDone, true, partial, nil
 		st.state.Omitted, st.state.NotKept = s.Omitted, true
 	})

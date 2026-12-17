@@ -90,11 +90,11 @@ func TestFindingsState(t *testing.T) {
 	}
 	ch := c.Changes()
 	c.ExpectFindings()
-	if _, _, st = c.Findings(); st.Phase != FindingsExpected || st.Gen != 1 || c.Changes() == ch {
+	if _, _, st = c.Findings(); st.Phase != FindingsExpected || st.Gen != 0 || c.Changes() == ch {
 		t.Fatalf("expected: %+v", st)
 	}
 	c.FindingsProgress(3, 10)
-	if _, _, st = c.Findings(); st.Phase != FindingsRunning || st.Done != 3 || st.Total != 10 || st.Gen != 2 {
+	if _, _, st = c.Findings(); st.Phase != FindingsRunning || st.Done != 3 || st.Total != 10 || st.Gen != 0 {
 		t.Fatalf("running: %+v", st)
 	}
 	s := set(t, kind(t, "scan.port"), 0)
@@ -103,12 +103,12 @@ func TestFindingsState(t *testing.T) {
 	}
 	list, marks, st = c.Findings()
 	if len(list) != 1 || len(marks) != 1 || !marks[0] || st.Phase != FindingsDone || !st.Fresh || st.Partial ||
-		!st.NotKept || st.Gen != 3 || len(st.Omitted) != len(kindNames) {
+		!st.NotKept || st.Gen != 1 || len(st.Omitted) != len(kindNames) {
 		t.Fatalf("done: %v %v %+v", list, marks, st)
 	}
 	// A rerun keeps the list served until it is replaced (D196).
 	c.ExpectFindings()
-	if list, _, st = c.Findings(); len(list) != 1 || st.Fresh || st.Phase != FindingsExpected {
+	if list, _, st = c.Findings(); len(list) != 1 || st.Fresh || st.Phase != FindingsExpected || st.Gen != 1 {
 		t.Fatalf("rerun: %v %+v", list, st)
 	}
 	boom := errors.New("boom")
