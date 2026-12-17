@@ -435,7 +435,8 @@ dir       = "src" | "dst"
   - Pulses come from the engine's `Pulses` slices (D35), 32 to a pulse's crossing time; the pane
     keeps the slices it has and asks only for new or still-open ones. Each slice's conversation,
     direction and protocol is one pulse, leaving at the slice's middle. At most 2,000 pulses are
-    drawn per frame (D44), evenly sampled beyond that. A pulse's halo has at most
+    drawn per frame (D44), evenly sampled beyond that. When playback reaches the capture's end, pulses in
+    flight finish their trip and none leaves after it; a pause freezes them (D146). A pulse's halo has at most
     2.6 × its radius, shrinking to 0.35 of the node spacing on screen (never below 1.3 × the
     radius), and fades as the halos cover more of the pane (D84, amending D74). The frame's
     budget is CPU + GPU <= 16.7 ms.

@@ -976,3 +976,11 @@ screen; the rest fold into one "· n more" node where they sit, and panning brin
 Zooming in still never folds a node in view (D143). *The price:* a new kind of node, a remainder
 rather than a subnet, with its own look, hover and selection (it selects the endpoints it holds).
 
+**D146. Pulses finish their trip at the capture's end (the product owner, 2026-12-17).**
+From #21 ("when the capture ends there are still packets flowing on the conversation lines").
+A pulse's place on its edge is the time since it left divided by its crossing time, both measured
+on the playhead; a pulse leaving near the last packet is mid-edge when the playhead stops there.
+*Decision:* when playback reaches the capture's end, pulses in flight finish their trip and then
+the edges go quiet; nothing new leaves. A pause anywhere else still freezes them with the playhead.
+*The price:* for one crossing time after the end, the Graph moves while the playhead does not.
+
