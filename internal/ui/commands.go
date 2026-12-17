@@ -324,7 +324,7 @@ func (p *palette) Layout(gtx layout.Context, th *Theme, v *View) {
 				return layout.Inset{Left: unit.Dp(8), Top: unit.Dp(5)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 					e := material.Editor(th.M, &p.editor, "Type a command")
 					e.TextSize = unit.Sp(14)
-					e.Color, e.HintColor = th.Text, th.TextMuted
+					e.Color, e.HintColor, e.SelectionColor = th.Text, th.TextMuted, th.Selection
 					return e.Layout(gtx)
 				})
 			})

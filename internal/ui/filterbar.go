@@ -236,7 +236,7 @@ func (f *filterBar) Layout(gtx layout.Context, th *Theme, v *View) layout.Dimens
 	cl := clip.Rect(image.Rectangle{Max: eg.Constraints.Max}).Push(gtx.Ops)
 	e := material.Editor(th.M, &f.editor, "Filter (Ctrl+F): host 10.0.0.1 and tcp port 443")
 	e.TextSize = unit.Sp(13)
-	e.Color, e.HintColor = th.Text, th.TextMuted
+	e.Color, e.HintColor, e.SelectionColor = th.Text, th.TextMuted, th.Selection
 	e.Layout(eg)
 	if f.err != nil {
 		// Underline the token at fault, measured as the editor shapes the text before it.

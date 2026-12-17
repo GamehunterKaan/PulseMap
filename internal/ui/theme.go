@@ -20,6 +20,7 @@ type Palette struct {
 	Node, NodeStroke    color.NRGBA
 	Subnet              color.NRGBA // the faint area behind a subnet's endpoints in the Graph (D84)
 	Bars, Playhead      color.NRGBA
+	Selection           color.NRGBA    // selected text in a text field: 3:1 against Background, Text 4.5:1 on it
 	Proto               [4]color.NRGBA // indexed by engine.Proto
 }
 
@@ -47,7 +48,7 @@ var (
 var DarkPalette = Palette{
 	Name: "observatory-dark", Background: rgb(0x0b1220), Surface: rgb(0x101a2c), Divider: rgb(0x1e2b42),
 	Text: rgb(0xdbe6f5), TextMuted: rgb(0x7f91ab), Edge: withAlpha(rgb(0x3d5a80), 110), EdgeActive: withAlpha(rgb(0x8fb8e8), 220),
-	Node: rgb(0x13223a), NodeStroke: rgb(0x8fb8e8), Subnet: withAlpha(rgb(0x8fb8e8), 10), Bars: rgb(0x2f4a6e), Playhead: rgb(0xffb547),
+	Node: rgb(0x13223a), NodeStroke: rgb(0x8fb8e8), Subnet: withAlpha(rgb(0x8fb8e8), 10), Bars: rgb(0x2f4a6e), Playhead: rgb(0xffb547), Selection: rgb(0x35639f),
 	Proto: [4]color.NRGBA{engine.ProtoOther: rgb(0xa3aec2), engine.ProtoTCP: okSky, engine.ProtoUDP: okOrange, engine.ProtoICMP: okPurple},
 }
 
@@ -55,7 +56,7 @@ var DarkPalette = Palette{
 var LightPalette = Palette{
 	Name: "observatory-light", Background: rgb(0xf3f6fb), Surface: rgb(0xe6ecf5), Divider: rgb(0xc9d4e4),
 	Text: rgb(0x14213a), TextMuted: rgb(0x5a6b85), Edge: withAlpha(rgb(0x7d93b5), 120), EdgeActive: withAlpha(rgb(0x2a5596), 220),
-	Node: rgb(0xffffff), NodeStroke: rgb(0x2a5596), Subnet: withAlpha(rgb(0x2a5596), 14), Bars: rgb(0x9fb2cf), Playhead: rgb(0xd55e00),
+	Node: rgb(0xffffff), NodeStroke: rgb(0x2a5596), Subnet: withAlpha(rgb(0x2a5596), 14), Bars: rgb(0x9fb2cf), Playhead: rgb(0xd55e00), Selection: rgb(0x638ec9),
 	Proto: [4]color.NRGBA{engine.ProtoOther: rgb(0x6b7689), engine.ProtoTCP: okBlue, engine.ProtoUDP: okVermillion, engine.ProtoICMP: okPurple},
 }
 

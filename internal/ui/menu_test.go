@@ -2,7 +2,9 @@ package ui
 
 import (
 	"image"
+	"image/color"
 	"io"
+	"math"
 	"slices"
 	"strings"
 	"testing"
@@ -317,6 +319,56 @@ func TestRenderMenus(t *testing.T) {
 			h.v.filterBar.setText("udp")
 			h.rightClick(f32.Pt(float32(h.v.filterBar.at.X+40), float32(h.v.filterBar.at.Y)/2))
 			checkRender(t, "menu_field", pal, h.screenshot())
+		})
+	}
+}
+
+// contrast is WCAG 2's contrast ratio between two opaque colours.
+func contrast(a, b color.NRGBA) float64 {
+	lum := func(c color.NRGBA) float64 {
+		ch := func(v uint8) float64 {
+			x := float64(v) / 255
+			if x <= 0.03928 {
+				return x / 12.92
+			}
+			return math.Pow((x+0.055)/1.055, 2.4)
+		}
+		return 0.2126*ch(c.R) + 0.7152*ch(c.G) + 0.0722*ch(c.B)
+	}
+	la, lb := lum(a)+0.05, lum(b)+0.05
+	return max(la, lb) / min(la, lb)
+}
+
+// Selected text in a text field stands out (#19's hand check): the selection is 3:1 against the
+// field (WCAG's non-text contrast), the text on it 4.5:1, and the field draws it in that colour.
+func TestFieldSelectionVisible(t *testing.T) {
+	for _, pal := range palettes {
+		t.Run(pal.Name, func(t *testing.T) {
+			if c := contrast(pal.Selection, pal.Background); c < 3 {
+				t.Errorf("selection against the field %.2f:1, want 3:1", c)
+			}
+			if c := contrast(pal.Text, pal.Selection); c < 4.5 {
+				t.Errorf("text on the selection %.2f:1, want 4.5:1", c)
+			}
+			h := newHarness(t, pal, "../../testdata/small.pcap", image.Pt(1000, 640), 0.5)
+			f := &h.v.filterBar
+			h.press("F", key.ModShortcut)
+			h.typeFilter("udp port 53")
+			f.editor.SetCaret(len("udp "), len("udp port 53"))
+			h.frame()
+			img := h.screenshot()
+			n := 0
+			for y := 0; y < f.at.Y; y++ {
+				for x := f.at.X; x < f.at.X+300; x++ {
+					if c := img.RGBAAt(x, y); c.R == pal.Selection.R && c.G == pal.Selection.G && c.B == pal.Selection.B {
+						n++
+					}
+				}
+			}
+			if n < 200 {
+				t.Errorf("%d pixels of the selection colour in the field", n)
+			}
+			checkRender(t, "filter_selection", pal, img)
 		})
 	}
 }
