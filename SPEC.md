@@ -109,6 +109,12 @@ blocks on the engine. Panes fill in progressively while a capture is still index
 **Failure:** a malformed packet is counted and skipped, never fatal (D25). A panic anywhere is
 caught, logged and shown in a dialog with the log path (D18).
 
+### 2.2 Detection (`internal/detect`, D148, D190, D196)
+
+Track D's: what `internal/detect` exports to the UI (the pass, its state, thresholds, each kind's
+title and wording, `HealthReliable`), written here as each part lands. The engine's side of the
+contract, the `Finding` type, the kind table and the store, is §2.1's.
+
 ## 3. Captures and decoding
 
 - **v1 inputs:** pcap and pcapng files, read by the engine's own pure-Go readers, which read only

@@ -1264,3 +1264,11 @@ while indexing, 40 bytes a flow of TCP state freed at the end; about 145 MiB is 
 *Decision:* accepted, up to about 1.3 GiB (amends D197(4)). *The price:* about 0.1 GiB more than
 D197 at the caps; #32 may win some back.
 
+**D202. The installer's publisher and scope (the product owner, 2026-12-17).**
+Round M4-B2. *Decision:* (1) The publisher is "GamehunterKaan" in the MSI's Manufacturer and in
+winget, so the winget package id is `GamehunterKaan.PulseMap`. (2) The MSI installs per machine,
+into Program Files and on the system PATH; people without admin rights use the zip. *The price:*
+(1) can't easily change after the first published MSI; (2) one admin prompt at install, naming an
+unknown publisher while the MSI is unsigned, and the scope can't change after 1.0.0 (Windows
+Installer doesn't upgrade across install contexts).
+

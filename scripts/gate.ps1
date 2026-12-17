@@ -1,7 +1,7 @@
 # The gate: must pass before any push that changes more than docs (CLAUDE.md, D26).
 # Usage: pwsh scripts/gate.ps1 [-Scope all|engine] [-FuzzTime 5s] [-NoUiTests]
 #   all    : everything (Windows)
-#   engine : engine and generator only (Linux CI; the UI needs cgo there, D5)
+#   engine : engine, detection and generator only (Linux CI; the UI needs cgo there, D5)
 #   -NoUiTests : skip internal/ui's tests, whose pixel references are x64's (the arm64 runner, D161)
 param(
     [ValidateSet('all', 'engine')][string]$Scope = 'all',
@@ -18,7 +18,7 @@ function Invoke-Step([string]$Name, [scriptblock]$Body) {
     if ($LASTEXITCODE) { throw "gate: $Name failed" }
 }
 
-$pkgs = @(if ($Scope -eq 'engine') { './internal/engine/...', './cmd/pmgen/...' } else { './...' })
+$pkgs = @(if ($Scope -eq 'engine') { './internal/engine/...', './internal/detect/...', './cmd/pmgen/...' } else { './...' })
 $dirs = @(go list -f '{{.Dir}}' @pkgs 2>$null)
 $testPkgs = @(if ($NoUiTests) { go list @pkgs | Where-Object { $_ -notmatch '/internal/ui(/|$)' } } else { $pkgs })
 
@@ -68,7 +68,7 @@ if ($Scope -eq 'all') {
         Invoke-Step "build windows/$arch" { $env:GOOS = 'windows'; $env:GOARCH = $arch; go build ./... }
     }
     # D5: the engine stays portable. Its Linux tests run in CI; this catches a Windows-only import.
-    Invoke-Step 'build linux/amd64 (engine)' { $env:GOOS = 'linux'; $env:GOARCH = 'amd64'; go build ./internal/engine/... ./cmd/pmgen/... }
+    Invoke-Step 'build linux/amd64 (engine)' { $env:GOOS = 'linux'; $env:GOARCH = 'amd64'; go build ./internal/engine/... ./internal/detect/... ./cmd/pmgen/... }
     Remove-Item Env:GOOS, Env:GOARCH
 } else {
     Invoke-Step 'build engine' { go build @pkgs }
