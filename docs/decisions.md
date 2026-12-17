@@ -1077,7 +1077,7 @@ SPEC §2.1, and C builds against a stand-in meanwhile. (3) Fresh sessions for ev
 Decision numbers: A D150–D159, B D160–D169, C D170–D179, D D180–D189; the main session continues
 from D190. *The price:* v1.0 later; a fourth package and its session.
 
-**D150. The contract's last three points are taken (track A, 2026-12-17; provisional).** The
+**D150. The contract's last three points are taken (track A, 2026-12-17; provisional; confirmed in D211).** The
 advisor agreed M3-contract.md "with 12.1 to 12.3 taken", and D196 named only its §10 and §11.
 *Decision:* (1) each packet's header byte has a bit saying it was read (`Packet.Header`), so a
 0 from a later fragment or a cut ICMP header is no NULL scan or echo reply; (2) a repeat needs
@@ -1086,7 +1086,7 @@ count; (3) `FindingsState.Gen` moves on `SetFindings` only, so a rerun with the 
 restarts no `finding` view. *The price:* a doubled capture of pure ACKs gives no repeats.
 
 **D151. `finding context` is an error; a waiting `finding` view matches nothing (track A,
-2026-12-17; provisional).** M3-contract.md §4.3 lets NAME be any kind or family of §3.1, and the
+2026-12-17; provisional; confirmed in D211).** M3-contract.md §4.3 lets NAME be any kind or family of §3.1, and the
 `context` kinds have no flows. *Decision:* (1) `finding context` and `finding context.<kind>` are
 errors at the name ("findings have no flows to match"), not filters that match nothing; (2) while
 detection is Expected or Running and no list has been set, a view whose filter uses `finding`
@@ -1247,7 +1247,7 @@ directory; the MSI test checks the Add/Remove Programs icon. *The price:* about 
 kept in step with the large one by hand; uploading the social preview to the repository's settings
 is the product owner's hand step.
 
-**D180. How detection reads a flow's facts (track D, 2026-12-17).**
+**D180. How detection reads a flow's facts (track D, 2026-12-17; confirmed in D211).**
 Provisional (advisor), on D196's per-flow facts; to be tuned on real captures (D148(9)).
 *Decision:* (1) A flow's opener is the side that alone sent a SYN without ACK; with no SYN either
 way and data both ways, the side off a well-known port (under 1024) when exactly one is; else the
@@ -1266,7 +1266,7 @@ high ports seen mid-connection keep D31's guess; a probe without data is never t
 a one-way capture's connections look completed, never failed, once data flows. (7) two findings
 that would merge by identity can, past 4,000, be counted apart.
 
-**D181. ICMP messages and fragments in the shared scan (track D, 2026-12-17).**
+**D181. ICMP messages and fragments in the shared scan (track D, 2026-12-17; confirmed in D211).**
 Provisional (advisor), on D196's header byte and `ScanPackets`. *Decision:* (1) The record scan
 reads `ScanPackets` in batches: M3-E4 measured it no slower than `Packets` (2M packets, 50–65 ms
 either way) and it keeps detection out of the block cache. (2) Burst, unreachable and
@@ -1281,7 +1281,7 @@ header byte, or a UDP packet on a flow without ports. (5) If the scan fails, its
 nothing rather than counts over part of the capture. *The price:* (2) the window shown is 1.5
 times the threshold's; (4) a flood of full-size fragments is not found.
 
-**D182. Fragments' flows, repeats, and bounds before a finding (track D, 2026-12-17).**
+**D182. Fragments' flows, repeats, and bounds before a finding (track D, 2026-12-17; confirmed in D211).**
 Provisional (advisor). *Decision:* (1) TCP and UDP flows of later fragments only (no ports, the
 later-fragment bit) are not connections: scans, repeated connections, beaconing, fan-out and the
 one-way test leave them out. (2) `context.repeats` defaults to 10 % of TCP packets, not 30 %
@@ -1294,7 +1294,7 @@ timestamps may span centuries (D30). *The price:* (1) amplification and port-53 
 count the bytes of later fragments; (2) a doubled capture of almost nothing but bare ACKs may
 stay under 10 %.
 
-**D183. The MAC kinds from the MAC table (track D, 2026-12-17).**
+**D183. The MAC kinds from the MAC table (track D, 2026-12-17; confirmed in D211, (4) changed in D185).**
 Provisional (advisor). The table keeps per address up to four MACs with their first and last
 message, and per sender whole-capture counts, so: (1) **Two MACs** is two of an address's MACs
 both seen over at least 10 s (the later first message to the earlier last one); the threshold
@@ -1504,7 +1504,7 @@ into Program Files and on the system PATH; people without admin rights use the z
 unknown publisher while the MSI is unsigned, and the scope can't change after 1.0.0 (Windows
 Installer doesn't upgrade across install contexts).
 
-**D170. The Findings pane's own calls (track C, the session, 2026-12-17).**
+**D170. The Findings pane's own calls (track C, the session, 2026-12-17; confirmed in D211).**
 *Decision:* (1) A saved layout from before Findings gets it above Details (60/40) when Details is
 open alone in its stack, otherwise as a new right column at a quarter of the width; nothing else
 in the layout moves. (2) The Graph rings both ends of a conversation or flow subject; a folded
@@ -1552,7 +1552,7 @@ about 73 dp each.) Narrowing A and B alone can't fit (they would be about 55 dp,
 port needs about 150), and choosing columns is left for later. *The price:* the health columns, first
 seen and duration need a sideways scroll at the default size; one more scroll bar to draw and test.
 
-**D171. The Flows health columns' cells (track C, the session, 2026-12-17).** D206 placed three
+**D171. The Flows health columns' cells (track C, the session, 2026-12-17; confirmed in D211).** D206 placed three
 TCP-health columns after B→A. *Decision:* (1) Their headers are the kinds' titles, "Resent or out
 of order", "Zero windows" and "Duplicate ACKs" (D191(3): named for what they count). (2) A cell
 is the flow's count over the whole capture, both ways summed, with "+" when a way saturated at
@@ -1566,7 +1566,7 @@ would need A and B at about 73 dp each with these headers (about 140 with 80 dp 
 doesn't hold: raised with the main session.
 
 **D172. The detection settings pane's shape (track C, the session, provisional (session),
-2026-12-17; (1) changed and (2) confirmed in D207).** D148(5) asked for the detector settings; S2 and S3 settled the file and the rerun.
+2026-12-17; (1) changed and (2) confirmed in D207, the rest confirmed in D211).** D148(5) asked for the detector settings; S2 and S3 settled the file and the rerun.
 *Decision:* (1) It is a pane kind of its own, "Detection settings", in no default layout and
 never placed by an old layout file; "Show Detection settings pane" and the Kinds menu's last
 entry open it, as a tab in the Graph's stack (the widest; else beside Findings or Details). (2)
@@ -1632,4 +1632,12 @@ when on, changes the answer (D19's "changeable in settings"); (3) the notice is 
 `internal/update` builds from a checked `v` and three numbers tag, and [Dismiss], hiding it until
 a newer version; (4) the strip pushes the panes down while shown, and every pane keeps its place.
 *The price:* PulseMap's first call that opens a browser; the strip takes a row while it shows.
+
+**D211. M3's provisional decisions reviewed (the product owner, 2026-12-18).** Round M3-R1 at
+M3's close, every one confirmed as built: D150 and D151 (the engine's header byte, repeats, and
+`finding context` as an error), D180–D183 (how detection reads flows, ICMP and fragments, bounds,
+the MAC kinds; D183(4) was already changed by D185(5)), D170 (the Findings pane's own calls),
+D171 (the Flows health cells) and D172(3)–(9) (Detection settings' fields, scrolling, keyboard and
+warnings). M4's provisional entries (D160, D162, D163, D165, D167) wait for M4's close. *The
+price:* none beyond each entry's own.
 
