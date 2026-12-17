@@ -1098,7 +1098,7 @@ early (D90). *The price:* a watch-free capture's `not finding` view is empty for
 first detection pass.
 
 **D152. An uncached `Open` keeps its records in a temporary file (track A, 2026-12-17; the
-fallback provisional).** An uncached `Open` (the app's when the index cache can't be used, #12)
+fallback provisional; confirmed in D205).** An uncached `Open` (the app's when the index cache can't be used, #12)
 kept its records in memory, 24 bytes a packet and unbounded: on CTU-13 #42 (71.8 M packets) the
 heap peaked at 6,281 MiB and kept 2,110 MiB, against D15 and D201. The Advisor ruled it a technical
 fix restoring both. *Decision:* (1) the records, and only they, go to a randomly named file in the
@@ -1295,7 +1295,7 @@ more than about five minutes of ARP is missed (a /24 in 10 s averages under 50 a
 first and last messages are 5 minutes apart): the table has no per-window count, asked of track A;
 a sweep past the table's 262,144 (sender, address) pairs is undercounted.
 
-**D184. Defaults tuned on the public captures (track D, 2026-12-17).**
+**D184. Defaults tuned on the public captures (track D, 2026-12-17; confirmed in D205).**
 Provisional (advisor), from the false-alarm runs on CTU-13 scenarios 1 and 42, IoT-23 34-1 and MAWI
 2010-06-01 (test-results). *Decision:* (1) **`header.ttl`** fires only when one way's TTLs start
 from one initial TTL (64, 128 or 255) and spread by the threshold, a path change, or when its RSTs
@@ -1315,7 +1315,7 @@ health kinds on a lossy backbone (MAWI: 4,400 flows with duplicate ACKs, 5,099 r
 pollers (642 on MAWI), and long-lived flows on a 6-hour campus trace (38,031 on CTU-13 scenario
 42, graded low).
 
-**D185. Watch rules, message spans, a sweep's addresses, resent needs an answer (track D, 2026-12-17).**
+**D185. Watch rules, message spans, a sweep's addresses, resent needs an answer (track D, 2026-12-17; confirmed in D205).**
 Provisional (Advisor, for the product owner's return). *Decision:* (1) **A watch rule's finding**
 is one per rule and conversation it matches, the conversation its subject, the matched flows its
 flows, its numbers the packets sent the ways the rule matched (`MatchFlows` gives each direction),
@@ -1511,3 +1511,11 @@ automatic proxy detection (WPAD) is not used in v1.0. *The price:* fetching a co
 script is one more request, to the server the admin set; networks that rely on automatic detection
 alone still fail the check silently.
 
+**D205. D152(5), D184 and D185 confirmed; the logo accepted (the product owner, 2026-12-17).**
+The review of the unattended window's provisional calls. *Decision:* (1) D184's tuned defaults
+stand: tunnels are not unusual protocols, long-lived needs an hour, TTL changes ignore NAT-style
+mixes of 64 and 128; (2) D185 stands: one watch finding per rule and conversation, 1,000 shared,
+resent needs the other side's answer, sweeps counted per minute; (3) D152(5) stands: when the
+temp folder is unusable too, the index stays in memory and the bar says so; (4) the generated
+icon sheet (#37) is accepted and goes on master. *The price:* as each entry states; #40's Flows
+columns stay open.

@@ -238,7 +238,7 @@ SYNs sent again to no one stay `conn.failed`'s or a flood's. Not yet landed: UDP
     the same records file, with the same checks on reading back (D25), to a randomly named file in
     the temp folder, opened delete-on-close (unlinked at once off Windows), so a crash or kill
     leaves nothing behind (D152). Only if that file can't be created do the records stay in memory
-    (about 24 bytes a packet, unbounded; provisional, D152) and the bar says "index kept in memory"
+    (about 24 bytes a packet, unbounded; D152, D205) and the bar says "index kept in memory"
     and why. A full disk stops indexing as through the cache (D66(4)); the records never move back
     into memory.
 - **Bounded tables** (D34, D75): distinct endpoints, conversations and flows are capped at 1,048,576,
