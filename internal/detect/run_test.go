@@ -67,6 +67,9 @@ func TestStartOnACapture(t *testing.T) {
 		}
 		t.Logf("%-20s %d %-28s %s", f.Kind, f.Grade, d.Subject, d.Summary)
 	}
+	if !HealthReliable(c) {
+		t.Errorf("HealthReliable false on net-small: %+v", c.Stats())
+	}
 	if sweeps == 0 {
 		t.Error("no scan.sweep in net-small, whose generator writes a scanner (D76)")
 	}

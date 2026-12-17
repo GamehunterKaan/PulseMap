@@ -1,6 +1,7 @@
 package detect
 
 import (
+	"context"
 	"fmt"
 	"testing"
 	"time"
@@ -162,6 +163,10 @@ func TestConnDetectors(t *testing.T) {
 		}
 		b.tcp(host("10.7", i), 50001, "10.0.0.24", 8080, 90*time.Second+time.Duration(i)*time.Second, syn|data, synack|data)
 	}
+	// Near miss: the return path is elsewhere (asymmetric routing): the openers go on without a SYN-ACK seen.
+	for i := range 300 {
+		b.tcp(host("10.10", i), 50003, "10.0.0.27", 443, 30*time.Second+time.Duration(i)*time.Second/150, syn|data, 0)
+	}
 	// conn.resets: 40 of 50 completed connections end in RST; near miss 5 of 50.
 	for i := range 50 {
 		back := uint16(synack | data)
@@ -177,8 +182,8 @@ func TestConnDetectors(t *testing.T) {
 	}
 	in := b.done()
 	fs := detectAll(t, in)
-	check(t, in, fs, "conn.syn-flood", map[string]bool{"10.0.0.20": true, "10.0.0.21": false})
-	check(t, in, fs, "conn.failed", map[string]bool{"10.0.0.20": false, "10.0.0.23": true, "10.0.0.24": false})
+	check(t, in, fs, "conn.syn-flood", map[string]bool{"10.0.0.20": true, "10.0.0.21": false, "10.0.0.27": false})
+	check(t, in, fs, "conn.failed", map[string]bool{"10.0.0.20": false, "10.0.0.23": true, "10.0.0.24": false, "10.0.0.27": false})
 	check(t, in, fs, "conn.half-open", map[string]bool{"10.0.0.20": false, "10.0.0.22": true, "10.0.0.122": false})
 	check(t, in, fs, "conn.resets", map[string]bool{"10.0.0.25": true, "10.0.0.26": false})
 	if f := ofKind(in, fs, "conn.syn-flood", "10.0.0.20"); len(f) == 1 {
@@ -281,7 +286,7 @@ func TestTTLAndHealth(t *testing.T) {
 	check(t, in, fs, "health.zero-window", map[string]bool{"10.0.1.20": true, "10.0.1.21": false})
 	check(t, in, fs, "health.dup-ack", map[string]bool{"10.0.1.22": true, "10.0.1.23": false})
 
-	in.stats.Repeats = 50_000 // every other packet captured twice: health is not shown
+	in.stats.Repeats = in.tcpPackets() / 2 // every TCP packet captured twice: health is not shown
 	fs = detectAll(t, in)
 	check(t, in, fs, "health.resent", map[string]bool{"10.0.1.18": false})
 	if len(ofKind(in, fs, "context.repeats")) != 1 {
@@ -292,27 +297,21 @@ func TestTTLAndHealth(t *testing.T) {
 func TestCaptureStats(t *testing.T) {
 	for _, c := range []struct {
 		name                string
-		backwards, repeats  int64
+		backwards           int64 // per 100,000 IP packets
+		repeats             int64 // per 100,000 TCP packets
 		order, twice, trust bool
 	}{
 		{"5 % backwards", 5_000, 0, true, false, false},
 		{"0.1 % backwards", 100, 0, false, false, true},
-		{"every packet twice", 0, 50_000, false, true, false},
+		{"every TCP packet twice, TCP 40 % of the capture", 0, 50_000, false, true, false},
 		{"1 % repeats, real retransmissions", 0, 1_000, false, false, true},
 	} {
 		b := newBuilder()
 		background(b, 500*time.Second)
 		in := b.done()
-		var tcp int64
-		for i := range in.flows {
-			if in.flows[i].Proto == engine.ProtoTCP {
-				tcp += in.packets(engine.FlowID(i))
-			}
-		}
-		in.stats = engine.Stats{IP: 100_000, Backwards: c.backwards, Repeats: c.repeats * tcp / 100_000}
-		if c.repeats > 0 {
-			in.stats.IP = tcp
-		}
+		tcp := in.tcpPackets()
+		ip := tcp * 5 / 2
+		in.stats = engine.Stats{IP: ip, Backwards: c.backwards * ip / 100_000, Repeats: c.repeats * tcp / 100_000}
 		fs := detectAll(t, in)
 		if got := len(ofKind(in, fs, "context.out-of-order")) > 0; got != c.order {
 			t.Errorf("%s: out-of-order %v, want %v", c.name, got, c.order)
@@ -320,8 +319,8 @@ func TestCaptureStats(t *testing.T) {
 		if got := len(ofKind(in, fs, "context.repeats")) > 0; got != c.twice {
 			t.Errorf("%s: repeats %v, want %v", c.name, got, c.twice)
 		}
-		if got := HealthReliable(in.stats); got != c.trust {
-			t.Errorf("%s: HealthReliable %v, want %v", c.name, got, c.trust)
+		if got := healthReliable(in.stats, tcp); got != c.trust {
+			t.Errorf("%s: healthReliable %v, want %v", c.name, got, c.trust)
 		}
 	}
 }
@@ -354,5 +353,31 @@ func TestRouterAdvertsPastTheSubjectCap(t *testing.T) {
 	}
 	if v, _ := numOf(got[0], nSources); v != 5000 {
 		t.Errorf("sources %d, want 5000", v)
+	}
+}
+
+// One finding a flow on every flow: the pass keeps the heaviest 1,000 and counts the rest, with
+// no more than a few thousand held at once.
+func TestPerFlowKindsStayBounded(t *testing.T) {
+	b := newBuilder()
+	for i := range 10_000 {
+		f := b.tcp(host("10.30", i), 50000, "10.0.0.50", 443, time.Duration(i)*time.Millisecond, syn|data, synack|data)
+		b.in.facts[f].Dir[1].TTLMin, b.in.facts[f].Dir[1].TTLMax = 10, uint8(20+i%200)
+	}
+	in := b.done()
+	r := &run{ctx: context.Background(), in: in, s: resolve(Config{})}
+	r.ttls()
+	if len(r.out) > pending {
+		t.Errorf("%d findings held, want at most %d", len(r.out), pending)
+	}
+	fs, om := detect(in, resolve(Config{}))
+	got := ofKind(in, fs, "header.ttl")
+	if len(got) != maxPerKind || om["header.ttl"] != 10_000-maxPerKind {
+		t.Fatalf("kept %d, omitted %d; want %d and %d", len(got), om["header.ttl"], maxPerKind, 10_000-maxPerKind)
+	}
+	for _, f := range got {
+		if f.weight < 190 { // spreads run 10–209, 50 flows each: the widest 1,000 are 190 and up
+			t.Fatalf("kept a spread of %d", f.weight)
+		}
 	}
 }

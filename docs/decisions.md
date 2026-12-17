@@ -1160,6 +1160,25 @@ the run's `winget` artifact; prereleases have none. Submitting it, a pull reques
 microsoft/winget-pkgs, is the product owner's separate yes with the files' text (CLAUDE.md).
 Checked with `winget validate` on a sample. *The price:* each release's submission is a hand step.
 
+**D180. How detection reads a flow's facts (track D, 2026-12-17).**
+Provisional (advisor), on D196's per-flow facts; to be tuned on real captures (D148(9)).
+*Decision:* (1) A flow's opener is the side that alone sent a SYN without ACK; with no SYN either
+way and data both ways, the side off a well-known port (under 1024) when exactly one is; else the
+first sender (D31). Scans, repeated connections, beaconing and fan-out key on it. (2) A TCP probe
+answered by RST alone, with no SYN-ACK and no data, is refused, and counts as unanswered in scans.
+(3) A connection attempt is completed once its opener goes on after the SYN, SYN-ACK seen or not
+(the return may take another path); it failed only if the opener sent nothing more and no SYN-ACK
+came; it is half-open if a SYN-ACK came and the opener sent nothing more, its own RST excepted (a SYN
+scan). (4) A SYN flood takes its service's failed and half-open connections. (5) `header.ttl` reads
+TCP only: traceroute raises ICMP and UDP TTLs on purpose. (6) Health findings are left out, and
+the Flows pane flags health, when `Backwards` reaches 1 % of IP packets or `Repeats` 30 % of TCP
+packets (`detect.HealthReliable(c)`, taking the capture, since `Stats` has no TCP count). (7)
+While a pass runs each kind holds at most 4,000 findings: past that the lightest are dropped and
+counted, so a crafted capture can't make one finding a flow (D25). *The price:* (1) servers on
+high ports seen mid-connection keep D31's guess; a probe without data is never turned round. (3)
+a one-way capture's connections look completed, never failed, once data flows. (7) two findings
+that would merge by identity can, past 4,000, be counted apart.
+
 **D190. M3's file ownership and the findings cache (main session, 2026-12-17).**
 From the advisor's M3 decisions ahead (PulseMap-notes\advisor-m3-decisions-ahead.md, section 0),
 refining D149. *Decision:* (1) Track C owns all of `internal/ui` in M3, the shared files included

@@ -147,17 +147,19 @@ func subjectKey(s engine.Selection) uint32 {
 
 // finish applies the per-kind and total caps and puts the list in its order: by the detectors'
 // order, then grade, weight and subject. omitted counts what each kind lost to the caps.
+// rank orders findings heaviest first: grade, then weight, then subject and protocol.
+func rank(a, b finding) int {
+	return cmp.Or(
+		cmp.Compare(b.grade, a.grade),
+		cmp.Compare(b.weight, a.weight),
+		cmp.Compare(subjectKey(a.subject), subjectKey(b.subject)),
+		cmp.Compare(a.proto, b.proto),
+	)
+}
+
 func finish(fs []finding) (kept []finding, omitted map[string]int) {
 	fs = merge(fs)
 	omitted = map[string]int{}
-	rank := func(a, b finding) int {
-		return cmp.Or(
-			cmp.Compare(b.grade, a.grade),
-			cmp.Compare(b.weight, a.weight),
-			cmp.Compare(subjectKey(a.subject), subjectKey(b.subject)),
-			cmp.Compare(a.proto, b.proto),
-		)
-	}
 	order := func(a, b finding) int {
 		return cmp.Or(cmp.Compare(byName[a.kind], byName[b.kind]), rank(a, b))
 	}

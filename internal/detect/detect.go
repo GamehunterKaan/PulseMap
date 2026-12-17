@@ -60,6 +60,9 @@ func detectCtx(ctx context.Context, in *input, s *settings, progress func(done, 
 		}
 	}
 	fs, om := finish(r.out)
+	for k, n := range r.dropped {
+		om[k] += n
+	}
 	return fs, om, nil
 }
 

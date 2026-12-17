@@ -2,6 +2,7 @@ package detect
 
 import (
 	"context"
+	"slices"
 	"time"
 
 	"github.com/GamehunterKaan/PulseMap/internal/engine"
@@ -9,14 +10,26 @@ import (
 
 // run is one detection pass: the input, the settings in effect and the findings so far.
 type run struct {
-	ctx context.Context
-	in  *input
-	s   *settings
-	out []finding
+	ctx     context.Context
+	in      *input
+	s       *settings
+	out     []finding
+	perKind map[string]int     // findings of each kind in out
+	dropped map[string]int     // findings of each kind dropped while running, to keep out bounded
+	floor   map[string]finding // per compacted kind, the lightest it kept: anything lighter can't be kept
 }
+
+// pending is how many findings of one kind out may hold before the lightest are dropped: well
+// above what finish keeps, so findings that merge by identity are rarely split, and bounded so a
+// crafted capture can't grow out to one finding per flow (D25).
+const pending = 4 * maxPerKind
 
 func (r *run) add(f finding) {
 	if !r.s.on(f.kind) {
+		return
+	}
+	if fl, ok := r.floor[f.kind]; ok && rank(f, fl) > 0 {
+		r.dropped[f.kind]++
 		return
 	}
 	f.members = sortedIDs(f.members)
@@ -26,6 +39,31 @@ func (r *run) add(f finding) {
 		f.nums = append(f.nums, num{nSpansMore, int64(more)})
 	}
 	r.out = append(r.out, f)
+	if r.perKind == nil {
+		r.perKind, r.dropped, r.floor = map[string]int{}, map[string]int{}, map[string]finding{}
+	}
+	if r.perKind[f.kind]++; r.perKind[f.kind] > pending {
+		r.compact(f.kind)
+	}
+}
+
+// compact keeps the heaviest maxPerKind findings of kind in out, as finish would, and counts the
+// rest as dropped.
+func (r *run) compact(kind string) {
+	var of []finding
+	rest := r.out[:0]
+	for _, f := range r.out {
+		if f.kind == kind {
+			of = append(of, f)
+		} else {
+			rest = append(rest, f)
+		}
+	}
+	slices.SortStableFunc(of, rank)
+	r.out = append(rest, of[:maxPerKind]...)
+	r.dropped[kind] += len(of) - maxPerKind
+	r.perKind[kind] = maxPerKind
+	r.floor[kind] = of[maxPerKind-1]
 }
 
 func secs(v float64) time.Duration { return time.Duration(v * float64(time.Second)) }

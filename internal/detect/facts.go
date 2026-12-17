@@ -20,9 +20,10 @@ func (in *input) sides(f engine.FlowID) (o, r uint16) {
 	return d[op].Seen &^ fragBits, d[1-op].Seen &^ fragBits
 }
 
-// handshake classifies a TCP flow by its handshake: attempt, the opener sent a SYN; failed, no
-// SYN-ACK came back; completed, the opener went on after the SYN; halfOpen, a SYN-ACK came back
-// and the opener sent nothing more (a SYN scan's own RST after the SYN-ACK is not one).
+// handshake classifies a TCP flow by its handshake: attempt, the opener sent a SYN; completed,
+// the opener went on after the SYN, whether or not the SYN-ACK was seen (it may have taken another
+// path); failed, the opener sent nothing more and no SYN-ACK came back; halfOpen, a SYN-ACK came
+// back and the opener sent nothing more (a SYN scan's own RST after the SYN-ACK is not one).
 func (in *input) handshake(f engine.FlowID) (attempt, failed, completed, halfOpen bool) {
 	if in.flows[f].Proto != engine.ProtoTCP {
 		return
@@ -32,10 +33,10 @@ func (in *input) handshake(f engine.FlowID) (attempt, failed, completed, halfOpe
 		return
 	}
 	switch {
-	case r&engine.SeenSYNACK == 0:
-		return true, true, false, false
 	case o&(engine.SeenACKOnly|engine.SeenData|engine.SeenFIN) != 0:
 		return true, false, true, false
+	case r&engine.SeenSYNACK == 0:
+		return true, true, false, false
 	}
 	return true, false, false, o&engine.SeenRST == 0
 }
@@ -350,7 +351,7 @@ func (r *run) ttls() {
 // that would fake them (HealthReliable). Each finding is the flow's worse way.
 func (r *run) health() {
 	in, s := r.in, r.s
-	if !HealthReliable(in.stats) {
+	if !healthReliable(in.stats, in.tcpPackets()) {
 		return
 	}
 	resent, resentShare := s.get("health.resent", "segments"), s.get("health.resent", "share")/100
@@ -384,16 +385,34 @@ func (r *run) health() {
 	}
 }
 
-// HealthReliable reports whether a capture's TCP health counts can be trusted: few packets out of
-// time order and few captured twice (context.out-of-order, context.repeats at their defaults).
-// The Flows pane flags the health columns when it is false; it is ready once indexing ends.
-func HealthReliable(s engine.Stats) bool {
-	if s.IP == 0 {
+// HealthReliable reports whether c's TCP health counts can be trusted: few packets out of time
+// order and few TCP packets captured twice (context.out-of-order and context.repeats at their
+// defaults). The Flows pane flags the health columns when it is false. Until indexing has ended
+// it is true: there is nothing to judge yet.
+func HealthReliable(c *engine.Capture) bool {
+	totals, _ := c.FlowTotals()
+	flows := c.Flows()
+	if totals == nil || len(totals) != len(flows) {
 		return true
 	}
-	return float64(s.Backwards) < defaultOf("context.out-of-order", "share")/100*float64(s.IP) &&
-		float64(s.Repeats) < defaultOf("context.repeats", "share")/100*float64(s.IP)
+	return healthReliable(c.Stats(), tcpPackets(flows, totals))
 }
+
+func healthReliable(s engine.Stats, tcp int64) bool {
+	return float64(s.Backwards) < defaultOf("context.out-of-order", "share")/100*float64(max(s.IP, 1)) &&
+		float64(s.Repeats) < defaultOf("context.repeats", "share")/100*float64(max(tcp, 1))
+}
+
+func tcpPackets(flows []engine.Flow, totals [][2]engine.Bucket) (n int64) {
+	for i := range flows {
+		if flows[i].Proto == engine.ProtoTCP {
+			n += totals[i][0].Packets + totals[i][1].Packets
+		}
+	}
+	return n
+}
+
+func (in *input) tcpPackets() int64 { return tcpPackets(in.flows, in.totals) }
 
 func defaultOf(kind, key string) float64 {
 	for _, t := range detectors[byName[kind]].Thresholds {
@@ -412,13 +431,7 @@ func (r *run) timeOrder() {
 		r.add(finding{kind: "context.out-of-order", grade: low, spans: []engine.Window{in.span},
 			nums: []num{{nPackets, st.Backwards}, {nShare, ppm(st.Backwards, st.IP)}}})
 	}
-	var tcp int64
-	for i := range in.flows {
-		if in.flows[i].Proto == engine.ProtoTCP {
-			tcp += in.packets(engine.FlowID(i))
-		}
-	}
-	if tcp > 0 && float64(st.Repeats) >= r.s.get("context.repeats", "share")/100*float64(tcp) {
+	if tcp := in.tcpPackets(); tcp > 0 && float64(st.Repeats) >= r.s.get("context.repeats", "share")/100*float64(tcp) {
 		r.add(finding{kind: "context.repeats", grade: low, spans: []engine.Window{in.span},
 			nums: []num{{nPackets, st.Repeats}, {nShare, ppm(st.Repeats, tcp)}}})
 	}
