@@ -66,11 +66,10 @@ type exportHooks struct {
 	findWireshark  func() (string, []string)
 	startWireshark func(exe, file string) (wait func() error, err error)
 	handoffDir     string
-	// The update check's (D210): the check, opening a release page, and the dismissed version.
-	checkUpdate     func(ctx context.Context, dir, version string) (updates.Release, bool, error)
-	openURL         func(url string) error
-	dismissedUpdate func(dir string) string
-	dismissUpdate   func(dir, version string) error
+	// The update check's (D210): the check, opening a release page, dismissing a release.
+	checkUpdate   func(ctx context.Context, dir, version string) (updates.Release, bool, error)
+	openURL       func(url string) error
+	dismissUpdate func(dir, version string) error
 }
 
 func defaultExportHooks() exportHooks {
@@ -85,11 +84,10 @@ func defaultExportHooks() exportHooks {
 			}
 			return cmd.Wait, nil
 		},
-		handoffDir:      handoffDir(),
-		checkUpdate:     updates.Check,
-		openURL:         openURL,
-		dismissedUpdate: dismissedUpdate,
-		dismissUpdate:   dismissUpdate,
+		handoffDir:    handoffDir(),
+		checkUpdate:   updates.Check,
+		openURL:       openURL,
+		dismissUpdate: updates.Dismiss,
 	}
 }
 

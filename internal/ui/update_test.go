@@ -15,24 +15,21 @@ import (
 	updates "github.com/GamehunterKaan/PulseMap/internal/update"
 )
 
-// fakeUpdates stands in for the network and the browser.
+// fakeUpdates stands in for the network and the browser; the dismissal is internal/update's own.
 type fakeUpdates struct {
-	calls     atomic.Int32
-	rel       updates.Release
-	newer     bool
-	opened    []string
-	dismissed string
+	calls  atomic.Int32
+	rel    updates.Release
+	newer  bool
+	opened []string
 }
 
 func (f *fakeUpdates) use(h *harness, dir, version string) {
 	v := h.v
 	v.hooks.checkUpdate = func(context.Context, string, string) (updates.Release, bool, error) {
 		f.calls.Add(1)
-		return f.rel, f.newer, nil
+		return f.rel, f.newer && f.rel.Version != updates.Load(dir).Dismissed, nil // as Check does (D210(3))
 	}
 	v.hooks.openURL = func(u string) error { f.opened = append(f.opened, u); return nil }
-	v.hooks.dismissedUpdate = func(string) string { return f.dismissed }
-	v.hooks.dismissUpdate = func(_, ver string) error { f.dismissed = ver; return nil }
 	v.UseUpdates(dir, version)
 }
 
@@ -143,8 +140,8 @@ func TestUpdateNotice(t *testing.T) {
 		t.Fatalf("opened %q", f.opened)
 	}
 	h.clickButton(&h.v.upd.dismiss)
-	if got := stripText(h); got != "" || f.dismissed != "1.2.0" {
-		t.Fatalf("dismissed: strip %q, kept %q", got, f.dismissed)
+	if got, kept := stripText(h), updates.Load(dir).Dismissed; got != "" || kept != "1.2.0" {
+		t.Fatalf("dismissed: strip %q, update.json keeps %q", got, kept)
 	}
 	if _, got := launch(&f); got != "" {
 		t.Fatalf("relaunched, 1.2.0 dismissed: %q", got)

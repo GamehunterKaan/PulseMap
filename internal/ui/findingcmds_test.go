@@ -217,17 +217,19 @@ func TestExportFindingFrames(t *testing.T) {
 		t.Fatalf("the endpoint alone: %d IP packets, %d others", st.IP, st.NonIP)
 	}
 
-	h, p = detected(t, arpBesideIP(t)) // with ARP alone the capture has no span to export in
-	dst = filepath.Join(t.TempDir(), "arp.pcap")
-	h.v.hooks.pickSave = func(uintptr, string) (string, error) { return dst, nil }
-	f = pickKind(t, h, p, func(f *engine.Finding) bool { return len(f.Frames) > 0 && len(f.Subject.Endpoints) == 0 })
-	for i := range h.v.commands {
-		if h.v.commands[i].title == "Export shown packets…" && h.v.commands[i].available() {
-			t.Fatal(`"Export shown packets…" offered while the frames are what is selected`)
+	for _, capture := range []string{arpOnly(t), arpBesideIP(t)} { // with no IP packet too
+		h, p = detected(t, capture)
+		dst = filepath.Join(t.TempDir(), "arp.pcap")
+		h.v.hooks.pickSave = func(uintptr, string) (string, error) { return dst, nil }
+		f = pickKind(t, h, p, func(f *engine.Finding) bool { return len(f.Frames) > 0 && len(f.Subject.Endpoints) == 0 })
+		for i := range h.v.commands {
+			if h.v.commands[i].title == "Export shown packets…" && h.v.commands[i].available() {
+				t.Fatal(`"Export shown packets…" offered while the frames are what is selected`)
+			}
 		}
-	}
-	if st := exported(t, h, dst, "Export selected packets…"); st.IP != 0 || st.NonIP == 0 || st.NonIP > int64(len(f.Frames)) {
-		t.Fatalf("frames alone: %d IP packets, %d others of %d frames", st.IP, st.NonIP, len(f.Frames))
+		if st := exported(t, h, dst, "Export selected packets…"); st.IP != 0 || st.NonIP == 0 || st.NonIP > int64(len(f.Frames)) {
+			t.Fatalf("frames alone: %d IP packets, %d others of %d frames", st.IP, st.NonIP, len(f.Frames))
+		}
 	}
 }
 

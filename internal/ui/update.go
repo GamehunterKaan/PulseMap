@@ -67,7 +67,7 @@ func (v *View) updateFrame(gtx layout.Context, y int) int {
 		if a.err != nil {
 			log.Println("pulsemap: update check:", a.err) // never shown (D19)
 		}
-		if a.newer && a.rel.Version != v.hooks.dismissedUpdate(u.dir) {
+		if a.newer { // Check offers nothing up to a dismissed version
 			u.rel = a.rel
 		}
 	default:
