@@ -1,6 +1,7 @@
 package detect
 
 import (
+	"context"
 	"time"
 
 	"github.com/GamehunterKaan/PulseMap/internal/engine"
@@ -8,6 +9,7 @@ import (
 
 // run is one detection pass: the input, the settings in effect and the findings so far.
 type run struct {
+	ctx context.Context
 	in  *input
 	s   *settings
 	out []finding

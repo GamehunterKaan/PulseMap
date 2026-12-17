@@ -244,6 +244,19 @@ own and must pass before it closes.
 | `SetFindings` refuses each broken bound whole and keeps the list served; the kinds that may carry a rule, a protocol or frames; two watch rules on one flow set; the totals (10,000 findings, 1,000 a kind, 1,048,576 flow IDs) (`TestSetFindingsRefuses`, `TestSetFindingsTotalBounds`) | D25, D196 | **LOCAL**; CI |
 | Marks per view: the capture's view, a filter through a finding's flows and a cut finding's subject, a direction with no packets, a selection view, a released view (`TestFindingsMarks`) | D196 | **LOCAL**; CI |
 
+### M3 track D: detection (D196)
+
+Unit tests on hand-built tables (`internal/detect`); the per-kind tests on pmgen captures with a manifest (PulseMap-notes\M3-pmgen-cases.md) join as track A writes them.
+
+| Test | Proves | Venue |
+|---|---|---|
+| The settings table: 46 kinds in the engine's order, every family titled, every default inside its range (`TestDetectorsTable`, `TestEveryDetectorKindIsTheEngines`); `Normalize` drops unknown kinds and keys, clamps, keeps 32 rules (`TestNormalize`); the findings key moves with any setting but not with a default restated (`TestKey`) | D148(5), S2, S3 | **LOCAL**; CI |
+| Scans with a positive and a near miss each: port, UDP, sweep, slow (both forms), and a slow scan never counted as a fast one; switched off or above its threshold finds nothing (`TestScans`, `TestScansOff`) | D148(2) | **LOCAL**; CI |
+| The other flow-table detectors with a positive and a near miss each: repeated connections, fan-out, fan-in (graded low), beaconing (± 1 s against ± 18 s), long-lived, amplification, DNS-port volume, most one-sided, odd addresses (a DHCP discover isn't one), unusual IP protocols (IGMP isn't one) (`TestFlowTableDetectors`); two DHCP servers, one direction only grading a scan down a step, a table cap reached, and their near misses (`TestCaptureWideDetectors`) | D148(2), T3 | **LOCAL**; CI |
+| The record scan: a capture-wide spike and not a 3 × one, a UDP spike and not a 5 × ICMP one, an endpoint and a conversation spike with their flows, not one under the packet floor, a broadcast storm and not steady mDNS (`TestRecordScan`); a 90 s gap and not a 20 s one (`TestGaps`) | D148(2) | **LOCAL**; CI |
+| Bounds: 1,000 findings a kind keeping the heaviest, the rest counted; one identity merged; 16 spans keeping the longest; flows cut at 4,096 and kept whole in the kind's set (`TestFinishCapsAndMerges`, `TestMergeSpansKeepsTheLongest`, `TestToSetCutsFlows`) | D25, D196 | **LOCAL**; CI |
+| On `net-small`: `Start` reaches done with the generator's scanner as a sweep and every finding described; `Rerun` with the sweep off drops it; `Stop` before indexing ends and `Close` during a pass end cleanly (`TestStartOnACapture`, `TestStopBeforeIndexingEnds`, `TestCloseDuringDetection`) | D148(3), D196 | **LOCAL**; CI |
+
 ### M4 track B: release (D149)
 
 | Test | Proves | Venue |

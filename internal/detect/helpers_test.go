@@ -1,6 +1,7 @@
 package detect
 
 import (
+	"cmp"
 	"net/netip"
 	"slices"
 	"testing"
@@ -14,6 +15,7 @@ type builder struct {
 	in    *input
 	eps   map[netip.Addr]engine.EndpointID
 	convs map[[2]engine.EndpointID]engine.ConversationID
+	recs  []engine.Packet
 }
 
 func newBuilder() *builder {
@@ -141,4 +143,30 @@ func check(t *testing.T, in *input, fs []finding, kind string, want map[string]b
 			t.Errorf("%s for %s: %d findings, want any: %v", kind, addr, len(got), w)
 		}
 	}
+}
+
+// pkts records rate packets a second on f, from its A, during [from, from+d).
+func (b *builder) pkts(f engine.FlowID, from, d time.Duration, rate int) {
+	n := int(int64(rate) * int64(d) / int64(time.Second))
+	conv := b.in.convs[b.in.flows[f].Conv]
+	for i := range n {
+		at := from + time.Duration(int64(i)*int64(d)/int64(n))
+		b.recs = append(b.recs, engine.Packet{Offset: at, Size: 100, Flow: f, Conv: conv.ID, Proto: b.in.flows[f].Proto, AtoB: b.in.flows[f].A == conv.A})
+		b.in.span.End = max(b.in.span.End, at+1)
+		b.in.times[f].first, b.in.times[f].last = min(b.in.times[f].first, at), max(b.in.times[f].last, at)
+	}
+}
+
+// scanReady sorts the packets into time order and serves them to the record scan.
+func (b *builder) scanReady() *input {
+	recs := b.recs
+	slices.SortStableFunc(recs, func(x, y engine.Packet) int { return cmp.Compare(x.Offset, y.Offset) })
+	b.in.scan = func(fn func(engine.Packet) bool) {
+		for _, p := range recs {
+			if !fn(p) {
+				return
+			}
+		}
+	}
+	return b.in
 }

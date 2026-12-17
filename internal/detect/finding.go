@@ -63,6 +63,7 @@ const (
 	nTotalHosts      // distinct hosts over the whole capture
 	nReason          // why an address is odd: oddSelf, oddLoopback, …
 	nOneWay          // 1: graded a step down because the capture saw one direction only (T3)
+	nCount           // how many (gaps, …)
 )
 
 type num struct {

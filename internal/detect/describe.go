@@ -141,6 +141,15 @@ func (d describer) summary() string {
 			}
 		}
 		s = fmt.Sprintf("used IP protocol %s: %d packets in %d flows", strings.Join(ps, ", "), n(nPackets), n(nFlows))
+	case "spike.capture", "spike.protocol":
+		s = fmt.Sprintf("%d packets in %s at the peak, %s times the usual %d", n(nPeak), dur(n(nBucket)), ratio(n(nRatio)), n(nMedian))
+	case "spike.endpoint", "spike.conversation", "spike.broadcast":
+		s = fmt.Sprintf("%d packets in %s at the peak, against a usual %.1f", n(nPeak), dur(n(nBucket)), float64(n(nTypical))/1000)
+	case "context.gap":
+		s = fmt.Sprintf("%d stretches with no packets, the longest %s", n(nCount), dur(n(nDuration)))
+		if n(nCount) == 1 {
+			s = fmt.Sprintf("no packets for %s", dur(n(nDuration)))
+		}
 	case "context.one-way":
 		s = fmt.Sprintf("%s of %d TCP flows have no packets back: the capture likely saw one direction", pct(n(nShare)), n(nFlows))
 	case "context.table-full":

@@ -24,6 +24,7 @@ var steps = []func(r *run){
 	(*run).oddAddresses,
 	(*run).ipProtos,
 	(*run).tableFull,
+	(*run).records,
 	func(r *run) {
 		if r.oneWay() {
 			r.qualifyOneWay()
@@ -41,7 +42,7 @@ func detect(in *input, s *settings) ([]finding, map[string]int) {
 // detectCtx is detect, stopping between detectors once ctx is done (returning its error) and
 // calling progress, if set, after each.
 func detectCtx(ctx context.Context, in *input, s *settings, progress func(done, total int)) ([]finding, map[string]int, error) {
-	r := &run{in: in, s: s}
+	r := &run{ctx: ctx, in: in, s: s}
 	for i, step := range steps {
 		if err := ctx.Err(); err != nil {
 			return nil, nil, err

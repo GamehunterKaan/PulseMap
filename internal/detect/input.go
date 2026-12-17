@@ -15,8 +15,9 @@ type input struct {
 	endpoints []engine.Endpoint
 	convs     []engine.Conversation
 	flows     []engine.Flow
-	totals    [][2]engine.Bucket // per flow: [0] sent by its A (which sent its first packet), [1] by its B
-	times     []flowTime         // per flow: its first and last packet, both directions (D124)
+	totals    [][2]engine.Bucket                // per flow: [0] sent by its A (which sent its first packet), [1] by its B
+	times     []flowTime                        // per flow: its first and last packet, both directions (D124)
+	scan      func(fn func(engine.Packet) bool) // every packet in time order until fn returns false
 }
 
 type flowTime struct{ first, last time.Duration }
@@ -33,6 +34,7 @@ func load(c *engine.Capture) *input {
 			in.times[a.Flow] = flowTime{a.First, a.Last}
 		}
 	}
+	in.scan = func(fn func(engine.Packet) bool) { c.Packets(in.span, fn) }
 	return in
 }
 
