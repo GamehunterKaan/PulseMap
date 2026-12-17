@@ -59,13 +59,33 @@ func (in *input) flowsWhere(keep func(engine.Flow) bool) []engine.FlowID {
 }
 
 // groups sorts ids by key, then first seen, then ID, and calls fn for each run of equal keys.
-func groups[K cmp.Ordered](in *input, ids []engine.FlowID, key func(engine.FlowID) K, fn func([]engine.FlowID)) {
-	slices.SortFunc(ids, func(a, b engine.FlowID) int {
-		return cmp.Or(cmp.Compare(key(a), key(b)), cmp.Compare(in.times[a].first, in.times[b].first), cmp.Compare(a, b))
+// Keys are worked out once each, not per comparison: at the flow cap the sort is most of a
+// detector's time (M3-S3).
+func groups(in *input, ids []engine.FlowID, key func(engine.FlowID) uint64, fn func([]engine.FlowID)) {
+	type keyed struct {
+		key   uint64
+		first time.Duration
+		id    engine.FlowID
+	}
+	ks := make([]keyed, len(ids))
+	for i, f := range ids {
+		ks[i] = keyed{key(f), in.times[f].first, f}
+	}
+	slices.SortFunc(ks, func(a, b keyed) int {
+		if a.key != b.key {
+			return cmp.Compare(a.key, b.key)
+		}
+		if a.first != b.first {
+			return cmp.Compare(a.first, b.first)
+		}
+		return cmp.Compare(a.id, b.id)
 	})
-	for i := 0; i < len(ids); {
+	for i, k := range ks {
+		ids[i] = k.id
+	}
+	for i := 0; i < len(ks); {
 		j := i + 1
-		for j < len(ids) && key(ids[j]) == key(ids[i]) {
+		for j < len(ks) && ks[j].key == ks[i].key {
 			j++
 		}
 		fn(ids[i:j])

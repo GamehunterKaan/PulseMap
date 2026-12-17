@@ -447,7 +447,7 @@ func (r *run) ipProtos() {
 	const kind = "header.ip-proto"
 	in := r.in
 	ids := in.flowsWhere(func(f engine.Flow) bool { return !slices.Contains(usualProtos, f.IPProto) })
-	groups(in, ids, func(f engine.FlowID) engine.ConversationID { return in.flows[f].Conv }, func(g []engine.FlowID) {
+	groups(in, ids, func(f engine.FlowID) uint64 { return uint64(in.flows[f].Conv) }, func(g []engine.FlowID) {
 		var protos []uint8
 		var pk int64
 		for _, f := range g {

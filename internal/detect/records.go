@@ -12,54 +12,58 @@ import (
 const maxBuckets = 1 << 20
 
 // perID keeps, for each endpoint or conversation, its packets in the bucket it was last seen in,
-// its busiest bucket and how many buckets it was seen in: arrays over the dense IDs, never a map
-// keyed by what the capture chooses (D25).
-type perID struct {
-	cur, cnt, peak, peakAt, active []int32
-	total                          []int64
+// its busiest bucket and how many buckets it was seen in: one array over the dense IDs, never a
+// map keyed by what the capture chooses (D25). One ID's state shares a cache line: at the caps
+// the scan is bound by memory, not arithmetic (M3-S3).
+type perID []idState
+
+type idState struct {
+	cur, cnt, peak, peakAt, active int32
+	total                          int64
 }
 
-func newPerID(n int) *perID {
-	p := &perID{cur: make([]int32, n), cnt: make([]int32, n), peak: make([]int32, n), peakAt: make([]int32, n),
-		active: make([]int32, n), total: make([]int64, n)}
-	for i := range p.cur {
-		p.cur[i] = -1
+func newPerID(n int) perID {
+	p := make(perID, n)
+	for i := range p {
+		p[i].cur = -1
 	}
 	return p
 }
 
-func (p *perID) add(id int, b int32) {
-	if p.cur[id] != b {
-		p.close(id)
-		p.cur[id], p.cnt[id] = b, 0
+func (p perID) add(id int, b int32) {
+	s := &p[id]
+	if s.cur != b {
+		s.close()
+		s.cur, s.cnt = b, 0
 	}
-	p.cnt[id]++
-	p.total[id]++
+	s.cnt++
+	s.total++
 }
 
-func (p *perID) close(id int) {
-	if p.cur[id] < 0 {
+func (s *idState) close() {
+	if s.cur < 0 {
 		return
 	}
-	p.active[id]++
-	if p.cnt[id] > p.peak[id] {
-		p.peak[id], p.peakAt[id] = p.cnt[id], p.cur[id]
+	s.active++
+	if s.cnt > s.peak {
+		s.peak, s.peakAt = s.cnt, s.cur
 	}
 }
 
-func (p *perID) closeAll() {
-	for i := range p.cur {
-		p.close(i)
-		p.cur[i] = -1
+func (p perID) closeAll() {
+	for i := range p {
+		p[i].close()
+		p[i].cur = -1
 	}
 }
 
 // typical is an ID's usual bucket besides its busiest, in thousandths of a packet.
-func (p *perID) typical(id int) int64 {
-	if p.active[id] < 2 {
+func (p perID) typical(id int) int64 {
+	s := &p[id]
+	if s.active < 2 {
 		return 0
 	}
-	return (p.total[id] - int64(p.peak[id])) * 1000 / int64(p.active[id]-1)
+	return (s.total - int64(s.peak)) * 1000 / int64(s.active-1)
 }
 
 // records reads every packet once, in time order (D148(3)'s shared scan), and finds rate spikes
@@ -215,8 +219,8 @@ func (r *run) spikes(kind string, counts []int64, proto engine.Proto, width time
 // peakOf finds an endpoint's, a conversation's or a group address's busiest bucket far above
 // its usual one. With fewer than minSample buckets seen there is no usual one, and the bucket
 // must then reach factor × the packet floor (T2). The caller adds the flows.
-func (r *run) peakOf(kind string, p *perID, id int, subject engine.Selection, width time.Duration, bucket func(int32) engine.Window) (finding, bool) {
-	peak := int64(p.peak[id])
+func (r *run) peakOf(kind string, p perID, id int, subject engine.Selection, width time.Duration, bucket func(int32) engine.Window) (finding, bool) {
+	peak := int64(p[id].peak)
 	floor := r.s.get(kind, "packets")
 	if float64(peak) < floor {
 		return finding{}, false
@@ -224,12 +228,12 @@ func (r *run) peakOf(kind string, p *perID, id int, subject engine.Selection, wi
 	fac := r.s.get(kind, "factor")
 	typ, fallback := p.typical(id), int64(0)
 	need := max(floor, fac*float64(typ)/1000)
-	if p.active[id] < minSample {
+	if p[id].active < minSample {
 		need, fallback = fac*floor, 1
 	}
 	if float64(peak) < need {
 		return finding{}, false
 	}
-	return finding{kind: kind, grade: gradeBy(float64(peak), need), subject: subject, spans: []engine.Window{bucket(p.peakAt[id])}, weight: peak,
+	return finding{kind: kind, grade: gradeBy(float64(peak), need), subject: subject, spans: []engine.Window{bucket(p[id].peakAt)}, weight: peak,
 		nums: []num{{nPeak, peak}, {nTypical, typ}, {nBucket, int64(width)}, {nFallback, fallback}}}, true
 }
