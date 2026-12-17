@@ -1566,7 +1566,7 @@ would need A and B at about 73 dp each with these headers (about 140 with 80 dp 
 doesn't hold: raised with the main session.
 
 **D172. The detection settings pane's shape (track C, the session, provisional (session),
-2026-12-17).** D148(5) asked for the detector settings; S2 and S3 settled the file and the rerun.
+2026-12-17; (1) changed and (2) confirmed in D207).** D148(5) asked for the detector settings; S2 and S3 settled the file and the rerun.
 *Decision:* (1) It is a pane kind of its own, "Detection settings", in no default layout and
 never placed by an old layout file; "Show Detection settings pane" and the Kinds menu's last
 entry open it, as a tab in the Graph's stack (the widest; else beside Findings or Details). (2)
@@ -1580,3 +1580,12 @@ pane's own field (it took the Findings search field's too). *Provisional:* where
 folded-or-open go to the product owner as pictures, in
 `PulseMap-notes\m3-findings\settings\` (beside Findings or beside the Graph, folded or all open,
 both themes); the recommendation is beside the Graph, folded.
+
+**D207. Detection settings opens tabbed with Findings; thresholds fold (the product owner,
+2026-12-18).** Round M3-C3 on D172's pictures. *Decision:* (1) changed: "Show Detection settings
+pane" and the Kinds menu's "Detection settings…" open it as a tab in Findings' stack, tabbed
+together with Findings (else beside Details, else in the Graph's stack), not in the Graph's stack;
+still by hand only. (2) confirmed: each kind's thresholds fold under a "Thresholds" button that
+counts the changed ones. *The price:* in the default layout the pane is about 320 px wide, so help
+sentences shorten with "…" and each threshold takes two lines (D172(4)), and Findings is hidden
+while the settings tab is in front.

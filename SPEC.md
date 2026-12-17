@@ -476,9 +476,10 @@ dir       = "src" | "dst"
   toolbar, the footer and two findings, it says "Too small for the findings: make the pane
   larger." (#36); narrower rows drop the start time before the kind, and the footer's count
   shortens with "…" before it meets the sort menu.
-- **Detection settings** (D148(5), D172), opened by hand only: by "Show Detection settings pane"
-  or the last entry of Findings' Kinds menu, "Detection settings…"; it opens as a tab in the
-  Graph's stack (else beside Findings or Details), and no layout opens it by itself, old ones
+- **Detection settings** (D148(5), D172, D207), opened by hand only: by "Show Detection settings pane"
+  or the last entry of Findings' Kinds menu, "Detection settings…"; it opens as a tab in
+  Findings' stack, tabbed with Findings (D207; else beside Details, else in the Graph's stack),
+  and no layout opens it by itself, old ones
   included. A line says detection runs again a second after the last change and the settings are
   saved in settings.json, with "Reset all to defaults" (off with nothing changed). Under each
   family's title, every kind: a box (on or off), its title and help, and a "Thresholds" button
