@@ -24,11 +24,16 @@ Use these words, and only these, in code, UI, docs and logs.
 - **Timeline**: the capture's time axis.
 - **Playhead**: the current time on the timeline.
 - **Window**: the time range the panes currently show.
-- **Pane**: one dockable view (Graph, Matrix, Lanes, Timeline, Flows, Details).
+- **Pane**: one dockable view (Graph, Matrix, Lanes, Timeline, Flows, Details; Findings from M3).
 - **Layout**: the arrangement of panes in the main window.
 - **Selection**: the endpoints, conversations or flows picked, one kind at a time; shared by every
   pane and bounded in time by the window (D89).
 - **Filter**: the expression that limits what every pane shows (§5).
+- **Finding**: something that stands out in a capture, found by a detector or a watch rule, graded
+  low, medium or high and explained in numbers against the capture's own normal (D148). Never
+  "alert" or "attack".
+- **Detector**: one rule or statistic that produces findings of one kind (D148).
+- **Watch rule**: a filter the user saves; what it matches becomes a finding (D148).
 - **Index**: the on-disk, per-capture structure the engine builds so panes can query any window
   of any capture quickly (§4).
 
@@ -628,6 +633,7 @@ mentions (closed or open) opens at its default place.
 | `cmd/pmgen/` | test-capture generator | track A |
 | `internal/engine/...` | reading, decoding, index, aggregates, filter, queries | track A |
 | `internal/ui/...` | Gio window, docking, panes, themes | track B |
+| `internal/detect/...` | detectors, the detection pass, the findings cache (M3) | track D |
 | `testdata/` | small generated captures | track A |
 | `scripts/` | gate and helper scripts | main session |
 | `go.mod`, `go.sum`, `.github/` | module, dependencies, CI workflows | main session; tracks ask it to add a dependency |
@@ -702,14 +708,38 @@ zoom and scroll, so the window can be narrower than the capture; subnet folding 
   plus Copy; right-clicking an unselected item selects it first; Shift+F10 or the Menu key opens it
   from the keyboard; "Exclude from filter" appends `and not …` for the selection.
 
-### M3: v1.0 release
+### M3: Findings (D148, D149)
+Anomaly detection as a triage aid: findings graded low, medium and high, each explained in numbers
+and one click from its packets; watch rules. Tracks A (engine), D (detection, `internal/detect`),
+C (the Findings window) and B (M4, in parallel).
+- [ ] The engine–detect contract agreed and recorded in §2.1 (A, D).
+- [ ] The index keeps per-flow fields, per-packet TCP flags, TCP-health counts and MACs; every
+  cached index is rebuilt once; the decoder's new fields are fuzzed (A).
+- [ ] Every detector of D148(2), each with a CI test on a generated capture holding a known
+  positive and a known negative (A's generator, D's tests).
+- [ ] Detection runs when indexing ends, off the frame and cancellable; findings are cached under
+  their own version and bounded against crafted captures (D).
+- [ ] The Findings pane with search, the strength menu, the kind checklist, sorting and both
+  toggles; selecting a finding selects its subject and moves the playhead; Graph rings, Timeline
+  marks; both themes, keyboard, render references (C).
+- [ ] The `finding` filter keyword (A, D).
+- [ ] The detector settings pane, kept in `settings.json` (C).
+- [ ] Watch rules (C, D).
+- [ ] Spikes at the table caps: the detection pass, indexing with the new fields, the shared
+  record scan: time and memory within budget.
+- [ ] False alarms measured on the product owner's captures and on approved public sets, and the
+  defaults tuned; results recorded.
+- [ ] Every acceptance box checked from `cmd/pulsemap` or by hand, not on a package's tests alone.
+
+### M4: v1.0 release
 Logs and crash dialog, opt-in update check, MSI and winget, release workflow on a version tag,
 arm64, README, a long fuzz run, a manual visual pass. If time allows, cheaper Graph drawing past 500
 endpoints (#6, D86).
 
 ### Later
 Live capture via Npcap if installed (D22); `stats --json`; stdin input; protocol breakdown;
-DNS/GeoIP names (opt-in); anomaly alerts; Linux/macOS packages; code signing (Q-3); named layouts.
+DNS/GeoIP names (opt-in), with names from packet contents for findings (DNS query names, TLS
+server names, HTTP hosts; their own milestone after v1.0, D148(8)); Linux/macOS packages; code signing (Q-3); named layouts.
 
 ## 15. Verification (D20)
 

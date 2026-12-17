@@ -1011,3 +1011,67 @@ was put to the product owner and stands.
 *The price:* (4) a Windows-only open beside Go's own; (5) one more command and its tests; the file
 it writes can't be decrypted by Wireshark.
 
+**D148. Findings: anomaly detection in M3 (the product owner, 2026-12-17).**
+Rounds M3-A1 to M3-A3, with the advisor's ground (PulseMap-notes\advisor-anomalies.md). The
+Python version had four fixed rules (port scan, SYN flood, a pair over 500 pps, ICMP burst); the
+product owner wants "a lot more detailed and advanced". Amends D14 (anomaly alerts were later),
+D6 and D12 narrowly (below), and D32's and D75's figures. *Decision:*
+(1) **A triage aid, not an IDS.** A *finding* is something that stands out in the capture, graded
+low, medium or high, explained in numbers against the capture's own normal ("10.0.0.5 reached 412
+ports on 3 hosts in 4.2 s; most hosts here reach 3"), and one click from its packets. No
+signatures, no verdicts such as "malicious". *Watch rules*: filters the user saves, in the filter
+grammar (§5); what one matches becomes a finding.
+(2) **Detectors**, fixed rules and statistics from the capture itself: scans (port, host sweep,
+slow, odd TCP flags, UDP); connection outcomes (SYN flood, half-open, failed, reset-heavy,
+repeated short connections); outliers (fan-out, fan-in, rate spikes for the whole capture, per
+protocol, per endpoint and per conversation; broadcast or multicast storms); ICMP (bursts, sweeps,
+types); patterns (beaconing by connection, long-lived flows, amplification, DNS volume by port,
+more than one DHCP server, odd addresses, unusual IP protocols, fragments, TTL changes, most
+one-sided flows); TCP health per flow (retransmissions, zero windows, duplicate ACKs, resets);
+ARP (an IP whose MAC changes, gratuitous floods, sweeps, two MACs for one IP); and context that
+qualifies the others (table cap reached, gaps in time, a capture that saw one direction only).
+(3) **How it runs:** the indexer keeps per-flow fields (kinds of TCP packet seen each way, SYN-only
+and RST counts, TTL ranges, ICMP types), per-packet TCP flags, TCP-health counts per flow and each
+IP endpoint's MACs; when indexing ends, detection makes one pass over the whole capture,
+cancellable and off the frame, and its findings are cached beside the index under their own
+version, so a changed threshold reruns detection without re-indexing. Every cached index is
+rebuilt once (a new format version).
+(4) **Detect once, on the whole capture, unfiltered;** the window and the filter choose which
+findings show.
+(5) **What the user sees:** a seventh pane, Findings: each finding's kind, strength, subject, time
+and a one-line summary of its evidence; selecting one selects its endpoints or flows and moves the
+playhead to it. A search field (an address, a subnet, a kind, any word), a strength menu, a kind
+checklist, sorting, and "only in the window" and "only matching the filter" toggles. A `finding`
+keyword in the filter (`finding scan and host 10.0.0.5`). Rings on flagged Graph nodes, marks on
+the Timeline. A settings pane turns detectors on and off and changes thresholds, kept in
+`settings.json`.
+(6) **Thresholds** are relative to the capture's own normal where that makes sense, fixed defaults
+elsewhere, all adjustable (5).
+(7) **D6, narrowly:** TCP-health counts per flow, from headers, kept while indexing; the analysis
+packet by packet stays Wireshark's. **D12, narrowly:** ARP frames are read and MACs kept per IP
+endpoint, for findings only; no MAC endpoints in the panes; captures with no link layer get no ARP
+findings.
+(8) **Out of M3:** names from packet contents (DNS query names, TLS server names, HTTP hosts) go to
+their own milestone after v1.0, with "DNS names" from Later; signature rules never.
+(9) **False alarms** are measured on the product owner's own captures, kept on this machine and
+never committed, and on public capture sets once each download is approved separately.
+*The price:* v1.0 ships after the findings are proven; the index grows by about 16 bytes a flow
+plus TCP-health state while indexing and MACs per endpoint; every cached index is rebuilt once; a
+seventh pane and a settings pane; thresholds that need real captures to tune.
+
+**D149. M3 is Findings, M4 the v1.0 release, in four tracks (the product owner, 2026-12-17).**
+Round M3-A4. *Decision:* (1) M3 "Findings" is D148; the old M3 scope (logs and crash dialog, the
+update check, MSI and winget, the release workflow on a tag, arm64, README, a long fuzz run, a
+visual pass, and #6 if time allows) becomes M4 "v1.0 release", whose work may start in parallel.
+(2) Four tracks, by directory: **A, engine** (`internal/engine`, `cmd/pmgen`, `testdata`): the
+per-flow and per-packet fields, TCP-health counts, ARP and MACs, the `finding` filter keyword, the
+index version, generated captures with floods, beacons and ARP spoofing. **D, detection** (new
+`internal/detect`): the detectors, the pass, the findings cache, thresholds, and bounds against
+crafted captures. **C, the Findings window** (its own files in `internal/ui`): the Findings pane
+and its search, the detector settings pane, Graph rings and Timeline marks. **B, release**
+(`cmd/pulsemap`, `.github`, `scripts`): M4. The critical path is A, then D, then C; A and D first
+agree the contract (what a finding is, how panes ask for findings) through the main session, in
+SPEC §2.1, and C builds against a stand-in meanwhile. (3) Fresh sessions for every track.
+Decision numbers: A D150–D159, B D160–D169, C D170–D179, D D180–D189; the main session continues
+from D190. *The price:* v1.0 later; a fourth package and its session.
+

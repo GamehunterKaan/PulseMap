@@ -210,3 +210,21 @@ Venue in bold is where the test *must* pass; others are optional confirmations.
 | Hand check: Lanes on net-medium in the default layout; play, scroll, hover a bucket, switch scales, click a lane, apply and clear a filter, narrow the window | D126(4) | **HAND**, per release |
 | By hand: the Flows pane on net-large while it indexes and after: scroll with the wheel, the thumb and PageDown held; sort by each column; select by click, Ctrl, Shift and keys; Ctrl+C into a spreadsheet; apply a filter and narrow the window | D89(6), D110 | **HW** |
 | By hand: select in the Graph by clicking nodes, edges and subnet names, with and without Ctrl, and see both highlight strengths in both themes; select in Flows and see the Graph light the flows' endpoints and edges | P5, D89(3) | **HW** |
+
+### M3: Findings (D148, D149)
+
+Each track adds its detailed rows when it lands a feature. The rows below are the milestone's
+own and must pass before it closes.
+
+| Test | Proves | Venue |
+|---|---|---|
+| Decoder: per-flow kinds of TCP packet each way, SYN-only and RST counts, TTL ranges, ICMP types, per-packet TCP flags, TCP-health counts, ARP frames and MACs, against tshark on the same captures | D148(3), (7) | **LOCAL**; CI |
+| Fuzz smoke of the decoder's new fields and of the findings cache reader (short, in the gate); 10 minutes each weekly | D25 | **LOCAL**; CI |
+| An index of the old format version is rebuilt once on open, and a findings cache of an old version reruns detection only | D148(3) | **LOCAL**; CI |
+| One test per detector on a generated capture holding a known positive and a near-miss negative (`pmgen` grows floods, beacons, ARP spoofing, amplification, TCP retransmissions) | D148(2) | **LOCAL**; CI |
+| A crafted capture that trips detectors millions of times: findings stay capped per kind, memory bounded, the pass finishes | D25, D148(3) | **LOCAL**; CI |
+| Spikes at the table caps (3.1M flows, 1M endpoints, 100M packets): the detection pass, indexing with the new fields, the shared record scan; time and peak memory | D148(3), D75 | **LOCAL** (one-off, results log) |
+| The `finding` filter keyword: parsing, errors at the token, the packets it selects | D148(5), §5 | **LOCAL**; CI |
+| Headless render check, dark and light: the Findings pane, its search and toggles, Graph rings, Timeline marks, the detector settings pane | D148(5), D16 | **LOCAL**; CI |
+| False alarms on the product owner's captures and on approved public sets: findings per kind per hour of traffic, each reviewed; defaults tuned | D148(9) | **LOCAL** (results log) |
+| By hand: open a capture, find, search, select, filter to a finding, change a threshold, add a watch rule; both themes | D148 | **HW** |
