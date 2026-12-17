@@ -113,6 +113,8 @@ type Graph struct {
 	segActive []f32.Point
 	ctrs      []f32.Point
 	rads      []float32
+	restCtrs  []f32.Point // the subnets' rests drawn this frame (D145)
+	restRads  []float32
 	labels    []image.Rectangle // placed this frame: the legend, the note, subnet names, then address labels
 	subLabels []subnetLabel     // subnet names placed this frame, for a click to select their endpoints
 	subN      []int32           // by subnet: nodes shown this frame
@@ -506,8 +508,10 @@ type graphCut struct {
 	key      cutKey
 	nodes    []foldNode  // busiest first
 	tree     []int32     // by node: its node of data.order's tree, or -1 for the rest of one opened in part
-	restOf   []int32     // by node: for the rest, the tree node opened in part, else -1
-	restAt   []int32     // by node: for the rest, its place on that node's spiral
+	restOf   []int32     // by node: for a subnet's rest, that subnet's tree node, else -1
+	restAt   []int32     // by node: for a subnet's rest, the busiest part in it, drawn where that is
+	cramped  []bool      // by node: a rest holding parts left out for room (D113(3)), not only off screen
+	restFine []int32     // by fine node: the rest whose busiest part holds it, or -1
 	name     []string    // by node: its label
 	of       []int32     // endpoint ID → node, or -1
 	fineTo   []int32     // fine node → the node holding it whole, or -1 when opened past it
@@ -533,21 +537,24 @@ type cutKey struct {
 
 // opens is which subnets are open for room with the user's (tree nodes, in the order opened).
 // At the fitted view: the room's, busiest first (D140). Once the user has zoomed or panned, the
-// last folding's, changed by what is on screen (D143, inView). Then each the user opened and
-// those above it (D142), once zoomed only while it has an endpoint on screen; while more than drawnMost nodes would be drawn, the quietest the user
-// didn't open fold again. If the user's alone are too many, the last opened shows only its
-// busiest parts that fit beside one node for the rest: part gives how many (D113(3)).
-func (g *Graph) opens(room int, user []int32) (open []bool, part map[int32]int) {
-	d, o := g.graphData, g.order
-	open = make([]bool, len(o.tree))
+// last folding's, changed by what is on screen (D143): then a part of an open subnet that is off
+// screen is hidden, drawn in one node for its subnet's rest (D145). Each subnet the user opened
+// and those above it are open (D142), once zoomed only while it has an endpoint on screen; while
+// more than drawnMost nodes would be drawn, the quietest the user didn't open fold again. If the
+// user's alone are too many, the last opened shows only its busiest parts that fit beside one
+// node for the rest: part gives how many (D113(3)).
+func (g *Graph) opens(room int, user []int32) (open, hide []bool, part map[int32]int) {
+	o := g.order
+	n := len(o.tree)
+	open = make([]bool, n)
 	if g.manual && g.openSet != nil {
 		for p := range g.openSet { // the last folding's, by prefix, so a recount keeps it
-			if t, ok := d.treeAt[p]; ok && len(o.tree[t].kids) > 0 {
+			if t, ok := g.treeAt[p]; ok && len(o.tree[t].kids) > 0 {
 				open[t] = true
 			}
 		}
 		for _, s := range o.steps { // nested: one under a closed subnet closes
-			if up := d.order.tree[s].up; up >= 0 && !open[up] {
+			if up := o.tree[s].up; up >= 0 && !open[up] {
 				open[s] = false
 			}
 		}
@@ -565,47 +572,110 @@ func (g *Graph) opens(room int, user []int32) (open []bool, part map[int32]int) 
 	if g.manual {
 		g.viewTree()
 	}
-	mine := make([]bool, len(o.tree))
+	mine := make([]bool, n)
 	for _, t := range user {
 		if g.manual && !g.tvReach[t] {
 			continue // opened by hand, it stays open while in view (D143)
 		}
-		for a := t; a >= 0 && !mine[a]; a = d.order.tree[a].up {
+		for a := t; a >= 0 && !mine[a]; a = o.tree[a].up {
 			mine[a], open[a] = true, true
 		}
 	}
-	total := len(o.roots)
-	for s, on := range open {
+
+	// What is drawn: each closed root, and for each open subnet its closed parts on screen (vis)
+	// and, if any are off screen (hid), one node for them (D145). At the fitted view none is.
+	off := func(k int32) bool { return g.manual && !g.tvOn[k] }
+	vis, hid := make([]int32, n), make([]int32, n)
+	cost := func(t int32) int {
+		if hid[t] > 0 {
+			return int(vis[t]) + 1
+		}
+		return int(vis[t])
+	}
+	count := func(s int32) {
+		vis[s], hid[s] = 0, 0
+		for _, k := range o.tree[s].kids {
+			switch {
+			case open[k]:
+			case off(k):
+				hid[s]++
+			default:
+				vis[s]++
+			}
+		}
+	}
+	total := 0
+	for _, r := range o.roots {
+		if !open[r] {
+			total++
+		}
+	}
+	for t := range int32(n) {
+		if open[t] {
+			count(t)
+			total += cost(t)
+		}
+	}
+	// set opens or closes s, one whose parts are closed, keeping total.
+	set := func(s int32, on bool) {
+		up := o.tree[s].up
+		if up >= 0 {
+			total -= cost(up)
+		}
+		d := int32(1)
 		if on {
-			total += len(o.tree[s].kids) - 1
+			open[s] = true
+			count(s)
+			total += cost(s)
+			d = -1
+		} else {
+			total -= cost(s)
+			open[s] = false
+		}
+		switch {
+		case up < 0:
+			total += int(d)
+		case off(s):
+			hid[up] += d
+		default:
+			vis[up] += d
+		}
+		if up >= 0 {
+			total += cost(up)
 		}
 	}
 	if g.manual {
-		total = g.inView(open, mine, room, total)
+		g.inView(open, mine, room, set, func() int { return total })
 	}
 	for i := len(o.steps) - 1; i >= 0 && total > drawnMost; i-- { // the quietest first
 		if s := o.steps[i]; open[s] && !mine[s] && !g.openKid(open, s) {
-			open[s] = false
-			total -= len(o.tree[s].kids) - 1
+			set(s, false)
 		}
 	}
 	part = map[int32]int{}
 	for i := len(user) - 1; i >= 0 && total > drawnMost; i-- {
 		u := user[i]
-		k, opened := len(o.tree[u].kids), 0
+		opened := int32(0)
 		for _, c := range o.tree[u].kids {
 			if open[c] {
 				opened++
 			}
 		}
-		show := max(k-1-(total-drawnMost), opened, 1)
-		if show >= k-1 {
+		// Shown: its open parts, then its busiest closed ones up to show, then one for the rest.
+		show := max(int(opened+vis[u])+cost(u)-int(vis[u])-1-(total-drawnMost), int(opened), 1)
+		if show >= int(opened+vis[u]) {
 			continue
 		}
 		part[u] = show
-		total -= k - 1 - show
+		total -= cost(u) - (show - int(opened) + 1)
 	}
-	return open, part
+	hide = make([]bool, n)
+	for t := range int32(n) {
+		if up := o.tree[t].up; up >= 0 && open[up] && !open[t] && off(t) {
+			hide[t] = true
+		}
+	}
+	return open, hide, part
 }
 
 // openKid reports whether a subnet s unfolds into is open.
@@ -618,14 +688,14 @@ func (g *Graph) openKid(open []bool, s int32) bool {
 	return false
 }
 
-// inView changes open for what is on screen and returns how many nodes it draws (D143). Subnets
-// with no endpoint on screen fold; if more nodes are on screen than room, the quietest in view
-// fold (a zoom out); then the busiest subnets with an endpoint on screen open, in the unfold
-// order, while the nodes on screen fit room and at most drawnMost are drawn. So zooming in never
-// folds a node in view. The user's (mine) stay open.
-func (g *Graph) inView(open, mine []bool, room, total int) int {
-	d, o := g.graphData, g.order
-	drawn := func(t int32) bool { return !open[t] && (d.order.tree[t].up < 0 || open[d.order.tree[t].up]) }
+// inView changes open for what is on screen (D143), opening and closing with set, which keeps
+// total, the nodes drawn. Subnets with nothing on screen fold; if more nodes are on screen than
+// room, the quietest on screen fold (a zoom out); then the busiest subnets with something on
+// screen open, in the unfold order, while the nodes on screen fit room and at most drawnMost are
+// drawn. So zooming in never folds a node in view. The user's (mine) stay open.
+func (g *Graph) inView(open, mine []bool, room int, set func(int32, bool), total func() int) {
+	o := g.order
+	drawn := func(t int32) bool { up := o.tree[t].up; return !open[t] && (up < 0 || open[up]) }
 	b2i := func(b bool) int {
 		if b {
 			return 1
@@ -640,11 +710,10 @@ func (g *Graph) inView(open, mine []bool, room, total int) int {
 	}
 	for i := len(o.steps) - 1; i >= 0; i-- {
 		if s := o.steps[i]; open[s] && !mine[s] && !g.tvReach[s] && !g.openKid(open, s) {
-			open[s] = false
-			total -= len(o.tree[s].kids) - 1
+			set(s, false)
 		}
 	}
-	shown := 0
+	shown := 0 // nodes on screen; a subnet's rest is drawn off screen
 	for t := range int32(len(o.tree)) {
 		if drawn(t) && g.tvOn[t] {
 			shown++
@@ -652,25 +721,25 @@ func (g *Graph) inView(open, mine []bool, room, total int) int {
 	}
 	for i := len(o.steps) - 1; i >= 0 && shown > room; i-- {
 		if s := o.steps[i]; open[s] && !mine[s] && !g.openKid(open, s) {
-			open[s] = false
-			total -= len(o.tree[s].kids) - 1
+			set(s, false)
 			shown += b2i(g.tvOn[s]) - kidsOn(s)
 		}
 	}
 	for _, s := range o.steps {
-		if !drawn(s) || !g.tvReach[s] {
+		if !drawn(s) || !g.tvOn[s] {
 			continue
 		}
-		k := len(o.tree[s].kids)
 		dOn := kidsOn(s) - b2i(g.tvOn[s])
-		if shown+dOn > room || total+k-1 > drawnMost {
+		if shown+dOn > room {
 			continue
 		}
-		open[s] = true
-		total += k - 1
+		set(s, true)
+		if total() > drawnMost {
+			set(s, false)
+			continue
+		}
 		shown += dOn
 	}
-	return total
 }
 
 // viewTree works out, for every node of the tree, whether it would be drawn on screen (tvOn) and
@@ -714,47 +783,68 @@ func (g *Graph) viewTree() {
 	}
 }
 
-// folded draws d folded as open, part's nodes opened only in part: its open parts and busiest
-// first, then one node for the rest.
-func (d *graphData) folded(open []bool, part map[int32]int, key cutKey) *graphCut {
+// folded draws d folded as open: an open subnet's parts that hide marks, and past part's count
+// its quietest closed ones, are drawn as one node for its rest, where its busiest of them is
+// (D145, D113(3)); a rest of one part is drawn as that part, and a rest of all its parts as the
+// subnet itself.
+func (d *graphData) folded(open, hide []bool, part map[int32]int, key cutKey) *graphCut {
 	o := d.order
 	type item struct {
 		n                    foldNode
 		tree, restOf, restAt int32
+		cramped              bool
 	}
 	var items []item
 	var walk func(i int32)
 	walk = func(i int32) {
 		t := &o.tree[i]
 		if !open[i] {
-			items = append(items, item{t.foldNode, i, -1, -1})
+			items = append(items, item{t.foldNode, i, -1, -1, false})
 			return
 		}
-		show, ok := part[i]
-		if !ok {
-			for _, k := range t.kids {
-				walk(k)
+		var shown, rest []int32
+		for _, k := range t.kids {
+			if hide[k] {
+				rest = append(rest, k)
+			} else {
+				shown = append(shown, k)
 			}
+		}
+		show, cramped := part[i]
+		if cramped {
+			first := func(k int32) int32 {
+				if open[k] {
+					return d.rankOf[k] - math.MaxInt32
+				}
+				return d.rankOf[k]
+			}
+			slices.SortFunc(shown, func(a, b int32) int { return cmp.Compare(first(a), first(b)) })
+			shown, rest = shown[:show], append(rest, shown[show:]...)
+		}
+		if len(shown) == 0 && !cramped { // every part off screen: the subnet itself, in its place
+			items = append(items, item{t.foldNode, i, -1, -1, false})
 			return
 		}
-		kids := slices.Clone(t.kids)
-		first := func(k int32) int32 {
-			if open[k] {
-				return d.rankOf[k] - math.MaxInt32
-			}
-			return d.rankOf[k]
+		if len(rest) == 1 {
+			shown, rest = append(shown, rest...), nil
 		}
-		slices.SortFunc(kids, func(a, b int32) int { return cmp.Compare(first(a), first(b)) })
-		for _, k := range kids[:show] {
+		for _, k := range shown {
 			walk(k)
 		}
-		rest := foldNode{prefix: t.prefix, parent: t.prefix}
-		for _, k := range kids[show:] {
-			rest.members = append(rest.members, o.tree[k].members...)
-			rest.packets += o.tree[k].packets
+		if len(rest) == 0 {
+			return
 		}
-		slices.Sort(rest.members)
-		items = append(items, item{rest, -1, i, int32(show)})
+		n := foldNode{prefix: t.prefix, parent: t.prefix}
+		at := rest[0]
+		for _, k := range rest {
+			n.members = append(n.members, o.tree[k].members...)
+			n.packets += o.tree[k].packets
+			if d.rankOf[k] < d.rankOf[at] {
+				at = k
+			}
+		}
+		slices.Sort(n.members)
+		items = append(items, item{n, -1, i, at, cramped})
 	}
 	for _, r := range o.roots {
 		walk(r)
@@ -766,6 +856,7 @@ func (d *graphData) folded(open []bool, part map[int32]int, key cutKey) *graphCu
 	for _, it := range items {
 		c.nodes = append(c.nodes, it.n)
 		c.tree, c.restOf, c.restAt = append(c.tree, it.tree), append(c.restOf, it.restOf), append(c.restAt, it.restAt)
+		c.cramped = append(c.cramped, it.cramped)
 	}
 	return c
 }
@@ -787,6 +878,19 @@ func (c *graphCut) draw() {
 		c.fineTo[i] = -1
 		if n := c.of[fn.members[0]]; n >= 0 && len(c.nodes[n].members) >= len(fn.members) {
 			c.fineTo[i] = n
+		}
+	}
+	c.restFine = make([]int32, len(d.fine.nodes)) // a rest sits where its busiest part is (D145)
+	for i := range c.restFine {
+		c.restFine[i] = -1
+	}
+	for r, at := range c.restAt {
+		if at >= 0 && d.coarse[at] {
+			for _, m := range d.order.tree[at].members {
+				if fi := d.fine.of[m]; fi >= 0 {
+					c.restFine[fi] = int32(r)
+				}
+			}
 		}
 	}
 	c.inside = make([][2]int64, len(c.nodes))
@@ -833,7 +937,9 @@ func (c *graphCut) draw() {
 		name := nodeName(n, d.eps)
 		if c.restOf[i] >= 0 {
 			name = fmt.Sprintf("%s · %d more", n.prefix, len(n.members))
-			c.short = append(c.short, fmt.Sprintf("%d endpoints of %s", len(n.members), n.prefix))
+			if c.cramped[i] {
+				c.short = append(c.short, fmt.Sprintf("%d endpoints of %s", len(n.members), n.prefix))
+			}
 		}
 		c.name = append(c.name, name)
 		c.group[i] = -1
@@ -881,7 +987,7 @@ func (g *Graph) recut() {
 	if n := len(g.order.tree); len(g.tpAt) != n {
 		g.tpAt, g.tpPos, g.tpOK = make([]uint32, n), make([]f32.Point, n), make([]bool, n)
 	}
-	open, part := g.opens(key.room, user)
+	open, hide, part := g.opens(key.room, user)
 	g.opened = slices.DeleteFunc(g.opened, func(p netip.Prefix) bool { return !open[g.treeAt[p]] }) // folded out of view
 	g.openSet = map[netip.Prefix]bool{}
 	for t, on := range open {
@@ -889,7 +995,7 @@ func (g *Graph) recut() {
 			g.openSet[g.order.tree[t].prefix] = true
 		}
 	}
-	c := g.folded(open, part, key)
+	c := g.folded(open, hide, part, key)
 	old, oldPos, oldSet := g.cut, g.pos, g.posSet
 	if old != nil && old.data == c.data && slices.Equal(old.tree, c.tree) && slices.Equal(old.restAt, c.restAt) {
 		old.key = key // the same folding
@@ -996,7 +1102,11 @@ func (g *Graph) place(k float32) bool {
 	clear(g.ctrSum)
 	clear(g.ctrN)
 	for i, id := range g.fineRep {
-		if t := c.fineTo[i]; t >= 0 && g.isShown(id) {
+		t := c.fineTo[i]
+		if t >= 0 && c.restOf[t] >= 0 {
+			t = c.restFine[i] // a rest sits where its busiest part is, not at the centre of all
+		}
+		if t >= 0 && g.isShown(id) {
 			g.ctrSum[t] = g.ctrSum[t].Add(g.shown[id])
 			g.ctrN[t]++
 		}
@@ -1013,10 +1123,9 @@ func (g *Graph) place(k float32) bool {
 				continue
 			}
 		default:
-			if t, ok = g.treePos(c.restOf[i]); !ok {
+			if t, ok = g.treePos(c.restAt[i]); !ok {
 				continue
 			}
-			t = t.Add(spiral(c.restAt[i]))
 		}
 		if !g.posSet[i] || k >= 1 {
 			g.pos[i], g.posSet[i] = t, true
@@ -1498,18 +1607,37 @@ func (g *Graph) Layout(gtx layout.Context, th *Theme, v *engine.View, win engine
 
 	// Nodes, sized by their traffic. A ring is a disc under a smaller disc: stroking many
 	// circles in one path leaves streaks (lessons: Gio).
+	// A subnet's rest (D145) is a muted ring with three dots inside, an ellipsis, not a node.
 	g.ctrs, g.rads = g.ctrs[:0], g.rads[:0]
+	g.restCtrs, g.restRads = g.restCtrs[:0], g.restRads[:0]
 	for i := range int32(nn) {
-		if g.visible(i) {
+		switch {
+		case !g.visible(i):
+		case c.restOf[i] >= 0:
+			g.restCtrs, g.restRads = append(g.restCtrs, g.scr[i]), append(g.restRads, g.radius[i])
+		default:
 			g.ctrs, g.rads = append(g.ctrs, g.scr[i]), append(g.rads, g.radius[i])
 		}
 	}
 	dots(gtx.Ops, g.ctrs, g.rads, th.NodeStroke)
+	dots(gtx.Ops, g.restCtrs, g.restRads, th.TextMuted)
 	g.highlightNodes(gtx, th)
-	for i := range g.rads {
-		g.rads[i] = max(g.rads[i]-min(1.5*dp, g.rads[i]/3), 0)
+	for _, rads := range [][]float32{g.rads, g.restRads} {
+		for i := range rads {
+			rads[i] = max(rads[i]-min(1.5*dp, rads[i]/3), 0)
+		}
 	}
 	dots(gtx.Ops, g.ctrs, g.rads, th.Node)
+	dots(gtx.Ops, g.restCtrs, g.restRads, th.Background)
+	var ell []f32.Point
+	var ellR []float32
+	for i, p := range g.restCtrs {
+		r := g.restRads[i]
+		for _, dx := range []float32{-0.45, 0, 0.45} {
+			ell, ellR = append(ell, p.Add(f32.Pt(dx*r, 0))), append(ellR, max(0.11*r, 0.8*dp))
+		}
+	}
+	dots(gtx.Ops, ell, ellR, th.TextMuted)
 
 	tip := g.hovered(gtx, th)
 	g.labels = append(g.labels[:0], g.drawLegend(gtx, th))
@@ -1647,7 +1775,15 @@ func (g *Graph) hovered(gtx layout.Context, th *Theme) []string {
 		if len(n.members) == 1 {
 			return []string{c.name[best], totals(pk, by)}
 		}
-		in := c.inside[best] // counted once, though each of its conversations has both ends inside
+		in := c.inside[best]     // counted once, though each of its conversations has both ends inside
+		if c.restOf[best] >= 0 { // a subnet's rest (D145, D113(3))
+			why := "off screen: pan to them"
+			if c.cramped[best] {
+				why = "with no room to draw"
+			}
+			return []string{c.name[best], fmt.Sprintf("%d endpoints of %s %s", len(n.members), n.prefix, why),
+				totals(pk-2*in[0], by-2*in[1]) + " with the rest", totals(in[0], in[1]) + " within"}
+		}
 		return []string{c.name[best] + " endpoints", totals(pk-2*in[0], by-2*in[1]) + " with the rest",
 			totals(in[0], in[1]) + " within"}
 	}

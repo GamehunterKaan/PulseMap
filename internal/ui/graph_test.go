@@ -5,6 +5,7 @@ import (
 	"image"
 	"math"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -21,6 +22,7 @@ import (
 	"github.com/gopacket/gopacket/layers"
 	"github.com/gopacket/gopacket/pcapgo"
 	"math/rand/v2"
+	"net/netip"
 	"os"
 	"path/filepath"
 )
@@ -513,34 +515,33 @@ func TestRenderGraphFiltered(t *testing.T) {
 	}
 }
 
-// Wheel-zooming at a subnet unfolds it, down to its endpoints, however quiet it is: the room goes
-// to the nodes in view, and at most drawnMost are drawn (D140, D112; the product owner's hand
-// check on net-large, where a quiet /24 never opened).
+// Wheel-zooming at the quietest folded subnet opens it: the room goes to the nodes on screen, at
+// most drawnMost are drawn, and nodes the zoom doesn't fold or unfold stay put (D143, D145; the
+// product owner's hand check on net-large, where a quiet /24 never opened).
 func TestGraphZoomUnfoldsWhereYouLook(t *testing.T) {
 	defer func(n int) { drawnMost = n }(drawnMost)
-	drawnMost = 300 // about the app's room to cap, 176 to 500: what nesting leaves to open
+	drawnMost = 50 // net-small has a tenth of net-large's endpoints
 	h := newHarness(t, DarkPalette, "../../testdata/net-small.pcapng", image.Pt(1000, 640), 0.5)
 	g := &h.v.graph
 	c := g.cut
 	node := int32(-1)
 	for i := range c.nodes {
-		if len(c.nodes[i].members) > 1 && g.visible(int32(i)) {
+		if len(c.nodes[i].members) > 1 && c.tree[i] >= 0 && g.visible(int32(i)) {
 			node = int32(i) // the quietest folded node at the fitted view
 		}
 	}
 	if node < 0 {
 		t.Fatal("nothing folded at the fitted view")
 	}
-	id := engine.EndpointID(c.nodes[node].members[0])
-	name := c.name[node]
+	pfx, name := c.nodes[node].prefix, c.name[node]
 	r := graphRect(t, h)
 	for notch := 0; ; notch++ {
-		n := g.cut.nodeOf(id)
-		if len(g.cut.nodes[n].members) == 1 {
-			break
+		n := slices.Index(g.cut.tree, g.treeAt[pfx])
+		if n < 0 {
+			break // open
 		}
 		if notch == 30 {
-			t.Fatalf("30 notches at %s: its endpoint is still in %s", name, g.cut.name[n])
+			t.Fatalf("30 notches at %s: still folded", name)
 		}
 		old, oldPos := g.cut, slices.Clone(g.pos)
 		h.scroll(g.scr[n].Add(f32.Pt(float32(r.Min.X), float32(r.Min.Y))), 1)
@@ -550,7 +551,7 @@ func TestGraphZoomUnfoldsWhereYouLook(t *testing.T) {
 		}
 		for i, m := range g.cut.nodes {
 			o := old.nodeOf(engine.EndpointID(m.members[0]))
-			if len(old.nodes[o].members) == len(m.members) && g.pos[i] != oldPos[o] {
+			if len(old.nodes[o].members) == len(m.members) && g.cut.restOf[i] < 0 && old.restOf[o] < 0 && g.pos[i] != oldPos[o] {
 				t.Fatalf("%s moved as the zoom unfolded others", g.cut.name[i])
 			}
 		}
@@ -687,5 +688,127 @@ func TestGraphZoomAfterPanNests(t *testing.T) {
 				t.Fatalf("%s open under folded %s", p, g.order.tree[up].prefix)
 			}
 		}
+	}
+}
+
+// Zooming at any subnet folded at the fitted view opens it, with and without a filter: an opened subnet keeps only its parts on screen and folds the rest into one node, so
+// parts off screen don't take the room (D143, D145).
+func TestGraphZoomOpensEveryFolded(t *testing.T) {
+	defer func(n int) { drawnMost = n }(drawnMost)
+	drawnMost = 50 // net-small has a tenth of net-large's endpoints, where 500 failed before D145
+	for _, flt := range []string{"", "udp"} {
+		t.Run("filter "+flt, func(t *testing.T) {
+			h := newHarness(t, DarkPalette, "../../testdata/net-small.pcapng", image.Pt(700, 420), 0.5)
+			if flt != "" {
+				f, err := engine.ParseFilter(flt)
+				if err != nil {
+					t.Fatal(err)
+				}
+				h.v.setFilter(f)
+				h.waitFilter()
+				h.frame()
+			}
+			g := &h.v.graph
+			var targets []netip.Prefix
+			for i, n := range g.cut.nodes {
+				if len(n.members) > 1 && g.cut.tree[i] >= 0 && g.visible(int32(i)) {
+					targets = append(targets, n.prefix)
+				}
+			}
+			if len(targets) < 5 {
+				t.Fatalf("only %d folded at the fitted view", len(targets))
+			}
+			var shut []string
+			for _, pfx := range targets {
+				h.run("Fit to view (Graph)")
+				for i := 0; i < 300 && (g.scale/g.fitScale > 1.001 || g.scale/g.fitScale < 0.999); i++ {
+					h.frame()
+				}
+				for k := 0; ; k++ {
+					n := slices.Index(g.cut.tree, g.treeAt[pfx])
+					if n < 0 {
+						break // open
+					}
+					if k == 25 {
+						shut = append(shut, g.cut.name[n])
+						break
+					}
+					h.scroll(toWindow(t, h, g.scr[n]), 1)
+					checkFolding(t, g)
+				}
+			}
+			if len(shut) > 0 {
+				t.Fatalf("%d of %d folded subnets never opened in 25 notches: %v", len(shut), len(targets), shut)
+			}
+		})
+	}
+}
+
+// An opened subnet's parts off screen fold into one node for its rest (D145): it holds exactly
+// those parts, sits off screen where its busiest is, is named "prefix · n more", says so when
+// hovered, selects its endpoints when clicked, and a pan to it brings its parts back.
+func TestGraphRest(t *testing.T) {
+	defer func(n int) { drawnMost = n }(drawnMost)
+	drawnMost = 50
+	h := newHarness(t, DarkPalette, "../../testdata/net-small.pcapng", image.Pt(1000, 640), 0.5)
+	g := &h.v.graph
+	onScreen := func(p f32.Point) bool {
+		return p.X >= 0 && p.Y >= 0 && p.X <= float32(g.size.X) && p.Y <= float32(g.size.Y)
+	}
+	mid := toWindow(t, h, layout.FPt(g.size).Mul(0.5))
+	rest := int32(-1)
+	for notch := 0; notch < 12 && rest < 0; notch++ {
+		h.scroll(mid, 1)
+		checkFolding(t, g)
+		for i := range int32(len(g.cut.nodes)) {
+			if g.cut.restOf[i] >= 0 && !g.cut.cramped[i] {
+				rest = i
+				break
+			}
+		}
+	}
+	if rest < 0 {
+		t.Fatal("zooming in left no subnet with parts off screen")
+	}
+	c := g.cut
+	sub, n := g.order.tree[c.restOf[rest]], c.nodes[rest]
+	if want := fmt.Sprintf("%s · %d more", sub.prefix, len(n.members)); c.name[rest] != want {
+		t.Fatalf("the rest is named %q, want %q", c.name[rest], want)
+	}
+	if onScreen(g.scr[rest]) {
+		t.Fatalf("%s is drawn on screen at %v", c.name[rest], g.scr[rest])
+	}
+	held := 0
+	for _, k := range sub.kids { // each part: drawn on its own, open, or in the rest, whole
+		in := c.of[g.order.tree[k].members[0]] == rest
+		for _, m := range g.order.tree[k].members {
+			if (c.of[m] == rest) != in {
+				t.Fatalf("part %s is split between the rest and other nodes", g.order.tree[k].prefix)
+			}
+		}
+		if in {
+			held += len(g.order.tree[k].members)
+		}
+	}
+	if held != len(n.members) {
+		t.Fatalf("the rest holds %d endpoints, its parts %d", len(n.members), held)
+	}
+
+	g.hovering, g.hover = true, g.scr[rest]
+	tip := g.hovered(h.gtx(), h.v.th)
+	g.hovering = false
+	if len(tip) < 2 || tip[0] != c.name[rest] || !strings.Contains(tip[1], "off screen") {
+		t.Fatalf("the rest's tooltip %q", tip)
+	}
+	g.click(g.scr[rest], 0)
+	if h.v.sel.kind != selEndpoints || h.v.sel.count() != len(n.members) {
+		t.Fatalf("a click on the rest selected %d, want its %d endpoints", h.v.sel.count(), len(n.members))
+	}
+
+	// Pan the busiest part in the rest to the middle: it is drawn on its own.
+	busiest := g.order.tree[c.restAt[rest]]
+	h.drag(mid, mid.Add(mid.Sub(toWindow(t, h, g.scr[rest]))), true) // a press off the pane misses it
+	if m := g.cut.of[busiest.members[0]]; g.cut.restOf[m] >= 0 {
+		t.Fatalf("panned to it, %s is still in %s", busiest.prefix, g.cut.name[m])
 	}
 }

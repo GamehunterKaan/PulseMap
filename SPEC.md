@@ -393,9 +393,13 @@ dir       = "src" | "dst"
     window settles). At most 500 nodes are drawn (N, D44, spike S13: the GPU's ceiling), and the
     pane has room for one per 64 × 64 dp on screen (D77, D81). At the fitted view the busiest
     open first; once the user zooms or pans, the folding follows the view (D143): subnets with no
-    endpoint on screen fold, then the busiest with an endpoint on screen open while the nodes on
-    screen fit the room and at most 500 are drawn; zooming out folds the quietest on screen until
-    they fit. Folds stay nested: zooming in never folds a node in view; a pan folds and unfolds
+    endpoint on screen fold, then the busiest drawn on screen open while the nodes on screen fit
+    the room and at most 500 are drawn; zooming out folds the quietest on screen until they fit.
+    An opened subnet draws only its parts on screen (D145); those off screen are one node for its
+    rest, "10.1.4.0/24 · 30 more", drawn off screen where its busiest part is, as a muted ring
+    with an ellipsis. Hovered, it says how many endpoints of the subnet are off screen; a click
+    selects them; panning brings each part back as it comes on screen. A rest of one part is that
+    part, and a rest of every part is the subnet itself, in its place. Folds stay nested: zooming in never folds a node in view; a pan folds and unfolds
     nodes at the view's edges. "Fit to view" goes back to the fitted folding. A note in the top left says "No
     packets match …" when the filter matches none.
   - The folding for 500 nodes is the one laid out. A coarser folding draws each node at the
