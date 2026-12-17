@@ -2,12 +2,15 @@ package ui
 
 import (
 	"image"
+	"math"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"gioui.org/f32"
 	"gioui.org/io/key"
 
 	"github.com/GamehunterKaan/PulseMap/internal/detect"
@@ -347,4 +350,86 @@ func TestFindingsNotKept(t *testing.T) {
 	if !p.cached() || strings.Contains(p.footNote(st), said) {
 		t.Fatalf("kept: cached %v, footer %q", p.cached(), p.footNote(st))
 	}
+}
+
+// Filtering to a two-endpoint finding and clearing the filter fit the Graph to its endpoints again,
+// even once the user has zoomed or panned (#41). With PULSEMAP_CHECK_CAPTURE it runs on that
+// capture too; PULSEMAP_CHECK_PNG takes a picture of each state.
+func TestFilterRefitsGraph(t *testing.T) {
+	captures := []string{caseFile(t, "scan")}
+	if c := os.Getenv("PULSEMAP_CHECK_CAPTURE"); c != "" {
+		captures = append(captures, c)
+	}
+	for _, capture := range captures {
+		h, p := detected(t, capture)
+		g := &h.v.graph
+		pics := walkPictures(t, h, capture)
+		now := time.Date(2026, 1, 1, 0, 0, 1, 0, time.UTC) // after the harness's frames: easing needs time to pass
+		frames := func(n int) {
+			for range n {
+				now = now.Add(16 * time.Millisecond)
+				h.frameAt(now)
+			}
+		}
+		// settle draws frames until the view has fitted and every drawn endpoint lies in the pane.
+		settle := func(state string, want func(drawn int) bool) int {
+			t.Helper()
+			for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(time.Millisecond) {
+				frames(1)
+				drawn, out := graphInPane(g)
+				if out == 0 && want(drawn) && !g.manual && math.Abs(float64(g.scale/g.fitScale-1)) < 0.01 {
+					pics("refit-" + state)
+					return drawn
+				}
+				if time.Now().After(deadline) {
+					t.Fatalf("%s, %s: %d of %d drawn endpoints outside the pane (scale %.1f, fitted %.1f)",
+						filepath.Base(capture), state, out, drawn, g.scale, g.fitScale)
+				}
+			}
+		}
+		zoomAway := func() {
+			t.Helper()
+			g.zoomAt(f32.Pt(20, 20), 3)
+			g.pan(0.4, 0.3)
+			frames(5)
+			if _, out := graphInPane(g); out == 0 {
+				t.Fatal("zoomed and panned, yet every endpoint is in the pane: the check would prove nothing")
+			}
+		}
+
+		pickKind(t, h, p, func(f *engine.Finding) bool { // first: its frame is dated before these
+			return len(f.Subject.Conversations) == 1 && findingFilter(h.v.capture, f, nil) != ""
+		})
+		settle("start", func(n int) bool { return n > 2 })
+		zoomAway()
+		for i := range h.v.commands { // not h.run: its frame is dated before these
+			if h.v.commands[i].title == "Filter to this finding" {
+				h.v.commands[i].run()
+			}
+		}
+		for deadline := time.Now().Add(10 * time.Second); h.v.filter == nil || !h.v.fview.Progress().Done; time.Sleep(time.Millisecond) {
+			if time.Now().After(deadline) {
+				t.Fatal("the filter never applied")
+			}
+			frames(1)
+		}
+		settle("filtered", func(n int) bool { return n == 2 })
+		zoomAway()
+		h.v.clearFilter()
+		settle("cleared", func(n int) bool { return n > 2 })
+	}
+}
+
+// graphInPane counts the Graph's drawn nodes, and those of them outside its pane.
+func graphInPane(g *Graph) (drawn, out int) {
+	for i := range g.scr {
+		if !g.visible(int32(i)) {
+			continue
+		}
+		drawn++
+		if p := g.scr[i]; p.X < 0 || p.Y < 0 || p.X > float32(g.size.X) || p.Y > float32(g.size.Y) {
+			out++
+		}
+	}
+	return drawn, out
 }

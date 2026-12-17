@@ -659,7 +659,7 @@ dir       = "src" | "dst"
     positions ease towards them, so merging or repacked groups move. The packing follows the
     pane's shape when it changes by more than 10 %.
   - The view fits the nodes drawn at the fitted view, easing, until the user drags to pan or turns the wheel to
-    zoom about the pointer; "Fit to view" fits again.
+    zoom about the pointer; "Fit to view" fits again, and so does a filter set or cleared (#41).
   - Hovering an endpoint rings it and shows its address with packets and bytes over the capture;
     hovering a folded node shows its packets and bytes with the rest of the capture and within
     it; hovering an edge shows "A ↔ B" with its totals and, when it sums more than one, the

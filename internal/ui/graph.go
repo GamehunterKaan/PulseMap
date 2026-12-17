@@ -301,6 +301,9 @@ func (g *Graph) refresh(v *engine.View, win engine.Window, now time.Time) (settl
 }
 
 func (g *Graph) apply(d *graphData) {
+	if g.graphData != nil && g.graphData.view != d.view {
+		g.manual = false // a filter set or cleared: the view fits the endpoints it now draws (#41)
+	}
 	g.graphData = d
 	if g.still != nil {
 		g.still.apply(d.layout)
