@@ -25,7 +25,8 @@ func TestRecordScan(t *testing.T) {
 	ep := b.flow(engine.ProtoTCP, "10.99.9.1", 51000, "10.0.0.32", 80, 0, 1, 1)
 	b.pkts(ep, 0, end, 10)
 	b.pkts(ep, 50*s, 3*s, 3000) // spike.conversation, its endpoints' spikes folded into it (D208(3)); also spike.capture
-	for i := range 10 { // spike.endpoint: 10.99.9.2 to 10 peers at once, 150 packets each (no conversation spike)
+	// spike.endpoint: 10.99.9.2 to 10 peers at once, 150 packets each (no conversation spike)
+	for i := range 10 {
 		f := b.flow(engine.ProtoTCP, "10.99.9.2", 52000+uint16(i), fmt.Sprintf("10.0.2.%d", i+1), 80, 0, 1, 1)
 		b.pkts(f, 0, end, 1)
 		b.pkts(f, 100*s, s, 150)
