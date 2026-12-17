@@ -129,6 +129,7 @@ type View struct {
 	barH         int         // the bar's height in the last frame: the dock starts below it
 	wasTyping    bool        // a text field had the caret in the last frame
 	menuKey      atomic.Bool // the Menu key was pressed (app_windows.go)
+	keyDown      atomic.Bool // a key was pressed since the last frame (app_windows.go; D147(6))
 	toClipboard  *string     // text a menu entry copied, written on the next frame
 	pasteToField bool        // a menu's Paste, carried out on the next frame
 
@@ -355,24 +356,28 @@ func (v *View) setLanesScale(s string) {
 func (v *View) Frame(gtx layout.Context) layout.Dimensions {
 	v.receive()
 	v.receiveExport()
+	// Where the last secondary press was, in the window: a menu opens there.
+	pressed := v.keyDown.Swap(false) // a key press, seen by the window (app_windows.go)
+	for {
+		ev, ok := gtx.Event(pointer.Filter{Target: &v.pointer, Kinds: pointer.Press})
+		if !ok {
+			break
+		}
+		pressed = true
+		if e, ok := ev.(pointer.Event); ok && e.Buttons.Contain(pointer.ButtonSecondary) {
+			v.pressAt = e.Position.Round()
+		}
+	}
+	// A notice stays at least noticeFor and until the next key press or click after that
+	// (D147(6)), so one that came while the user was away is still there when they return.
 	if n := &v.notice; n.text != "" {
 		if n.until.IsZero() {
 			n.until = gtx.Now.Add(noticeFor)
 		}
 		if gtx.Now.Before(n.until) {
 			gtx.Execute(op.InvalidateCmd{At: n.until})
-		} else {
+		} else if pressed {
 			*n = notice{}
-		}
-	}
-	// Where the last secondary press was, in the window: a menu opens there.
-	for {
-		ev, ok := gtx.Event(pointer.Filter{Target: &v.pointer, Kinds: pointer.Press})
-		if !ok {
-			break
-		}
-		if e, ok := ev.(pointer.Event); ok && e.Buttons.Contain(pointer.ButtonSecondary) {
-			v.pressAt = e.Position.Round()
 		}
 	}
 	v.wasTyping = v.typing(gtx)

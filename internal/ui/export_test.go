@@ -7,11 +7,15 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"gioui.org/f32"
+	"gioui.org/io/pointer"
 
 	"github.com/GamehunterKaan/PulseMap/internal/engine"
 	"github.com/gopacket/gopacket"
@@ -508,5 +512,46 @@ func TestExportStopsOffTheFrame(t *testing.T) {
 	}
 	if len(h.v.capture.Endpoints()) == 0 {
 		t.Error("the capture closed under a running export")
+	}
+}
+
+// D147(6): the bar's notice stays at least eight seconds and until the next key press or click
+// after them; input during the eight seconds doesn't end it.
+func TestNoticeStaysUntilInput(t *testing.T) {
+	h := newHarness(t, DarkPalette, "../../testdata/small.pcap", image.Pt(1000, 640), 0.5)
+	t0 := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	click := func(at time.Time) {
+		h.r.Queue(pointer.Event{Kind: pointer.Press, Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Position: f32.Pt(500, 400)})
+		h.frameAt(at)
+		h.r.Queue(pointer.Event{Kind: pointer.Release, Source: pointer.Mouse, Position: f32.Pt(500, 400)})
+		h.frameAt(at)
+	}
+	h.v.notify(secrets("Exported 3 packets to out.pcapng", true))
+	h.frameAt(t0)
+	click(t0.Add(2 * time.Second))
+	h.frameAt(t0.Add(time.Minute))
+	if h.v.notice.text == "" {
+		t.Fatal("gone after a minute with no input since its eight seconds: a click during them ended it")
+	}
+	click(t0.Add(time.Minute + time.Second))
+	if h.v.notice.text != "" {
+		t.Fatal("a click after eight seconds left it")
+	}
+
+	h.v.notify("Export cancelled", roleMuted)
+	h.frameAt(t0)
+	h.v.keyDown.Store(true) // what a key press does through the window (app_windows.go)
+	h.frameAt(t0.Add(9 * time.Second))
+	if h.v.notice.text != "" {
+		t.Fatal("a key press after eight seconds left it")
+	}
+}
+
+// D147(8): Wireshark starts in its own folder, not PulseMap's working folder.
+func TestWiresharkCmd(t *testing.T) {
+	exe := filepath.Join(t.TempDir(), "Wireshark", "Wireshark.exe")
+	cmd := wiresharkCmd(exe, `C:\x\a b.pcapng`)
+	if cmd.Dir != filepath.Dir(exe) || !slices.Equal(cmd.Args, []string{exe, `C:\x\a b.pcapng`}) {
+		t.Fatalf("dir %q args %q", cmd.Dir, cmd.Args)
 	}
 }

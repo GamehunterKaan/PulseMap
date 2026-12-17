@@ -73,7 +73,7 @@ func defaultExportHooks() exportHooks {
 		pickSave:      pickSave,
 		findWireshark: findWireshark,
 		startWireshark: func(exe, file string) (func() error, error) {
-			cmd := exec.Command(exe, file) // an argument list, unelevated (D122(5))
+			cmd := wiresharkCmd(exe, file)
 			if err := cmd.Start(); err != nil {
 				return nil, err
 			}
@@ -81,6 +81,14 @@ func defaultExportHooks() exportHooks {
 		},
 		handoffDir: handoffDir(),
 	}
+}
+
+// wiresharkCmd starts Wireshark with an argument list, unelevated (D122(5)), in its own folder
+// rather than PulseMap's working folder (D147(8)).
+func wiresharkCmd(exe, file string) *exec.Cmd {
+	cmd := exec.Command(exe, file)
+	cmd.Dir = filepath.Dir(exe)
+	return cmd
 }
 
 // handoffDir is %LOCALAPPDATA%\PulseMap\handoff (D122(4)); "" if LOCALAPPDATA isn't an absolute path, so a

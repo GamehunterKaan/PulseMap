@@ -14,7 +14,7 @@ func (v *View) platformEvent(e event.Event) {
 	if e, ok := e.(app.Win32ViewEvent); ok {
 		v.owner, v.titleBar = e.HWND, 0 // a new window handle needs its title bar set again
 		if e.HWND != 0 {
-			watchMenuKey(e.HWND, v)
+			watchMenuKey(e.HWND, v) // and key presses, for the bar's notice (D147(6))
 		}
 	}
 }
@@ -37,6 +37,8 @@ var (
 const (
 	gwlpWndProc    = ^uintptr(3) // GWLP_WNDPROC, −4
 	wmContextMenu  = 0x007B
+	wmKeyDown      = 0x0100
+	wmSysKeyDown   = 0x0104
 	keyboardLParam = 0xFFFFFFFF // MAKELPARAM(−1, −1)
 )
 
@@ -61,6 +63,10 @@ func menuKeyWndProc(hwnd, msg, wParam, lParam uintptr) uintptr {
 		v.menuKey.Store(true)
 		v.redraw()
 		return 0
+	}
+	if (msg == wmKeyDown || msg == wmSysKeyDown) && v != nil {
+		v.keyDown.Store(true) // Gio routes keys to their handlers; the notice only needs to know one came
+		v.redraw()
 	}
 	r, _, _ := procCallWindowProc.Call(prev, hwnd, msg, wParam, lParam)
 	return r

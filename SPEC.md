@@ -367,7 +367,7 @@ dir       = "src" | "dst"
   extension, letters, digits, space, `.`, `_` and `-` kept, anything else `_`, at most 80
   characters; the extension is the format read (`.pcap` or `.pcapng`), whatever the name says; if it isn't found the bar says where it looked, and nothing
   is written. Both wait for indexing to finish, run one at a time off the frame with "Exporting
-  n%" in the bar and "Cancel export", and say the result in the bar for at least eight seconds and until the next key press or click (D147(6); "Exported n
+  n%" in the bar and "Cancel export", and say the result in the bar for at least eight seconds and until the next key press or click after them, input during them not counting (D147(6); "Exported n
   packets to x", "includes decryption secrets" in the warning colour when the file has them;
   "Wireshark wasn't found in App Paths, %ProgramFiles%\Wireshark or PATH"). An export writes what
   was shown when it started: a filter or selection changed meanwhile doesn't change it, and the
