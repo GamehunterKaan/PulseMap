@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"context"
 	"fmt"
 	"net/netip"
 	"strconv"
@@ -568,4 +569,58 @@ func (s *filterPass) step(x *index) stepResult {
 		return stepDone
 	}
 	return stepIdle
+}
+
+// FlowDirBits is two bits per flow, one per direction: bit 2·id for the packets sent by the
+// flow's A, 2·id+1 for those sent by its B.
+type FlowDirBits []uint64
+
+// Has reports whether id's bit for the direction is set.
+func (b FlowDirBits) Has(id FlowID, fromB bool) bool {
+	i := uint64(id)<<1 | b2u(fromB)
+	return i>>6 < uint64(len(b)) && b[i>>6]&(1<<(i&63)) != 0
+}
+
+func b2u(v bool) uint64 {
+	if v {
+		return 1
+	}
+	return 0
+}
+
+// MatchFlows evaluates each filter on every flow, each direction, in one pass over the flow
+// table off the caller's lock (D196 D4, C3): watch rules. Returns ErrIndexing before indexing
+// has ended, ErrClosed once the capture is closed, and ctx's error once it is done.
+func (c *Capture) MatchFlows(ctx context.Context, fs []*Filter) ([]FlowDirBits, error) {
+	x := c.x
+	x.mu.RLock()
+	closed, finished := x.closed.Load(), x.finished
+	flows, eps := x.flows[:len(x.flows):len(x.flows)], x.endpoints[:len(x.endpoints):len(x.endpoints)]
+	x.mu.RUnlock()
+	switch {
+	case closed:
+		return nil, ErrClosed
+	case !finished:
+		return nil, ErrIndexing
+	}
+	out := make([]FlowDirBits, len(fs))
+	for i := range out {
+		out[i] = make(FlowDirBits, (2*len(flows)+63)/64)
+	}
+	for id, fl := range flows {
+		if id%flowStep == 0 && ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		k := packetKey{src: eps[fl.A].Addr, dst: eps[fl.B].Addr, sport: fl.APort, dport: fl.BPort, ipProto: fl.IPProto}
+		r := packetKey{src: k.dst, dst: k.src, sport: k.dport, dport: k.sport, ipProto: k.ipProto}
+		for i, f := range fs {
+			if f.matchKey(&k) {
+				out[i][id>>5] |= 1 << (uint(id)&31<<1)
+			}
+			if f.matchKey(&r) {
+				out[i][id>>5] |= 1 << (uint(id)&31<<1 | 1)
+			}
+		}
+	}
+	return out, ctx.Err()
 }
