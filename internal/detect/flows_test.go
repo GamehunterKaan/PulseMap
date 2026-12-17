@@ -55,10 +55,11 @@ func TestFlowTableDetectors(t *testing.T) {
 	b.flow(engine.ProtoTCP, "127.0.0.1", 44000, "10.0.0.36", 80, 70*s, 3, 0) // header.odd-address
 	b.flow(engine.ProtoUDP, "224.0.0.5", 44000, "10.0.0.37", 80, 70*s, 3, 0)
 	b.flow(engine.ProtoUDP, "10.0.1.14", 44000, "10.0.1.14", 80, 70*s, 3, 0)
-	b.flow(engine.ProtoUDP, "0.0.0.0", 68, "255.255.255.255", 67, 70*s, 1, 0)            // near miss: DHCP discover
-	b.ipProto(b.flow(engine.ProtoUDP, "10.0.1.15", 0, "198.18.2.7", 0, 80*s, 10, 10), 4) // header.ip-proto: IP in IP
-	b.ipProto(b.flow(engine.ProtoUDP, "10.0.1.16", 0, "224.0.0.22", 0, 80*s, 2, 0), 2)   // near miss: IGMP
-	b.times(ll, 1*s, b.in.span.End-s)                                                    // the whole capture, whatever the background's length
+	b.flow(engine.ProtoUDP, "0.0.0.0", 68, "255.255.255.255", 67, 70*s, 1, 0)             // near miss: DHCP discover
+	b.ipProto(b.flow(engine.ProtoUDP, "10.0.1.15", 0, "198.18.2.7", 0, 80*s, 10, 10), 4)  // header.ip-proto: IP in IP
+	b.ipProto(b.flow(engine.ProtoUDP, "10.0.1.16", 0, "224.0.0.22", 0, 80*s, 2, 0), 2)    // near miss: IGMP
+	b.ipProto(b.flow(engine.ProtoUDP, "10.0.1.17", 0, "198.18.2.8", 0, 80*s, 10, 10), 47) // near miss: GRE (D184(2))
+	b.times(ll, 1*s, b.in.span.End-s)                                                     // the whole capture, whatever the background's length
 	in := b.done()
 	fs := detectAll(t, in)
 
@@ -72,7 +73,7 @@ func TestFlowTableDetectors(t *testing.T) {
 	check(t, in, fs, "pattern.asymmetric", map[string]bool{"10.0.1.13": true, "10.0.1.130": false})
 	check(t, in, fs, "header.odd-address", map[string]bool{"127.0.0.1": true, "224.0.0.5": true, "10.0.1.14": true,
 		"0.0.0.0": false, "255.255.255.255": false})
-	check(t, in, fs, "header.ip-proto", map[string]bool{"10.0.1.15": true, "10.0.1.16": false})
+	check(t, in, fs, "header.ip-proto", map[string]bool{"10.0.1.15": true, "10.0.1.16": false, "10.0.1.17": false})
 	if n := len(ofKind(in, fs, "pattern.dhcp-servers")) + len(ofKind(in, fs, "context.one-way")) + len(ofKind(in, fs, "context.table-full")); n != 0 {
 		t.Errorf("%d capture-wide findings on a capture that has none", n)
 	}
