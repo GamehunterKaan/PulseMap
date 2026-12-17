@@ -4,6 +4,10 @@
 //
 //	pmgen -o testdata/small.pcapng -n 500 -manifest
 //	pmgen -o medium.pcapng -network -hosts 480 -n 100000 -rate 1000 -manifest
+//	pmgen -o scan.pcapng -family scan -manifest
+//
+// -family writes a detection case capture instead (package cases): a clean background with
+// injected actors, and with -manifest the findings it must and must not produce.
 package main
 
 import (
@@ -16,6 +20,8 @@ import (
 
 	"github.com/gopacket/gopacket/layers"
 	"github.com/gopacket/gopacket/pcapgo"
+
+	"github.com/GamehunterKaan/PulseMap/cmd/pmgen/cases"
 )
 
 func main() {
@@ -32,7 +38,15 @@ func main() {
 	flag.BoolVar(&o.Network, "network", false, "network-shaped traffic: -hosts clients and servers in subnets, scans, noise; not with -flows")
 	flag.IntVar(&o.Snap, "snap", 0, "if > 0, capture each frame to at most this many bytes (its wire length is kept)")
 	writeManifest := flag.Bool("manifest", false, "also write <output>.json with the expected counts")
+	family := flag.String("family", "", "write a detection case capture of this family: "+strings.Join(cases.Families(), ", "))
 	flag.Parse()
+	if *family != "" {
+		if err := writeCase(*out, *family, o.Seed, *writeManifest); err != nil {
+			fmt.Fprintln(os.Stderr, "pmgen:", err)
+			os.Exit(1)
+		}
+		return
+	}
 	if *out == "" || o.Packets < 0 || o.Hosts < 2 || o.Rate <= 0 || o.Flows < 0 || (o.Network && (o.Hosts < 8 || o.Flows > 0)) {
 		flag.Usage()
 		os.Exit(2)
@@ -83,4 +97,52 @@ func write(path string, o options) (manifest, error) {
 		return m, err
 	}
 	return m, f.Close()
+}
+
+// writeCase writes a family's case capture to path and, if asked, its manifest to path.json.
+func writeCase(path, family string, seed uint64, manifest bool) error {
+	if path == "" {
+		return fmt.Errorf("-o is required")
+	}
+	c, err := cases.Generate(family, seed)
+	if err != nil {
+		return err
+	}
+	f, err := os.Create(path)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	bw := bufio.NewWriterSize(f, 1<<20)
+	if strings.HasSuffix(path, ".pcapng") {
+		w, err := pcapgo.NewNgWriter(bw, layers.LinkTypeEthernet)
+		if err != nil {
+			return err
+		}
+		if err := c.Write(w); err != nil {
+			return err
+		}
+		if err := w.Flush(); err != nil {
+			return err
+		}
+	} else {
+		w := pcapgo.NewWriterNanos(bw)
+		if err := w.WriteFileHeader(65535, layers.LinkTypeEthernet); err != nil {
+			return err
+		}
+		if err := c.Write(w); err != nil {
+			return err
+		}
+	}
+	if err := bw.Flush(); err != nil {
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	if !manifest {
+		return nil
+	}
+	b, _ := json.MarshalIndent(c, "", "  ")
+	return os.WriteFile(path+".json", append(b, '\n'), 0o644)
 }
