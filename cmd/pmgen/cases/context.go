@@ -12,12 +12,16 @@ import (
 func gapFamily(b *builder) {
 	b.background(7*time.Minute, 60, 2)
 	s := time.Second
+	b.want(Expect{Kind: "context.gap"})
 	b.post = func(p []Packet) []Packet {
-		return slices.DeleteFunc(p, func(x Packet) bool {
+		p = slices.DeleteFunc(p, func(x Packet) bool {
 			return (x.At >= 200*s && x.At < 290*s) || (x.At >= 330*s && x.At < 350*s)
 		})
+		// The silence runs from the last packet before it to the first after.
+		i, _ := slices.BinarySearchFunc(p, 200*s, func(x Packet, t time.Duration) int { return int(min(max(x.At-t, -1), 1)) })
+		b.c.Findings[0].From, b.c.Findings[0].To = dur(p[i-1].At), dur(p[i].At)
+		return p
 	}
-	b.want(Expect{Kind: "context.gap", From: dur(200 * s), To: dur(290 * s)})
 	b.wantNot(Expect{Kind: "context.gap", From: dur(330 * s), To: dur(350 * s), Why: "a 20 s silence, under 60"})
 }
 

@@ -47,7 +47,6 @@ func spikeFamily(b *builder) {
 	wave(100*s, 4000, 20)
 	b.want(Expect{Kind: "spike.capture", From: dur(100 * s), To: dur(102 * s)})
 	b.want(Expect{Kind: "spike.protocol", Proto: "tcp", From: dur(100 * s), To: dur(102 * s), Cross: true})
-	b.want(Expect{Kind: "spike.protocol", Proto: "udp", From: dur(100 * s), To: dur(102 * s), Cross: true})
 	wave(200*s, 1200, 21)
 	b.wantNot(Expect{Kind: "spike.capture", From: dur(200 * s), To: dur(202 * s), Why: "about 5 × the median second"})
 
@@ -58,7 +57,9 @@ func spikeFamily(b *builder) {
 		b.icmp(at, pinger, dnsServer, echo(false, false), 0, 56)
 	}
 	b.steady(host4(22, 0, 1), host4(22, 0, 2), 120*s, 2*s, 300, 7100)
-	b.want(Expect{Kind: "spike.protocol", Proto: "udp", From: dur(120 * s), To: dur(122 * s)})
+	// UDP's peaks are one finding: the capture spike's at 100 s, this one, the broadcast storm's
+	// and the capture near miss's at 200 s.
+	b.want(Expect{Kind: "spike.protocol", Proto: "udp", From: dur(100 * s), To: dur(202 * s)})
 	for i := range 40 {
 		b.icmp(220*s+time.Duration(i)*50*time.Millisecond, host4(22, 0, 3), dnsServer, echo(false, false), 0, 56)
 	}
@@ -100,7 +101,6 @@ func spikeFamily(b *builder) {
 	bcast, mdns := netip.MustParseAddr("255.255.255.255"), netip.MustParseAddr("224.0.0.251")
 	b.steady(host4(99, 9, 5), bcast, 180*s, 3*s, 1000, 7700)
 	b.want(Expect{Kind: "spike.broadcast", Subject: eps(bcast), From: dur(180 * s), To: dur(183 * s)})
-	b.want(Expect{Kind: "spike.protocol", Proto: "udp", From: dur(180 * s), To: dur(183 * s), Cross: true})
 	b.steady(client(31), mdns, 0, length, 3, 5353)
 	b.wantNot(Expect{Kind: "spike.broadcast", Subject: eps(mdns), Why: "steady at 3 a second"})
 }

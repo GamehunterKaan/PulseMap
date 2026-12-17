@@ -47,14 +47,15 @@ func connFamily(b *builder) {
 			b.session(r, t0+time.Duration(i)*4*s/1200, c, dst, uint16(50000+i%1000), 443, 200, 800)
 		}
 		b.wantNot(Expect{Kind: "conn.syn-flood", Subject: eps(dst), Why: "300 new connections a second for 4 s, every handshake completed"})
-		b.want(Expect{Kind: "spike.capture", From: dur(t0), To: dur(t0 + 4*s), Cross: true})
-		b.want(Expect{Kind: "spike.protocol", Proto: "tcp", From: dur(t0), To: dur(t0 + 4*s), Cross: true})
+		// The flood and this load both spike the capture and TCP: one finding each, two spans.
+		b.want(Expect{Kind: "spike.capture", From: dur(60 * s), To: dur(t0 + 4*s), Cross: true})
+		b.want(Expect{Kind: "spike.protocol", Proto: "tcp", From: dur(60 * s), To: dur(t0 + 4*s), Cross: true})
 	}
 
 	// conn.half-open: 40 connections answered and left in 20 s; the near miss leaves 5 of 50.
 	{
-		r, dst := b.rand("conn.half-open"), host4(0, 0, 22)
-		halfOpen := func(src netip.Addr, t0 time.Duration, total, left int) {
+		r := b.rand("conn.half-open")
+		halfOpen := func(src, dst netip.Addr, t0 time.Duration, total, left int) {
 			for i := range total {
 				at := t0 + time.Duration(i)*20*s/time.Duration(total)
 				k := b.conn(r, src, dst, uint16(42000+i), 22)
@@ -66,10 +67,10 @@ func connFamily(b *builder) {
 				k.close(k.exchange(k.open(at), 300, 600))
 			}
 		}
-		halfOpen(host4(99, 6, 1), 90*s, 40, 40)
-		b.want(Expect{Kind: "conn.half-open", Subject: eps(dst), From: dur(90 * s), To: dur(110 * s)})
-		halfOpen(host4(99, 6, 2), 200*s, 50, 5)
-		b.wantNot(Expect{Kind: "conn.half-open", Subject: eps(host4(99, 6, 2)), Why: "5 half-open among 50 complete"})
+		halfOpen(host4(99, 6, 1), host4(0, 0, 22), 90*s, 40, 40)
+		b.want(Expect{Kind: "conn.half-open", Subject: eps(host4(0, 0, 22)), From: dur(90 * s), To: dur(110 * s)})
+		halfOpen(host4(99, 6, 2), host4(0, 0, 28), 200*s, 50, 5)
+		b.wantNot(Expect{Kind: "conn.half-open", Subject: eps(host4(0, 0, 28)), Why: "5 half-open among 50 complete"})
 	}
 
 	// conn.failed: a service that is down (30 clients, 3 SYNs each, all refused); the near miss

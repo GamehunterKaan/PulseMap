@@ -37,20 +37,27 @@ func headerFamily(b *builder) {
 	}
 	b.wantNot(Expect{Kind: "pattern.dhcp-servers", Subject: eps(host4(0, 0, 1)), Why: "one DHCP server"})
 
-	// header.ip-proto: GRE and protocol 253; IGMP is infrastructure.
+	// header.ip-proto: protocol 253 (experimental) both ways; IGMP is infrastructure and GRE a
+	// common tunnel (D184(2)).
 	{
 		c, peer := client(13), netip.MustParseAddr("198.18.2.7")
 		for i := range 10 {
 			at := 90*s + time.Duration(i)*s
-			b.raw(at, c, peer, 47, 100)
-			b.raw(at+10*ms, peer, c, 47, 100)
-			b.raw(at+20*ms, c, peer, 253, 40)
+			b.raw(at, c, peer, 253, 40)
+			b.raw(at+10*ms, peer, c, 253, 40)
 		}
 		b.want(Expect{Kind: "header.ip-proto", Subject: eps(c, peer), From: dur(90 * s), To: dur(100 * s)})
 		for i := range 10 {
 			b.raw(100*s+time.Duration(i)*5*s, client(14), netip.MustParseAddr("224.0.0.22"), 2, 8)
 		}
 		b.wantNot(Expect{Kind: "header.ip-proto", Subject: eps(client(14)), Why: "IGMP is infrastructure"})
+		gre := netip.MustParseAddr("198.18.2.8")
+		for i := range 10 {
+			at := 110*s + time.Duration(i)*s
+			b.raw(at, client(15), gre, 47, 100)
+			b.raw(at+10*ms, gre, client(15), 47, 100)
+		}
+		b.wantNot(Expect{Kind: "header.ip-proto", Subject: eps(client(15), gre), Why: "GRE is a common tunnel"})
 	}
 
 	// header.fragments: 200 later fragments of 24 B; the near miss fragments 30 datagrams of 8 KB.
@@ -70,7 +77,7 @@ func headerFamily(b *builder) {
 		b.wantNot(Expect{Kind: "header.fragments", Subject: eps(src), Why: "fragments of 1,480 B: not small"})
 	}
 
-	// header.ttl: a server's segments at TTL 64, RSTs that way at TTL 120; the near miss varies
+	// header.ttl: a server's segments at TTL 64, RSTs that way at TTL 245; the near miss varies
 	// between 63 and 64.
 	{
 		r := b.rand("header.ttl")
@@ -79,7 +86,7 @@ func headerFamily(b *builder) {
 		k.ttlS = 64
 		t := k.exchange(k.open(200*s), 300, 5000)
 		for range 3 {
-			k.ttlS = 120
+			k.ttlS = 245 // from 255, a router's: hosts start at 64 or 128 (D184(1))
 			k.seg(t, false, rst|ack, 0)
 			k.ttlS = 64
 			t = k.exchange(t+ms, 300, 3000)

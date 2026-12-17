@@ -69,16 +69,17 @@ type Capture struct {
 
 // families maps a family to its builder.
 var families = map[string]func(b *builder){
-	"scan":     scanFamily,
-	"conn":     connFamily,
-	"outlier":  outlierFamily,
-	"pattern":  patternFamily,
-	"header":   headerFamily,
-	"watch":    watchFamily,
-	"icmp-msg": icmpFamily,
-	"health":   healthFamily,
-	"spike":    spikeFamily,
-	"mac":      macFamily,
+	"scan":               scanFamily,
+	"conn":               connFamily,
+	"outlier":            outlierFamily,
+	"pattern":            patternFamily,
+	"pattern.long-lived": longLivedFamily,
+	"header":             headerFamily,
+	"watch":              watchFamily,
+	"icmp-msg":           icmpFamily,
+	"health":             healthFamily,
+	"spike":              spikeFamily,
+	"mac":                macFamily,
 
 	"context.gap":               gapFamily,
 	"context.one-way":           oneWayFamily,

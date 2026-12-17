@@ -272,7 +272,7 @@ func TestFamilyShapes(t *testing.T) {
 			t.Error("no later fragments")
 		}
 		ttl := flowsOf(cp, a("10.0.0.38"), a("10.0.1.18"))
-		if len(ttl) != 1 || ttl[0].out.TTLMin != 64 || ttl[0].out.RSTTTLMin != 120 || ttl[0].out.RSTs != 3 {
+		if len(ttl) != 1 || ttl[0].out.TTLMin != 64 || ttl[0].out.RSTTTLMin != 245 || ttl[0].out.RSTs != 3 {
 			t.Errorf("TTL: %+v", ttl)
 		}
 	})

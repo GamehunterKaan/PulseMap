@@ -1,6 +1,7 @@
 package cases
 
 import (
+	"math/rand/v2"
 	"net/netip"
 	"time"
 )
@@ -56,27 +57,19 @@ func patternFamily(b *builder) {
 		b.wantNot(Expect{Kind: "beacon.connection", Subject: eps(client(7), netip.MustParseAddr("203.0.113.51")), Why: "60 s ± 18 s: 30 % jitter"})
 	}
 
-	// pattern.long-lived: a packet every 5 s across the capture; the near miss lasts half of it.
+	// pattern.long-lived near misses: the whole capture, but under an hour (D184), and half of it.
 	{
 		r := b.rand("long-lived")
-		longLived := func(c netip.Addr, from, to time.Duration, port uint16) {
-			k := b.conn(r, c, host4(0, 0, 35), port, 22)
-			t := k.open(from)
-			for t+5*s < to {
-				t = k.exchange(t+5*s-k.rtt*2, 48, 48)
-			}
-		}
-		longLived(client(6), 0, length, 41100)
-		b.want(Expect{Kind: "pattern.long-lived", Subject: Subject{Endpoints: []string{client(6).String(), "10.0.0.35"}, Ports: []uint16{41100, 22}},
-			From: dur(0), To: dur(length)})
-		longLived(client(8), 3*time.Minute, 9*time.Minute, 41101)
+		b.longLived(r, client(6), 0, length, 41100)
+		b.wantNot(Expect{Kind: "pattern.long-lived", Subject: eps(client(6), host4(0, 0, 35)), Why: "the whole capture, but 12 minutes"})
+		b.longLived(r, client(8), 3*time.Minute, 9*time.Minute, 41101)
 		b.wantNot(Expect{Kind: "pattern.long-lived", Subject: eps(client(8), host4(0, 0, 35)), Why: "half the capture"})
 	}
 
 	// pattern.amplification: 2,500 NTP replies of 468 B from 50 sources, no requests (1.2 MB); the
 	// near miss is a client's own lookups.
 	{
-		r, victim := b.rand("amplification"), client(9)
+		r, victim := b.rand("amplification"), client(150) // outside the background: its span is the attack
 		for i := range 2500 {
 			b.udp(100*s+time.Duration(i)*24*ms, outside(256+i%50), victim, 123, 40000, 468-28)
 		}
@@ -93,7 +86,7 @@ func patternFamily(b *builder) {
 
 	// pattern.dns-volume: 5,000 queries of 250 B from one client; the near miss sends 300 of 60 B.
 	{
-		r, c := b.rand("dns-volume"), client(11)
+		r, c := b.rand("dns-volume"), client(151)
 		for i := range 5000 {
 			b.udp(60*s+time.Duration(i)*100*ms, c, dnsServer, uint16(42000+i%8000), 53, 250-28)
 		}
@@ -136,4 +129,30 @@ func patternFamily(b *builder) {
 		upload(client(14), netip.MustParseAddr("203.0.113.61"), 44001, 400*s, 3<<19, 1<<19)
 		b.wantNot(Expect{Kind: "pattern.asymmetric", Subject: eps(client(14), netip.MustParseAddr("203.0.113.61")), Why: "2 MB at 3 : 1"})
 	}
+}
+
+// longLived is an SSH flow to 10.0.0.35 with an exchange every 5 s from from to to.
+func (b *builder) longLived(r *rand.Rand, c netip.Addr, from, to time.Duration, port uint16) {
+	k := b.conn(r, c, host4(0, 0, 35), port, 22)
+	t := k.open(from)
+	for t+5*time.Second < to {
+		t = k.exchange(t+5*time.Second-k.rtt*2, 48, 48)
+	}
+}
+
+// longLivedFamily: an SSH flow across a capture of 62 minutes (D184: at least an hour and 90 %);
+// the near miss lasts 50 minutes of it.
+func longLivedFamily(b *builder) {
+	const length = 62 * time.Minute
+	b.background(length, 10, 1)
+	r := b.rand("long-lived")
+	b.longLived(r, client(6), 0, length, 41100)
+	b.want(Expect{Kind: "pattern.long-lived", Subject: Subject{Endpoints: []string{client(6).String(), "10.0.0.35"}, Ports: []uint16{41100, 22}},
+		From: dur(0)})
+	b.post = func(p []Packet) []Packet { // the flow ends the capture
+		b.c.Findings[0].To = dur(p[len(p)-1].At)
+		return p
+	}
+	b.longLived(r, client(8), 6*time.Minute, 56*time.Minute, 41101)
+	b.wantNot(Expect{Kind: "pattern.long-lived", Subject: eps(client(8), host4(0, 0, 35)), Why: "50 minutes: 81 % of the capture"})
 }
