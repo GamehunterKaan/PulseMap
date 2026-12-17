@@ -1357,3 +1357,10 @@ findings cost 5.9 ms a frame drawn every frame and 2.9–3.3 ms cached, against 
 with the window moving every frame, 4.5 ms against 3.5 ms. It measured the CPU side only, not
 the GPU's. *The price:* (3) fewer rows in a narrow window;
 (5) marks closer than a pixel merge.
+
+**D203. Rings and Timeline marks follow the Findings pane's choices (the product owner, 2026-12-17).**
+Round M3-C2. *Decision:* the Graph's rings and the Timeline's finding marks show only findings the
+Findings pane's Strength and Kinds choices let through, so hiding a noisy kind also clears its rings
+and marks (search and the two toggles narrow the list only). *The price:* a hidden kind's subject
+loses its ring until the kind is shown again.
+
