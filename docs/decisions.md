@@ -1546,10 +1546,12 @@ columns stay open.
 at 1,116 dp and the default Flows pane at 1280 px is about 960 px wide, so first seen and duration
 can't be reached today, and the three TCP-health columns (D148(2), D191(3)) would add about 240 dp.
 *Decision:* the table scrolls sideways (Shift+wheel, a horizontal scroll bar, the header moving
-with the cells); the health columns go right after B→A, so they show without scrolling at the
-default size. Narrowing A and B alone can't fit (they would be about 55 dp, an IPv4 address and
-port needs about 150), and choosing columns is left for later. *The price:* first seen and
-duration need a sideways scroll at the default size; one more scroll bar to draw and test.
+with the cells); the health columns go right after B→A, nearest the counts. (Corrected the same
+day, from track C's D171: B→A ends at 924 dp and the default pane shows about 950, so the health
+columns too need a sideways scroll at the default size; fitting them would take A and B down to
+about 73 dp each.) Narrowing A and B alone can't fit (they would be about 55 dp, an IPv4 address and
+port needs about 150), and choosing columns is left for later. *The price:* the health columns, first
+seen and duration need a sideways scroll at the default size; one more scroll bar to draw and test.
 
 **D171. The Flows health columns' cells (track C, the session, 2026-12-17).** D206 placed three
 TCP-health columns after B→A. *Decision:* (1) Their headers are the kinds' titles, "Resent or out
