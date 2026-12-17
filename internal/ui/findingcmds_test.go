@@ -1,0 +1,239 @@
+package ui
+
+import (
+	"image"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"gioui.org/io/key"
+
+	"github.com/GamehunterKaan/PulseMap/internal/engine"
+)
+
+// pickKind picks the first shown finding for which want holds, failing when none does.
+func pickKind(t *testing.T, h *harness, p *Findings, want func(f *engine.Finding) bool) *engine.Finding {
+	t.Helper()
+	for r := range p.shown {
+		if f := p.row(r).f; want(f) {
+			p.pick(r, true)
+			h.frame()
+			if p.s.selectedFinding() == nil {
+				t.Fatalf("%s picked but not the selected finding", p.row(r).title)
+			}
+			return p.s.selectedFinding()
+		}
+	}
+	t.Fatalf("no finding to pick among %d", len(p.shown))
+	return nil
+}
+
+// "Filter to this finding" (D191(8)): it puts `finding <kind> and (host … or host …)` in the filter field
+// and applies it, as if typed; the view then holds the finding's flows, and only flows of
+// findings of that kind, so others of that kind on those hosts show too. Not on a context
+// finding, which has no flows.
+func TestFilterToFinding(t *testing.T) {
+	h, p := detected(t, caseFile(t, "scan"))
+	f := pickKind(t, h, p, func(f *engine.Finding) bool {
+		return f.Kind.String() == "scan.port" && len(f.Subject.Conversations) > 0 && f.More == 0
+	})
+	want := findingFilter(h.v.capture, f)
+	if !strings.HasPrefix(want, "finding scan.port and (host ") || strings.Count(want, " or ") != 1 { // a conversation's two hosts
+		t.Fatalf("filter %q", want)
+	}
+	kind := f.Kind
+	mine := slices.Clone(f.Flows)
+	h.run("Filter to this finding")
+	h.waitFilter()
+	if h.v.filter == nil || h.v.filter.String() != want || h.v.filterBar.editor.Text() != want {
+		t.Fatalf("filter %v, field %q, want %q", h.v.filter, h.v.filterBar.editor.Text(), want)
+	}
+	ofKind := map[engine.FlowID]bool{}
+	list, _, _ := h.v.capture.Findings()
+	for _, g := range list {
+		if g.Kind == kind {
+			for _, id := range g.Flows {
+				ofKind[id] = true
+			}
+		}
+	}
+	shown := map[engine.FlowID]bool{}
+	for _, fa := range h.v.fview.FlowActivity(h.v.fview.Span()) {
+		shown[fa.Flow] = true
+		if !ofKind[fa.Flow] {
+			t.Fatalf("flow %d shown, in no %s finding", fa.Flow, kind)
+		}
+	}
+	for _, id := range mine {
+		if !shown[id] {
+			t.Fatalf("the finding's flow %d isn't shown (%d shown)", id, len(shown))
+		}
+	}
+
+	// A context finding offers no filter.
+	for r := range p.shown {
+		if g := p.row(r).f; g.Kind.Context() {
+			p.pick(r, true)
+			h.frame()
+			for i := range h.v.commands {
+				if h.v.commands[i].title == "Filter to this finding" && h.v.commands[i].available() {
+					t.Fatalf("%s offers a filter", p.row(r).title)
+				}
+			}
+			break
+		}
+	}
+}
+
+// findingFilter names one host plainly, several in brackets, and the kind alone past a
+// filter's 32 terms (D38), or for a finding with no subject.
+func TestFindingFilterHosts(t *testing.T) {
+	h, _ := detected(t, caseFile(t, "scan"))
+	c := h.v.capture
+	k := kindOf(t, "scan.sweep")
+	eps := func(n int) []engine.EndpointID {
+		var ids []engine.EndpointID
+		for i := range min(n, len(c.Endpoints())) {
+			ids = append(ids, engine.EndpointID(i))
+		}
+		return ids
+	}
+	f := &engine.Finding{Kind: k, Flows: []engine.FlowID{0}}
+	if got := findingFilter(c, f); got != "finding scan.sweep" {
+		t.Fatalf("no subject: %q", got)
+	}
+	f.Subject.Endpoints = eps(2)
+	got := findingFilter(c, f)
+	if !strings.HasPrefix(got, "finding scan.sweep and (host ") || strings.Count(got, " or ") != 1 {
+		t.Fatalf("two hosts: %q", got)
+	}
+	if _, err := engine.ParseFilter(got); err != nil {
+		t.Fatalf("%q: %v", got, err)
+	}
+	if len(c.Endpoints()) > findingFilterHosts {
+		f.Subject.Endpoints = eps(findingFilterHosts)
+		if _, err := engine.ParseFilter(findingFilter(c, f)); err != nil {
+			t.Fatalf("%d hosts: %v", findingFilterHosts, err)
+		}
+		f.Subject.Endpoints = eps(findingFilterHosts + 1)
+		if got := findingFilter(c, f); got != "finding scan.sweep" {
+			t.Fatalf("%d hosts: %q", findingFilterHosts+1, got)
+		}
+	}
+}
+
+// "Copy Wireshark filter" (D191(1)) copies a MAC finding's ARP frames as a Wireshark filter, and
+// is offered only for a finding that has them.
+func TestCopyWiresharkFilter(t *testing.T) {
+	if got := wiresharkFrames([]uint64{3, 5, 12}); got != "frame.number in {3 5 12}" {
+		t.Fatalf("%q", got)
+	}
+	h, p := detected(t, arpOnly(t))
+	f := pickKind(t, h, p, func(f *engine.Finding) bool { return len(f.Frames) > 0 })
+	h.run("Copy Wireshark filter")
+	var text string
+	for deadline := time.Now().Add(5 * time.Second); text == ""; {
+		if time.Now().After(deadline) {
+			t.Fatal("never reached the clipboard")
+		}
+		h.frame()
+		if _, b, ok := h.r.WriteClipboard(); ok {
+			text = string(b)
+		}
+	}
+	if text != wiresharkFrames(f.Frames) {
+		t.Fatalf("clipboard %q, want %q", text, wiresharkFrames(f.Frames))
+	}
+
+	h2, p2 := detected(t, caseFile(t, "scan"))
+	pickKind(t, h2, p2, func(f *engine.Finding) bool { return len(f.Frames) == 0 })
+	for i := range h2.v.commands {
+		if h2.v.commands[i].title == "Copy Wireshark filter" && h2.v.commands[i].available() {
+			t.Fatal("offered for a finding with no ARP frames")
+		}
+	}
+}
+
+// Export from a MAC finding with an IP endpoint writes its ARP frames besides the endpoint's
+// packets (D191(1)); with another selection it doesn't.
+func TestExportFindingFrames(t *testing.T) {
+	h, p := detected(t, caseFile(t, "mac"))
+	f := pickKind(t, h, p, func(f *engine.Finding) bool { return len(f.Frames) > 0 && len(f.Subject.Endpoints) > 0 })
+	dst := filepath.Join(t.TempDir(), "out.pcap")
+	h.v.hooks.pickSave = func(uintptr, string) (string, error) { return dst, nil }
+	ip := shownPackets(h)
+	h.run("Export selected packets…")
+	h.waitExport()
+	c, err := engine.Open(dst)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	c.Wait()
+	st := c.Stats()
+	if st.IP != ip || st.NonIP == 0 || st.NonIP > int64(len(f.Frames)) {
+		t.Fatalf("%d IP packets (%d shown) and %d others; the finding has %d ARP frames (bar %q)", st.IP, ip, st.NonIP, len(f.Frames), h.v.notice.text)
+	}
+}
+
+// While detection reruns, a `finding` filter in effect says "updating…" in the filter field
+// (D197(1)); text typed and not yet applied says so instead; another filter says nothing.
+func TestFilterUpdating(t *testing.T) {
+	h, _ := findingsHarness(t, DarkPalette, image.Pt(1280, 800))
+	v, f := h.v, &h.v.filterBar
+	apply := func(s string) {
+		f.setText(s)
+		v.applyFilter()
+		h.waitFilter()
+	}
+	apply("finding scan")
+	if got := f.hint(v, f.pending(v)); got != "" {
+		t.Fatalf("findings done: %q", got)
+	}
+	v.capture.ExpectFindings()
+	h.frame()
+	if got := f.hint(v, f.pending(v)); got != "updating…" {
+		t.Fatalf("a rerun: %q", got)
+	}
+	f.setText("finding scan and tcp")
+	if got := f.hint(v, f.pending(v)); got == "updating…" || got == "" {
+		t.Fatalf("typed, not applied: %q", got)
+	}
+	apply("tcp")
+	if got := f.hint(v, f.pending(v)); got != "" {
+		t.Fatalf("no finding term: %q", got)
+	}
+}
+
+// A finding's right-click menu holds the finding commands that apply: "Filter to this finding"
+// for one with flows, "Copy Wireshark filter" for one with ARP frames. One with no subject still
+// opens its menu, with Copy and the pane's commands but none of the window's selection commands.
+func TestFindingMenuCommands(t *testing.T) {
+	h, p := detected(t, caseFile(t, "scan"))
+	h.rightClick(findingAt(t, h, p, 0))
+	got := h.v.menu.titles()
+	if !slices.Contains(got, "Filter to this finding") || slices.Contains(got, "Copy Wireshark filter") || !slices.Contains(got, "Export selected packets…") {
+		t.Fatalf("%s: %q", p.row(0).title, got)
+	}
+	h.press(key.NameEscape, 0)
+
+	h, p = detected(t, arpOnly(t))
+	r := -1
+	for i := range p.shown {
+		if f := p.row(i).f; len(f.Frames) > 0 && len(f.Subject.Endpoints) == 0 {
+			r = i
+			break
+		}
+	}
+	if r < 0 {
+		t.Fatal("no MAC finding without a subject")
+	}
+	h.rightClick(findingAt(t, h, p, r))
+	got = h.v.menu.titles()
+	want := []string{"Copy Wireshark filter", "Copy"}
+	if !h.v.menu.open || !slices.Equal(got, want) {
+		t.Fatalf("%s: menu %v %q, want %q", p.row(r).title, h.v.menu.open, got, want)
+	}
+}

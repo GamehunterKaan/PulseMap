@@ -39,7 +39,9 @@ func init() {
 		p := &Findings{s: &v.shared, wake: v.redraw, focused: func() bool { return v.hasFocus(PaneFindings) }, rules: v.servedRules,
 			menu:     func(at image.Point, entries []menuEntry) { v.paneMenu(PaneFindings, at, entries) },
 			front:    func() { v.dock.Show(PaneFindings); v.focus = PaneFindings },
-			settings: func() { v.dock.Show(PaneSettings); v.focus = PaneSettings }}
+			settings: func() { v.dock.Show(PaneSettings); v.focus = PaneSettings },
+			// Through the filter field, as if typed and Enter pressed: its text and history agree.
+			filterTo: func(expr string) { v.filterBar.setText(expr); v.applyFilter() }}
 		p.reset()
 		return p
 	})
@@ -72,6 +74,7 @@ type Findings struct {
 	menu     func(at image.Point, entries []menuEntry) // opens a menu at a pane-local point
 	front    func()                                    // brings the pane to the front of its stack and focuses it
 	settings func()                                    // shows the detection settings pane
+	filterTo func(expr string)                         // puts expr in the filter field and applies it
 	t        table
 
 	search                 widget.Editor
@@ -124,7 +127,7 @@ type shownKey struct {
 }
 
 func (p *Findings) reset() {
-	*p = Findings{s: p.s, wake: p.wake, focused: p.focused, menu: p.menu, front: p.front, settings: p.settings, rules: p.rules, made: make(chan *findingRows, 1),
+	*p = Findings{s: p.s, wake: p.wake, focused: p.focused, menu: p.menu, front: p.front, settings: p.settings, filterTo: p.filterTo, rules: p.rules, made: make(chan *findingRows, 1),
 		bold: cellText{font: font.Font{Weight: font.Bold}}}
 	p.search.SingleLine, p.search.Submit = true, true
 	p.s.choice = findingChoice{minGrade: engine.GradeLow, hidden: map[engine.FindingKind]bool{}}
@@ -854,6 +857,13 @@ func (p *Findings) commands() []command {
 		cmds = append(cmds, command{title: "Sort findings by " + s, ok: listed, run: func() { p.sortBy = i }})
 	}
 	cmds = append(cmds,
+		// The picked finding's (D191): on a row's menu and in the command list.
+		command{title: "Filter to this finding", pane: PaneFindings, onSelection: true,
+			ok:  func() bool { f := p.s.selectedFinding(); return f != nil && findingFilter(p.s.capture, f) != "" },
+			run: func() { p.filterTo(findingFilter(p.s.capture, p.s.selectedFinding())) }},
+		command{title: "Copy Wireshark filter", pane: PaneFindings, onSelection: true,
+			ok:  func() bool { f := p.s.selectedFinding(); return f != nil && len(f.Frames) > 0 },
+			run: func() { s := wiresharkFrames(p.s.selectedFinding().Frames); p.copy = &s }},
 		command{title: "Search findings", keys: []key.Filter{{Name: "F", Required: ctrl | key.ModShift}}, ok: listed,
 			run: func() { p.front(); p.focusSearch = true }},
 		command{title: "Findings strength…", ok: listed, run: func() { p.front(); p.later = p.strengthMenu }},
@@ -983,4 +993,57 @@ func chevron(ops *op.Ops, c f32.Point, s float32, col color.NRGBA) {
 	p.LineTo(f32.Pt(c.X, c.Y+s*0.6))
 	p.Close()
 	paint.FillShape(ops, col, clip.Outline{Path: p.End()}.Op())
+}
+
+// findingFilterHosts is the most subject addresses findingFilter names: with `finding`, a
+// filter's 32 terms (D38). With more, it names the kind alone, wider rather than missing some.
+const findingFilterHosts = 31
+
+// findingFilter is the filter "Filter to this finding" applies (D191(8)): the flows of findings of
+// f's kind on its subject's hosts, so other findings of that kind on those hosts show too; or ""
+// for a finding with no flows to match (a context finding, an ARP-only MAC finding).
+func findingFilter(c *engine.Capture, f *engine.Finding) string {
+	if c == nil || f.Kind.Context() || len(f.Flows) == 0 && f.More == 0 {
+		return ""
+	}
+	sub := f.Subject
+	eps := slices.Clone(sub.Endpoints)
+	for _, id := range sub.Conversations {
+		eps = append(eps, c.Conversations()[id].A, c.Conversations()[id].B)
+	}
+	for _, id := range sub.Flows {
+		eps = append(eps, c.Flows()[id].A, c.Flows()[id].B)
+	}
+	var hosts []string
+	for _, e := range eps {
+		if h := "host " + c.Endpoints()[e].Addr.String(); !slices.Contains(hosts, h) {
+			hosts = append(hosts, h)
+		}
+	}
+	expr := "finding " + f.Kind.String()
+	switch len(hosts) {
+	case 0:
+	case 1:
+		expr += " and " + hosts[0]
+	default:
+		if len(hosts) <= findingFilterHosts {
+			expr += " and (" + strings.Join(hosts, " or ") + ")"
+		}
+	}
+	return expr
+}
+
+// wiresharkFrames is a Wireshark display filter for the frames: an ARP finding's, which
+// PulseMap's own filter can't name (D12, D191(1)).
+func wiresharkFrames(frames []uint64) string {
+	var b strings.Builder
+	b.WriteString("frame.number in {")
+	for i, n := range frames {
+		if i > 0 {
+			b.WriteByte(' ')
+		}
+		fmt.Fprint(&b, n)
+	}
+	b.WriteByte('}')
+	return b.String()
 }

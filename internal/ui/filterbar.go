@@ -77,6 +77,21 @@ func (f *filterBar) setText(s string) {
 	f.parse()
 }
 
+// hint is what the field says at its right end: that the text typed isn't in effect yet, else
+// "updating…" while a `finding` filter keeps the last findings until a rerun's (D197(1)).
+func (f *filterBar) hint(v *View, pending string) string {
+	if pending != "" || v.filter == nil || v.capture == nil {
+		return pending
+	}
+	if _, _, ok := v.filter.UsesFindings(); !ok {
+		return ""
+	}
+	if _, _, st := v.capture.Findings(); st.Phase == engine.FindingsExpected || st.Phase == engine.FindingsRunning {
+		return "updating…"
+	}
+	return ""
+}
+
 func (f *filterBar) parse() {
 	t := f.editor.Text()
 	if t == f.parsed {
@@ -217,9 +232,9 @@ func (f *filterBar) Layout(gtx layout.Context, th *Theme, v *View) layout.Dimens
 		l.Layout(gtx)
 		off.Pop()
 	}
-	if pending != "" {
+	if hintText := f.hint(v, pending); hintText != "" {
 		// The hint: the text isn't in effect until Enter (D135), said in words, not colour alone.
-		l := material.Label(th.M, unit.Sp(12), pending)
+		l := material.Label(th.M, unit.Sp(12), hintText)
 		l.Color = th.TextMuted
 		l.MaxLines = 1
 		m := op.Record(gtx.Ops)

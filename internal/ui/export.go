@@ -165,6 +165,11 @@ func (v *View) startExportWith(handoff, withoutSecrets bool) {
 	j.read.Store(0)
 	j.total.Store(0)
 	c, view, win, owner, hooks, name, path := v.capture, j.view, v.window(), v.owner, v.hooks, v.name, v.path
+	// A MAC finding's ARP frames, when its selection is what is exported (D191(1)).
+	var frames []uint64
+	if f := v.shared.selectedFinding(); f != nil && v.sel.count() > 0 {
+		frames = f.Frames
+	}
 	done, ended, wake := j.done, j.ended, v.redraw
 	go func() {
 		defer close(ended)
@@ -192,7 +197,7 @@ func (v *View) startExportWith(handoff, withoutSecrets bool) {
 			j.picking.Store(false)
 		}
 		if r.err == nil && r.dst != "" {
-			r.res, r.err = c.Export(ctx, r.dst, view, win, engine.ExportOptions{WithoutSecrets: withoutSecrets, Progress: func(read, total int64) {
+			r.res, r.err = c.Export(ctx, r.dst, view, win, engine.ExportOptions{WithoutSecrets: withoutSecrets, Frames: frames, Progress: func(read, total int64) {
 				j.read.Store(read)
 				j.total.Store(total)
 				wake()

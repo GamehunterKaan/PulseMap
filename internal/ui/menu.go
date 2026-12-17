@@ -109,8 +109,10 @@ func (m *contextMenu) show(at image.Point, entries []menuEntry) {
 }
 
 // openItemMenu opens the menu for item in pane k at the window point at.
+// An item that selects nothing (a finding with no subject) still has its pane's commands and Copy,
+// but not the window's, which act on the selection.
 func (v *View) openItemMenu(k PaneKind, item menuItem, at image.Point) {
-	if len(item.ids) == 0 {
+	if len(item.ids) == 0 && item.text == "" {
 		return
 	}
 	all := true
@@ -122,7 +124,11 @@ func (v *View) openItemMenu(k PaneKind, item menuItem, at image.Point) {
 	}
 	v.focus = k
 	var entries []menuEntry
-	for _, pass := range []PaneKind{k, ""} { // the pane's own first, then the window's
+	passes := []PaneKind{k, ""} // the pane's own first, then the window's
+	if len(item.ids) == 0 {
+		passes = passes[:1]
+	}
+	for _, pass := range passes {
 		for i := range v.commands {
 			c := &v.commands[i]
 			if c.onSelection && c.pane == pass && c.available() {
