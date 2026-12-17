@@ -968,3 +968,11 @@ a time. *Amended the same day (main session, within the decision's intent):* the
 endpoints share, which hides the empty steps. *The price:* deeper IPv6 trees; up to twelve steps from
 a /32 to an address.
 
+**D145. An opened subnet keeps only its on-screen parts (the product owner, 2026-12-17).**
+Round M2-9, after D143 was built: on net-large 113 of the 116 subnets folded at the fitted view
+still never opened when zoomed into, because an opened subnet's parts spread wider than the screen
+and the parts off screen still took D44's room. *Decision:* an opened subnet draws only its parts on
+screen; the rest fold into one "· n more" node where they sit, and panning brings them back.
+Zooming in still never folds a node in view (D143). *The price:* a new kind of node, a remainder
+rather than a subnet, with its own look, hover and selection (it selects the endpoints it holds).
+
