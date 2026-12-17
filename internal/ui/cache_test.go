@@ -128,7 +128,7 @@ func TestOpenUncachedWhenCacheFails(t *testing.T) {
 }
 
 // With no usable temp folder an uncached capture's index stays in memory, and the bar says so
-// (provisional, D152).
+// (D152, confirmed in D205).
 func TestIndexInMemoryNote(t *testing.T) {
 	gone := filepath.Join(t.TempDir(), "no such folder")
 	for _, e := range []string{"TMP", "TEMP", "TMPDIR"} {

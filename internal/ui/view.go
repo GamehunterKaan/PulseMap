@@ -121,7 +121,7 @@ type View struct {
 	pendingAt     *atTime
 	pendingFilter *string
 	atNote        string // a bad or clamped --at, after the bar's status until another capture opens
-	memNote       string // why the capture's index is in memory, if it is (provisional, D152)
+	memNote       string // why the capture's index is in memory, if it is (D152, confirmed in D205)
 	commands      []command
 	palette       palette
 	prefs         prefs

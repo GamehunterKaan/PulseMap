@@ -23,6 +23,7 @@ import (
 // table is a scrolling text table that draws only the rows in view (D89(6)): a header to sort
 // by, a row cursor for the keyboard, a scroll bar, and two highlight strengths (D89(3)). It
 // keeps the first row shown as an index, not a pixel offset, so millions of rows scroll exactly.
+// Columns wider than the pane scroll sideways, header and cells together (D206).
 type table struct {
 	cols   []column
 	top    int // the first row shown
@@ -32,11 +33,18 @@ type table struct {
 	shown  int // rows that fit, as last drawn
 	hh, rh int // the header's and a row's height, as last drawn
 	colsW  int // the columns' width, as last drawn
+	left   int // how far the columns are scrolled sideways, in pixels
+	viewW  int // the width the columns show in, as last drawn
 
 	thumb   image.Rectangle // the scroll bar's thumb, as last drawn
 	track   image.Rectangle
 	drag    bool
 	dragOff float32
+
+	hthumb   image.Rectangle // the sideways scroll bar's, as last drawn
+	htrack   image.Rectangle
+	hdrag    bool
+	hdragOff float32
 
 	text cellText
 
@@ -57,7 +65,8 @@ const (
 	tableHeadH = unit.Dp(24)
 	tableBarW  = unit.Dp(10)
 	tablePad   = unit.Dp(6)
-	tableWheel = 3 // rows per wheel notch
+	tableWheel = 3           // rows per wheel notch
+	tableSide  = unit.Dp(48) // sideways per wheel notch
 )
 
 // tableView is what the pane gives the table for one frame.
@@ -120,7 +129,12 @@ func (t *table) layout(gtx layout.Context, th *Theme, tv tableView) {
 	if tv.draw != nil {
 		t.colsW = size.X - bw
 	}
-	t.shown = max((size.Y-hh)/rh, 0)
+	t.viewW = max(size.X-bw, 0)
+	bottom := size.Y // the rows' lower edge: above the sideways scroll bar when there is one
+	if t.colsW > t.viewW {
+		bottom = max(size.Y-bw, hh)
+	}
+	t.shown = max((bottom-hh)/rh, 0)
 	t.clamp()
 
 	fillRect(gtx.Ops, image.Rectangle{Max: size}, th.Background)
@@ -128,12 +142,18 @@ func (t *table) layout(gtx layout.Context, th *Theme, tv tableView) {
 	event.Op(gtx.Ops, t)
 	area.Pop()
 	t.events(gtx, size, hh, rh)
+	t.left = max(min(t.left, t.colsW-t.viewW), 0)
+	pad := gtx.Dp(tablePad)
+	// room is column x..x+w's part in view, less the padding; cells shorten to it (#39).
+	room := func(x, w int) (lo, hi int) {
+		return max(x, 0) + pad, min(x+w, t.viewW) - pad
+	}
 
 	// Header.
 	t.text.prepare(th, gtx.Sp(12))
 	fillRect(gtx.Ops, image.Rect(0, 0, size.X, hh), th.Surface)
 	fillRect(gtx.Ops, image.Rect(0, hh-gtx.Dp(1), size.X, hh), th.Divider)
-	x := 0
+	x := -t.left
 	for i, c := range t.cols {
 		if tv.draw != nil {
 			break
@@ -147,13 +167,14 @@ func (t *table) layout(gtx layout.Context, th *Theme, tv tableView) {
 				title += " ↑"
 			}
 		}
-		pad := gtx.Dp(tablePad)
-		t.text.fitPaint(gtx, title, x+pad, 0, min(x+w, size.X-bw)-pad-(x+pad), hh, c.right, th.TextMuted)
+		if lo, hi := room(x, w); hi > lo {
+			t.text.fitPaint(gtx, title, lo, 0, hi-lo, hh, c.right, th.TextMuted)
+		}
 		x += w
 	}
 
 	// Rows: highlights first, then the text.
-	body := clip.Rect(image.Rect(0, hh, size.X-bw, size.Y)).Push(gtx.Ops)
+	body := clip.Rect(image.Rect(0, hh, t.viewW, bottom)).Push(gtx.Ops)
 	last := min(t.top+t.shown+1, t.n) // one more, cut by the pane's edge
 	warm := th.Playhead
 	for r := t.top; r < last; r++ {
@@ -170,19 +191,20 @@ func (t *table) layout(gtx layout.Context, th *Theme, tv tableView) {
 			frame(gtx.Ops, row, max(gtx.Dp(1), 1), th.TextMuted)
 		}
 	}
-	pad := gtx.Dp(tablePad)
 	for r := t.top; r < last; r++ {
 		y := hh + (r-t.top)*rh
 		if tv.draw != nil {
 			tv.draw(gtx, r, y, size.X-bw, rh)
 			continue
 		}
-		x := 0
+		x := -t.left
 		for c, col := range t.cols {
 			w := gtx.Dp(col.width)
-			cl := clip.Rect(image.Rect(x, y, min(x+w, size.X-bw), y+rh)).Push(gtx.Ops)
-			t.text.fitPaint(gtx, tv.cell(r, c), x+pad, y, min(x+w, size.X-bw)-pad-(x+pad), rh, col.right, th.Text)
-			cl.Pop()
+			if lo, hi := room(x, w); hi > lo {
+				cl := clip.Rect(image.Rect(lo-pad, y, hi+pad, y+rh)).Push(gtx.Ops)
+				t.text.fitPaint(gtx, tv.cell(r, c), lo, y, hi-lo, rh, col.right, th.Text)
+				cl.Pop()
+			}
 			x += w
 		}
 	}
@@ -191,13 +213,25 @@ func (t *table) layout(gtx layout.Context, th *Theme, tv tableView) {
 	// Scroll bar, when the rows don't all fit.
 	t.track, t.thumb = image.Rectangle{}, image.Rectangle{}
 	if t.n > t.shown && t.shown > 0 {
-		t.track = image.Rect(size.X-bw, hh, size.X, size.Y)
+		t.track = image.Rect(size.X-bw, hh, size.X, bottom)
 		h := t.track.Dy()
 		thumbH := max(h*t.shown/t.n, gtx.Dp(24))
 		y := hh + int(float64(h-thumbH)*float64(t.top)/float64(t.n-t.shown))
 		t.thumb = image.Rect(size.X-bw+gtx.Dp(2), y, size.X-gtx.Dp(2), y+thumbH)
 		fillRect(gtx.Ops, t.track, th.Surface)
 		fillRect(gtx.Ops, t.thumb, th.Bars)
+	}
+
+	// Sideways scroll bar, when the columns don't all fit.
+	t.htrack, t.hthumb = image.Rectangle{}, image.Rectangle{}
+	if t.colsW > t.viewW && t.viewW > 0 && bottom < size.Y {
+		t.htrack = image.Rect(0, bottom, t.viewW, size.Y)
+		w := t.htrack.Dx()
+		thumbW := min(max(w*t.viewW/t.colsW, gtx.Dp(24)), w)
+		x := int(float64(w-thumbW) * float64(t.left) / float64(t.colsW-t.viewW))
+		t.hthumb = image.Rect(x, bottom+gtx.Dp(2), x+thumbW, size.Y-gtx.Dp(2))
+		fillRect(gtx.Ops, t.htrack, th.Surface)
+		fillRect(gtx.Ops, t.hthumb, th.Bars)
 	}
 }
 
@@ -206,6 +240,7 @@ func (t *table) events(gtx layout.Context, size image.Point, hh, rh int) {
 		ev, ok := gtx.Event(pointer.Filter{
 			Target:  t,
 			Kinds:   pointer.Press | pointer.Drag | pointer.Release | pointer.Cancel | pointer.Scroll,
+			ScrollX: pointer.ScrollRange{Min: math.MinInt32, Max: math.MaxInt32},
 			ScrollY: pointer.ScrollRange{Min: math.MinInt32, Max: math.MaxInt32},
 		})
 		if !ok {
@@ -218,6 +253,17 @@ func (t *table) events(gtx layout.Context, size image.Point, hh, rh int) {
 		p := image.Pt(int(e.Position.X), int(e.Position.Y))
 		switch e.Kind {
 		case pointer.Scroll:
+			if e.Scroll.X != 0 { // Shift+wheel, or a sideways wheel: Gio gives both as X
+				d := int(e.Scroll.X * float32(gtx.Dp(tableSide)) / 120)
+				if d == 0 {
+					d = int(math.Copysign(1, float64(e.Scroll.X)))
+				}
+				t.left = max(min(t.left+d, t.colsW-t.viewW), 0)
+				continue
+			}
+			if e.Scroll.Y == 0 {
+				continue
+			}
 			notches := e.Scroll.Y / 120
 			if notches == 0 {
 				notches = float32(math.Copysign(1, float64(e.Scroll.Y)))
@@ -229,6 +275,15 @@ func (t *table) events(gtx layout.Context, size image.Point, hh, rh int) {
 				continue
 			}
 			switch {
+			case p.In(t.hthumb):
+				t.hdrag, t.hdragOff = true, e.Position.X-float32(t.hthumb.Min.X)
+			case p.In(t.htrack):
+				if p.X < t.hthumb.Min.X {
+					t.left -= t.viewW
+				} else {
+					t.left += t.viewW
+				}
+				t.left = max(min(t.left, t.colsW-t.viewW), 0)
 			case p.In(t.thumb):
 				t.drag, t.dragOff = true, e.Position.Y-float32(t.thumb.Min.Y)
 			case p.In(t.track):
@@ -239,7 +294,7 @@ func (t *table) events(gtx layout.Context, size image.Point, hh, rh int) {
 				}
 				t.clamp()
 			case p.Y < hh:
-				if c := t.colAt(gtx, p.X); c >= 0 && t.onHeader != nil {
+				if c := t.colAt(gtx, p.X+t.left); c >= 0 && p.X < t.viewW && t.onHeader != nil {
 					t.onHeader(c)
 				}
 			default:
@@ -255,8 +310,15 @@ func (t *table) events(gtx layout.Context, size image.Point, hh, rh int) {
 			if t.drag {
 				t.dragThumb(e.Position)
 			}
+			if t.hdrag {
+				free := t.htrack.Dx() - t.hthumb.Dx()
+				if free > 0 {
+					f := (e.Position.X - t.hdragOff - float32(t.htrack.Min.X)) / float32(free)
+					t.left = max(min(int(math.Round(float64(f)*float64(t.colsW-t.viewW))), t.colsW-t.viewW), 0)
+				}
+			}
 		case pointer.Release, pointer.Cancel:
-			t.drag = false
+			t.drag, t.hdrag = false, false
 		}
 	}
 }
@@ -394,10 +456,10 @@ func (c *cellText) paint(gtx layout.Context, s string, x, y, w, h int, right boo
 	st.Pop()
 }
 
-// rowAt is the row under p, as last drawn; −1 over the header or the scroll bar, below the last
+// rowAt is the row under p, as last drawn; −1 over the header or a scroll bar, below the last
 // row or right of the last column.
 func (t *table) rowAt(p image.Point) int {
-	if t.rh == 0 || p.Y < t.hh || p.X < 0 || p.X >= t.colsW || p.In(t.track) {
+	if t.rh == 0 || p.Y < t.hh || p.X < 0 || p.X >= t.colsW-t.left || p.In(t.track) || p.In(t.htrack) {
 		return -1
 	}
 	if r := t.top + (p.Y-t.hh)/t.rh; r < t.n {

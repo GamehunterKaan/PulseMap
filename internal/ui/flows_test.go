@@ -105,7 +105,7 @@ func checkOrder(t *testing.T, p *Flows, col int, desc bool) {
 
 // Every flow with packets in the window, once, most packets first (D89(6)).
 func TestFlowsListsEveryFlow(t *testing.T) {
-	h, p := openFlows(t, DarkPalette, image.Pt(1000, 900))
+	h, p := openFlows(t, DarkPalette, image.Pt(1000, 960))
 	want := h.v.capture.FlowActivity(h.v.capture.Span())
 	if len(want) == 0 || len(p.shown.order) != len(want) {
 		t.Fatalf("%d rows, %d flows in the window", len(p.shown.order), len(want))
@@ -150,7 +150,7 @@ func TestFlowsListsEveryFlow(t *testing.T) {
 
 // A header click sorts by that column; a second click turns it round. Every column sorts.
 func TestFlowsSort(t *testing.T) {
-	h, p := openFlows(t, DarkPalette, image.Pt(1000, 900))
+	h, p := openFlows(t, DarkPalette, image.Pt(1000, 960))
 	head := rowAt(t, h, p, 0, flowBytes)
 	head.Y -= float32(tableRowH)
 	h.click(head, 0)
@@ -202,7 +202,7 @@ func TestFlowsClickSelects(t *testing.T) {
 // The keyboard: the arrows, Page keys and Ctrl+Home/End move the cursor, Shift extends, Enter
 // selects, Ctrl+C copies the selected rows; Home still rewinds window-wide.
 func TestFlowsKeyboard(t *testing.T) {
-	h, p := openFlows(t, DarkPalette, image.Pt(1000, 900))
+	h, p := openFlows(t, DarkPalette, image.Pt(1000, 960))
 	h.v.focus = PaneFlows
 	for range 3 {
 		h.press(key.NameDownArrow, 0)
@@ -253,7 +253,7 @@ func TestFlowsKeyboard(t *testing.T) {
 // The wheel scrolls, the thumb dragged to the bottom shows the last row exactly, and a new sort
 // keeps the cursor on its flow.
 func TestFlowsScroll(t *testing.T) {
-	h, p := openFlows(t, DarkPalette, image.Pt(1000, 900))
+	h, p := openFlows(t, DarkPalette, image.Pt(1000, 960))
 	mid := rowAt(t, h, p, 2, flowA)
 	h.r.Queue(pointer.Event{Kind: pointer.Scroll, Source: pointer.Mouse, Position: mid, Scroll: f32.Pt(0, 120)})
 	h.frame()
@@ -299,5 +299,86 @@ func TestRenderFlows(t *testing.T) {
 			h.press(key.NameDownArrow, 0)
 			checkRender(t, "flows", pal, h.screenshot())
 		})
+	}
+}
+
+// The table scrolls sideways (D206, #40): in the default layout at 1280 px the Flows columns are
+// wider than the pane, so a sideways bar shows; Shift+wheel (Gio gives it as Scroll.X) reaches
+// the last column, header and cells together, with every text whole or shortened with "…"; the
+// moved header still sorts by the column under the pointer, a row click still picks its row, and
+// a click on the bar's track pages back.
+func TestFlowsScrollSideways(t *testing.T) {
+	h := newHarness(t, DarkPalette, "../../testdata/small.pcap", image.Pt(1280, 800), 0.5)
+	h.v.dock = newDock()
+	h.v.dock.Show(PaneFlows)
+	h.frame()
+	h.frame()
+	p := h.v.panes[PaneFlows].(*Flows)
+	fr := flowsRect(t, h)
+	shot := walkPictures(t, h, "flows-1280")
+	var texts []shownText
+	textLog = &texts
+	t.Cleanup(func() { textLog = nil })
+	draw := func() {
+		texts = texts[:0]
+		h.frame()
+	}
+	header := func(title string) bool {
+		for _, x := range texts {
+			if x.whole == title && x.s == title {
+				return true
+			}
+		}
+		return false
+	}
+	draw()
+	if p.t.colsW <= p.t.viewW || p.t.htrack.Empty() {
+		t.Fatalf("columns %d wide in %d: want them wider, with a sideways bar (%v)", p.t.colsW, p.t.viewW, p.t.htrack)
+	}
+	if header("Duration") {
+		t.Fatal("Duration shows before scrolling: the test no longer needs the scroll")
+	}
+	checkTexts(t, "unscrolled", texts)
+	shot("01-left")
+
+	mid := f32.Pt(float32(fr.Min.X+fr.Dx()/2), float32(fr.Min.Y+fr.Dy()/2))
+	for n := 0; p.t.left < p.t.colsW-p.t.viewW; n++ {
+		if n > 100 {
+			t.Fatalf("Shift+wheel stuck at %d of %d", p.t.left, p.t.colsW-p.t.viewW)
+		}
+		h.r.Queue(pointer.Event{Kind: pointer.Scroll, Source: pointer.Mouse, Position: mid, Modifiers: key.ModShift, Scroll: f32.Pt(120, 0)})
+		h.frame()
+	}
+	top := p.t.top
+	draw()
+	if !header("Duration") || !header("First seen") || p.t.top != top {
+		t.Fatalf("scrolled to the end: Duration %v, First seen %v, rows moved %d → %d", header("Duration"), header("First seen"), top, p.t.top)
+	}
+	checkTexts(t, "scrolled", texts)
+	shot("02-right")
+
+	// The last column's header sorts by it; a row click picks the row under it.
+	last := fr.Min.X + p.t.viewW - 20
+	h.click(f32.Pt(float32(last), float32(fr.Min.Y+int(tableHeadH)/2)), 0)
+	h.frame()
+	if p.sortCol != flowDuration {
+		t.Fatalf("a click on the scrolled header sorted by column %d, want Duration", p.sortCol)
+	}
+	h.click(f32.Pt(float32(last), float32(fr.Min.Y+int(tableHeadH)+2*int(tableRowH)+5)), 0)
+	if p.t.cursor != p.t.top+2 {
+		t.Fatalf("a click on row 2 of the scrolled table put the cursor at %d (top %d)", p.t.cursor, p.t.top)
+	}
+
+	// A click on the track left of the thumb pages back, to the start.
+	for n := 0; p.t.left > 0; n++ {
+		if n > 10 {
+			t.Fatalf("the track's clicks stuck at %d", p.t.left)
+		}
+		at := fr.Min.Add(image.Pt(p.t.htrack.Min.X+2, (p.t.htrack.Min.Y+p.t.htrack.Max.Y)/2))
+		h.click(f32.Pt(float32(at.X), float32(at.Y)), 0)
+	}
+	draw()
+	if !header("Protocol") {
+		t.Fatal("back at the start, no Protocol header")
 	}
 }

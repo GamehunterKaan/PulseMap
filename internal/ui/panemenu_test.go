@@ -130,7 +130,7 @@ func TestLanesMenu(t *testing.T) {
 // The Flows menu (D141): a row's selects its flow, Copy gives its protocol and ends; Shift+F10
 // opens the cursor row's; the header has none.
 func TestFlowsMenu(t *testing.T) {
-	h, p := openFlows(t, DarkPalette, image.Pt(1000, 900))
+	h, p := openFlows(t, DarkPalette, image.Pt(1000, 960))
 	id := uint32(p.row(p.t.top + 2).Flow)
 	if it, _ := p.menuAt(rowAt(t, h, p, 2, 0).Round().Sub(flowsRect(t, h).Min)); it.text != itemCopyText(h.v.capture, selFlows, id) || it.text == "" {
 		t.Fatalf("Copy on a flow gives %q", it.text)
