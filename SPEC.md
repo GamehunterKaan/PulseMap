@@ -592,7 +592,7 @@ dir       = "src" | "dst"
 | Layout | `%APPDATA%\PulseMap\layout.json` | Kept on uninstall (D18). Versioned JSON (D68): the dock tree (splits with fractions, stacks with tab order and active tab), the closed panes, the window's size in dp and whether it is maximised. Written through a temporary file and a rename once a change has been still for 1 s, and at exit |
 | Settings | `%APPDATA%\PulseMap\settings.json` | Kept on uninstall. Versioned JSON: `theme` ("follow", "dark", "light"; D73), `lanesScale` ("linear", "lane", "log"; D126(4); unknown or missing reads "linear"). "Reset layout" never touches it |
 | Index cache | `%LOCALAPPDATA%\PulseMap\index\` | 10 GB cap, clearable (D23). Every capture opens through it; a folder that can't be used means uncached opens, said in the bar (#11) |
-| Logs | `%LOCALAPPDATA%\PulseMap\logs\` | Rotated (D18) |
+| Logs | `%LOCALAPPDATA%\PulseMap\logs\` | Rotated by run (D18, D160): one file per run, `pulsemap-<local time>-<pid>.log`, whose first line names the version, OS, architecture, Go release and pid; the 10 newest kept (one another instance holds open is skipped); at most 10 MB a run, then one line saying so and later lines on stderr only; a crash is appended past the cap. Everything logged also goes to stderr. No usable folder: stderr only, and the app runs on |
 
 A layout or settings file that can't be read, or has another version, is renamed to `*.bad`, one
 line is logged, and the defaults are used. A layout file is sanitised: unknown pane kinds and
@@ -613,7 +613,14 @@ mentions (closed or open) opens at its default place.
 
 - **Releases** (D10): GitHub Releases (zipped exe) built by GitHub Actions on a version tag; MSI;
   winget; `go install`. Unsigned until code signing is decided (Q-3).
-- **Logs and crashes** (D18): rotated logs; a caught crash shows a dialog with the log path.
+- **Logs and crashes** (D18, D160): rotated logs (§9). At launch the app starts a second copy of
+  its exe as the crash monitor, which waits on a pipe the Go runtime writes its crash output to. A
+  panic on any goroutine or a fatal runtime error is appended to the run's log under
+  `pulsemap: crashed:`, and the monitor shows a Windows message box: "PulseMap stopped because of
+  an error it didn't expect." with the log's path and a request to attach it to an issue on
+  github.com/GamehunterKaan/PulseMap. A clean exit, or the app being killed, ends the monitor
+  silently. A monitor that can't start is logged and the app runs on without it. A build with
+  `-tags crashtest` panics 5 s after it starts, for the hand check; releases never have the tag.
 - **Updates** (D19): asked once at first launch, off unless the user agrees; at most one GitHub
   Releases check a day; it only shows a notice with a link, never downloads.
 - **Uninstall:** the MSI removes the program; settings stay.

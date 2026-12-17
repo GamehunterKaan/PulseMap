@@ -8,6 +8,7 @@ package main
 import (
 	"flag"
 	"fmt"
+	"log"
 	"os"
 
 	"gioui.org/app"
@@ -50,6 +51,10 @@ func parseArgs(args []string) (options, error) {
 }
 
 func main() {
+	if logPath, ok := os.LookupEnv(monitorEnv); ok {
+		monitor(os.Stdin, logPath)
+		return
+	}
 	o, err := parseArgs(os.Args[1:])
 	if err != nil {
 		if err != flag.ErrHelp {
@@ -61,11 +66,12 @@ func main() {
 		fmt.Fprintln(os.Stderr, "pulsemap: --at and --filter need a capture")
 		os.Exit(2)
 	}
+	watchCrashes(startLog())
 	v := ui.NewView(ui.NewTheme(ui.DarkPalette))
 	if dir, err := ui.ConfigDir(); err == nil {
 		v.UseConfigDir(dir)
 	} else {
-		fmt.Fprintln(os.Stderr, "pulsemap: no settings folder, the layout won't be saved:", err)
+		log.Println("pulsemap: no settings folder, the layout won't be saved:", err)
 	}
 	if dir, err := ui.IndexDir(); err == nil {
 		v.UseCacheDir(dir)
@@ -75,18 +81,18 @@ func main() {
 	// A bad --at or --filter is shown in the window as well, and the window still opens (D120).
 	if o.atSet {
 		if err := v.StartAt(o.at); err != nil {
-			fmt.Fprintln(os.Stderr, "pulsemap:", err)
+			log.Println("pulsemap:", err)
 		}
 	}
 	if o.filterSet {
 		if err := v.StartFilter(o.filter); err != nil {
-			fmt.Fprintln(os.Stderr, "pulsemap: --filter:", err)
+			log.Println("pulsemap: --filter:", err)
 		}
 	}
 	go func() {
 		// A capture that fails to open is explained in the window, not on a console.
 		if err := ui.Run(v, o.capture); err != nil {
-			fmt.Fprintln(os.Stderr, "pulsemap:", err)
+			log.Println("pulsemap:", err)
 			os.Exit(1)
 		}
 		os.Exit(0)

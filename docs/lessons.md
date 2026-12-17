@@ -99,6 +99,12 @@ session the same afternoon.
   them. A spike built against newer engine code breaks the gate on an older checkout (a bridge
   commit on master): move its `.go` files aside, or keep spikes as `.go.txt` when not running.
 
+- **`debug.SetCrashOutput` misses a fatal error's first line.** For a panic the crash output
+  starts with `panic: …`; for a fatal runtime error (`fatal error: concurrent map writes`, an
+  unlocked mutex) the runtime prints that line before it counts as crashing, so it goes to stderr
+  only and the crash output starts at `goroutine 1 [running]:` (Go 1.27.3, `runtime.fatal`). The
+  stack still names the cause (`sync.fatal`, `maps.fatal`); test for that, not the first line.
+
 ### PowerShell (the gate)
 - **`$x = if (...) { @('a') } else { @('b') }` gives a string, not an array**: PowerShell unrolls
   a one-element array, and splatting the string (`go vet @x`) passes it one character at a time.

@@ -228,3 +228,11 @@ own and must pass before it closes.
 | Headless render check, dark and light: the Findings pane, its search and toggles, Graph rings, Timeline marks, the detector settings pane | D148(5), D16 | **LOCAL**; CI |
 | False alarms on the product owner's captures and on approved public sets: findings per kind per hour of traffic, each reviewed; defaults tuned | D148(9) | **LOCAL** (results log) |
 | By hand: open a capture, find, search, select, filter to a finding, change a threshold, add a watch rule; both themes | D148 | **HW** |
+
+### M4 track B: release (D149)
+
+| Test | Proves | Venue |
+|---|---|---|
+| A real process crashes, as the test binary run as the app: a panic on a goroutine and a fatal runtime error are appended to the run's log under `pulsemap: crashed:` with their stack, and the crash monitor's dialog (a file in the test) names the log; a clean exit shows and logs nothing; the log's first line names the version (`TestCrashIsLoggedAndShown`) | D18, D160 | **LOCAL**; CI |
+| Logs: one file per run named by time and pid, the 10 newest kept, a log another instance holds open doesn't stop the run (`TestOpenLogKeepsTheNewest`); past the cap one line says so and writes never fail (`TestCappedWriter`) | D160 | **LOCAL**; CI |
+| Hand check: `go build -tags crashtest -o pm-crash.exe ./cmd/pulsemap`, run `.\pm-crash.exe testdata\small.pcap`; 5 s later the window goes and a "PulseMap" message box says it stopped, with the log's path; that file under `%LOCALAPPDATA%\PulseMap\logs` ends with `pulsemap: crashed:` and `panic: crash test`. Then run the normal build, close it, and no box appears | D18, D160 | **HW**, per release |

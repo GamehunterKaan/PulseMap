@@ -1077,6 +1077,25 @@ SPEC §2.1, and C builds against a stand-in meanwhile. (3) Fresh sessions for ev
 Decision numbers: A D150–D159, B D160–D169, C D170–D179, D D180–D189; the main session continues
 from D190. *The price:* v1.0 later; a fourth package and its session.
 
+**D160. Logs: one file per run; the crash dialog from a monitor process (track B, 2026-12-17).**
+Provisional (advisor). *Decision:* (1) Each run logs to its own file in
+`%LOCALAPPDATA%\PulseMap\logs`, `pulsemap-<YYYYMMDD-HHMMSS>-<pid>.log`; at launch all but the
+nine newest are deleted, skipping any another instance holds open; a run writes at most 10 MB,
+then one line saying so. The standard logger, which `internal/ui` already uses, writes to the file
+and to stderr, so no package outside `cmd/pulsemap` changes; the first line names the version
+(`main.version`, set at build time), OS, architecture, Go release and pid. Without a usable folder
+the app logs to stderr and runs on. (2) At launch the app starts a second copy of its exe, marked
+by `PULSEMAP_CRASH_MONITOR=<log path>`, reading a pipe that `runtime/debug.SetCrashOutput` points
+the runtime's crash output at. On a crash it appends the output to the run's log under
+`pulsemap: crashed:` and shows a `MessageBoxW` (stdlib `syscall`, no new dependency) with the log's
+path; on EOF with nothing read (clean exit, killed app) it ends silently. (3) The hand check uses a
+build with `-tags crashtest`, which panics on a goroutine 5 s in. *Why:* `recover` in `main` can't
+catch a panic on a goroutine the engine or UI starts, and a dying process can't show a dialog; a
+rename-based rotation fails on Windows while another instance holds the log open. *The price:* a
+second, idle process of about 8 MB beside each running PulseMap, visible in Task Manager; a fatal
+runtime error's first line ("fatal error: …") reaches stderr but not the log (lessons), though
+its stack, which names it, does.
+
 **D190. M3's file ownership and the findings cache (main session, 2026-12-17).**
 From the advisor's M3 decisions ahead (PulseMap-notes\advisor-m3-decisions-ahead.md, section 0),
 refining D149. *Decision:* (1) Track C owns all of `internal/ui` in M3, the shared files included
