@@ -116,6 +116,11 @@ session the same afternoon.
 ### Measuring
 - **A capture you just generated is in the OS file cache.** Spike S4's 0.38 s for 1.33 GB
   (3.3 GB/s) was CPU-bound, not disk-bound. Measure cold-cache reads separately (M0 box).
+- **Time frames with the performance counter, not `time.Now`, on Windows.** In a spike here,
+  `time.Since` read 0 for most 1 ms frames and about 10 ms for one in a hundred, wherever in the
+  frame the timer sat: #22's "worst frame 19.6 ms" was two such jumps, and the frames really took
+  at most 5.4 ms. Call `QueryPerformanceCounter` (`spikes/fold/zz_qpc_test.go.txt`) for anything
+  under a few tens of milliseconds, and print both clocks once to see which one you have.
 
 ### This machine
 - **Use `python3`, not `python`, from Git Bash here.** A stray `python -` waited forever on stdin (the
