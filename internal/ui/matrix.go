@@ -7,6 +7,7 @@ import (
 	"image/color"
 	"math"
 	"slices"
+	"strings"
 
 	"gioui.org/f32"
 	"gioui.org/io/event"
@@ -39,6 +40,8 @@ const (
 	matrixCellDp = 14  // a cell, room for a row's or column's label (S25, D126(3))
 	matrixMost   = 512 // endpoints counted per window: more than any screen fits at matrixCellDp
 	matrixLevels = 16  // the colour ramp's steps: one path per step
+	matrixKeyDp  = 100 // the key's room right of the grid
+	matrixFewest = 3   // below this many endpoints' room the pane says it is too small (#36)
 )
 
 // Matrix is the Matrix pane.
@@ -58,11 +61,20 @@ type Matrix struct {
 	gap      int // between the labels and the grid, in pixels
 	labelW   int // the widest label of data's endpoints, in pixels, measured at labelPx
 	labelPx  float32
+	labelN   int // how many of data's busiest endpoints labelW covers
 	labelFor *matrixData
 	cur      image.Point // the cell cursor: X a column, Y a row of shown
 	hovering bool
 	hover    f32.Point
 	eps      []engine.Endpoint
+	key      bool        // the key is drawn, right of the grid
+	texts    []shownText // every text drawn, where, for tests
+}
+
+// shownText is a text as drawn: s, from whole, inside r.
+type shownText struct {
+	s, whole string
+	r        image.Rectangle
 }
 
 // matrixData is one count's busiest endpoints and the packets between them, each way.
@@ -182,19 +194,42 @@ func (p *Matrix) layout(gtx layout.Context, th *Theme) {
 	area.Pop()
 	p.events(gtx)
 
-	// Fit: as many endpoints as square cells allow beside and under the labels, and a key.
-	pad, gap, footH, keyW := gtx.Dp(10), gtx.Dp(4), gtx.Dp(22), gtx.Dp(120)
+	// Fit: as many endpoints as square cells allow beside and under the labels, with the key on
+	// the right while there is room for it and a few endpoints, then without it; below a few
+	// endpoints' room the pane says so rather than draw a grid too small to read (#36).
+	pad, gap, keyW := gtx.Dp(10), gtx.Dp(4), gtx.Dp(matrixKeyDp)
+	line := measure(gtx, th, "+0").Y
 	p.cs, p.gap = gtx.Dp(matrixCellDp), gap
+	p.texts = p.texts[:0]
 	most := min(len(d.ranked), max(min(size.X, size.Y)/p.cs, 1))
-	if p.labelFor != d || p.labelPx != gtx.Metric.PxPerSp {
-		p.labelW, p.labelFor, p.labelPx = 0, d, gtx.Metric.PxPerSp
+	if p.labelFor != d || p.labelPx != gtx.Metric.PxPerSp || p.labelN < most {
+		p.labelW, p.labelFor, p.labelPx, p.labelN = 0, d, gtx.Metric.PxPerSp, most
 		for _, id := range d.ranked[:most] {
 			p.labelW = max(p.labelW, measure(gtx, th, p.eps[id].Addr.String()).X)
 		}
 	}
-	availW := size.X - 2*pad - p.labelW - gap - keyW
-	availH := size.Y - 2*pad - p.labelW - gap - footH
-	n := min(len(d.ranked), max(min(availW, availH)/p.cs, 1))
+	fit := func(key bool, lines int) int {
+		availW := size.X - 2*pad - p.labelW - gap
+		if key {
+			availW -= keyW
+		}
+		availH := size.Y - 2*pad - p.labelW - gap - gap - lines*line
+		return min(len(d.ranked), min(availW, availH)/p.cs)
+	}
+	fewest := min(matrixFewest, len(d.ranked))
+	n := fit(true, 1)
+	if p.key = n >= fewest && n > 0; !p.key {
+		n = fit(false, 1)
+	}
+	if ft := p.footer(gtx, th, d.all-n, pad+p.labelW+gap, pad+p.labelW+gap+n*p.cs, p.key); n > 0 && ft[len(ft)-1].line > 0 {
+		n = fit(p.key, 2) // the footer takes two lines: make room
+	}
+	if n < fewest || n < 1 {
+		p.shown = p.shown[:0]
+		p.grid = image.Rectangle{}
+		hint(gtx, th, "Too small for the matrix: make the pane larger.")
+		return
+	}
 	p.shown = append(p.shown[:0], d.ranked[:n]...)
 	slices.SortFunc(p.shown, func(a, b engine.EndpointID) int { return p.eps[a].Addr.Compare(p.eps[b].Addr) })
 	p.cur = image.Pt(min(p.cur.X, n-1), min(p.cur.Y, n-1))
@@ -403,37 +438,92 @@ func (p *Matrix) draw(gtx layout.Context, th *Theme, d *matrixData) {
 		case carriesSelected:
 			tc = withAlpha(warm, 0xb0)
 		}
-		textAt(gtx, th, image.Pt(g.Min.X-gap-sz.X, g.Min.Y+i*cs+(cs-sz.Y)/2), s, tc)
-		st := op.Affine(f32.AffineId().Rotate(f32.Point{}, -math.Pi/2).Offset(
-			f32.Pt(float32(g.Min.X+i*cs+(cs-sz.Y)/2), float32(g.Min.Y-gap)))).Push(gtx.Ops)
+		at := image.Pt(g.Min.X-gap-sz.X, g.Min.Y+i*cs+(cs-sz.Y)/2)
+		textAt(gtx, th, at, s, tc)
+		p.texts = append(p.texts, shownText{s, s, image.Rectangle{Min: at, Max: at.Add(sz)}})
+		cx, cy := g.Min.X+i*cs+(cs-sz.Y)/2, g.Min.Y-gap
+		st := op.Affine(f32.AffineId().Rotate(f32.Point{}, -math.Pi/2).Offset(f32.Pt(float32(cx), float32(cy)))).Push(gtx.Ops)
 		textAt(gtx, th, image.Point{}, s, tc)
 		st.Pop()
+		p.texts = append(p.texts, shownText{s, s, image.Rect(cx, cy-sz.X, cx+sz.Y, cy)})
 	}
 	rects(gtx.Ops, bars, warm)
 
 	// Under the grid: what isn't shown, and how to read it.
 	y := g.Max.Y + gap
-	if more := d.all - n; more > 0 {
-		textAt(gtx, th, image.Pt(g.Min.X, y), fmt.Sprintf("+%d more endpoints, not shown", more), th.TextMuted)
+	for _, ft := range p.footer(gtx, th, d.all-n, g.Min.X, g.Max.X, p.key) {
+		p.text(gtx, th, image.Pt(ft.x, y+ft.line*measure(gtx, th, "+0").Y), ft.s, ft.w, th.TextMuted)
 	}
-	const how = "rows send, columns receive"
-	textAt(gtx, th, image.Pt(max(g.Max.X-measure(gtx, th, how).X, g.Min.X+gtx.Dp(200)), y), how, th.TextMuted)
+	kx := g.Max.X + gtx.Dp(24)
 
 	// The key: packets at a few steps of the same ramp.
-	kx, ky := g.Max.X+gtx.Dp(24), g.Min.Y
-	if kx+gtx.Dp(80) > gtx.Constraints.Max.X {
+	if !p.key {
 		return
 	}
-	textAt(gtx, th, image.Pt(kx, ky), "packets", th.TextMuted)
+	ky, keyW := g.Min.Y, gtx.Dp(matrixKeyDp-24) // the key's room from kx to the pane's padding
+	p.text(gtx, th, image.Pt(kx, ky), "packets", keyW, th.TextMuted)
 	ky += gtx.Dp(20)
 	for v := int64(1); v <= peak; v *= 10 {
 		lv := level(v, peak)
 		fillRect(gtx.Ops, image.Rect(kx, ky, kx+cs, ky+cs), th.Surface)
 		fillRect(gtx.Ops, p.square(gtx, kx, ky, lv), lerpColor(th.Bars, th.NodeStroke, float32(lv)/(matrixLevels-1)))
-		textAt(gtx, th, image.Pt(kx+cs+gtx.Dp(8), ky+(cs-measure(gtx, th, "1").Y)/2), countText(v), th.TextMuted)
+		p.text(gtx, th, image.Pt(kx+cs+gtx.Dp(8), ky+(cs-measure(gtx, th, "1").Y)/2), countText(v), keyW-cs-gtx.Dp(8), th.TextMuted)
 		ky += cs + gtx.Dp(6)
 	}
-	textAt(gtx, th, image.Pt(kx, ky+gtx.Dp(4)), "most "+countText(peak), th.TextMuted)
+	p.text(gtx, th, image.Pt(kx, ky+gtx.Dp(4)), "most "+countText(peak), keyW, th.TextMuted)
+}
+
+type footText struct {
+	s    string
+	x, w int // where it starts and its room, in pixels
+	line int // 0 or 1
+}
+
+// footer lays out the notes under a grid from gx0 to gx1: what isn't shown (more endpoints) and
+// how to read it, one note a line. They start under the grid, or at the pane's padding when they
+// don't fit there, and end before the key if it is drawn, else at the padding. Both share one
+// line when they fit; each is shortened with "…" to its room.
+func (p *Matrix) footer(gtx layout.Context, th *Theme, more, gx0, gx1 int, key bool) []footText {
+	pad := gtx.Dp(10)
+	x1 := gtx.Constraints.Max.X - pad
+	if key {
+		x1 = gx1 + gtx.Dp(12)
+	}
+	var notes []string
+	if more > 0 {
+		notes = append(notes, fmt.Sprintf("+%d more endpoints, not shown", more))
+	}
+	notes = append(notes, "rows send, columns receive")
+	widest, both := 0, gtx.Dp(24)*(len(notes)-1)
+	for _, s := range notes {
+		w := measure(gtx, th, s).X
+		widest, both = max(widest, w), both+w
+	}
+	x0 := gx0
+	if x1-x0 < widest {
+		x0 = pad
+	}
+	if len(notes) == 2 && both <= x1-x0 {
+		w := measure(gtx, th, notes[1]).X
+		return []footText{{notes[0], x0, x1 - x0 - w, 0}, {notes[1], x1 - w, w, 0}}
+	}
+	var out []footText
+	for i, s := range notes {
+		out = append(out, footText{s, x0, x1 - x0, i})
+	}
+	return out
+}
+
+// text draws s at at, shortened with "…" to w pixels, and keeps where it went.
+func (p *Matrix) text(gtx layout.Context, th *Theme, at image.Point, s string, w int, c color.NRGBA) image.Point {
+	t := s
+	for r := []rune(s); len(r) > 0 && measure(gtx, th, t).X > w; {
+		r = r[:len(r)-1]
+		t = strings.TrimRight(string(r), " ,") + "…"
+	}
+	sz := textAt(gtx, th, at, t, c)
+	p.texts = append(p.texts, shownText{t, s, image.Rectangle{Min: at, Max: at.Add(sz)}})
+	return sz
 }
 
 // drawHover outlines the cell or label under the pointer and shows its numbers.

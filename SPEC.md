@@ -445,7 +445,10 @@ dir       = "src" | "dst"
   runs the footer says "updating…"; after a rerun that failed or was stopped, with the previous
   list still shown, it says "the last run failed" or "was stopped". The selected finding follows
   a rerun to its place in the new list (same kind, subject, protocol, rule and MAC rows), whether
-  or not the pane is open.
+  or not the pane is open. In a pane too small for its toolbar's widest control, or for the
+  toolbar, the footer and two findings, it says "Too small for the findings: make the pane
+  larger." (#36); narrower rows drop the start time before the kind, and the footer's count
+  shortens with "…" before it meets the sort menu.
 - **Times** (D121(1)): the bar and the Timeline's axis show offsets since the first packet
   (m:ss.mmm, h:mm:ss past an hour); Details and hover text show the offset and the clock time in
   local time with its UTC offset ("0:12.345 · 14:02:23.801 +03:00"; a date where a moment stands
@@ -584,7 +587,11 @@ dir       = "src" | "dst"
   reach (net-large under udp had settled 2.5 times as wide, with tiny nodes).
 - **Matrix pane** (D126(1)–(3), S25): the busiest endpoints in the window and filter (packets sent
   and received) that fit at 14 dp a cell, ordered by address so subnets form blocks (a subnet's
-  border drawn), with "+k more endpoints, not shown". A row's cell is the packets that endpoint sent
+  border drawn), with "+k more endpoints, not shown". Under the grid that note and "rows send,
+  columns receive" share a line when both fit, else take one each, shortened with "…" to the
+  room; the key goes right of the grid only while at least three endpoints fit beside it, else it
+  hides; and with room for fewer than three the pane says "Too small for the matrix: make the
+  pane larger." instead of a grid (#36). A row's cell is the packets that endpoint sent
   to the column's: a square sized on a log scale to the busiest cell shown, in one colour ramp, with
   a key; hovering a cell gives its packets and bytes that way, a label the endpoint's totals. The
   counts are made off the frame from the window's conversation counts each way (at most 512

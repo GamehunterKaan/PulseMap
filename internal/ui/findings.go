@@ -154,6 +154,10 @@ func (p *Findings) layout(gtx layout.Context, th *Theme) {
 		return
 	}
 	p.choose(marks)
+	if p.tooSmall(gtx, th, size) {
+		hint(gtx, th, "Too small for the findings: make the pane larger.")
+		return
+	}
 	p.toolbar(gtx, th)
 	top := p.toolH
 	if st.Partial {
@@ -406,17 +410,16 @@ func (p *Findings) click(r int, _ key.Modifiers) { p.pick(r, true) }
 func (p *Findings) stateText(gtx layout.Context, th *Theme, c *engine.Capture, st engine.FindingsState, described bool) {
 	a, b, bar := stateWords(st, c.Progress(), described)
 	size := gtx.Constraints.Max
-	cy := size.Y / 2
-	centred(gtx, th, a, cy-gtx.Dp(20), 13, th.Text)
+	y := size.Y/2 - gtx.Dp(20)
+	y += centred(gtx, th, a, y, 13, th.Text) + gtx.Dp(4) // each line below the last, however they wrap
 	if bar >= 0 {
 		w := min(gtx.Dp(220), size.X-gtx.Dp(16))
 		x := (size.X - w) / 2
-		fillRect(gtx.Ops, image.Rect(x, cy-gtx.Dp(2), x+w, cy+gtx.Dp(4)), th.Divider)
-		fillRect(gtx.Ops, image.Rect(x, cy-gtx.Dp(2), x+int(float64(w)*bar), cy+gtx.Dp(4)), th.NodeStroke)
-		centred(gtx, th, b, cy+gtx.Dp(10), 12, th.TextMuted)
-		return
+		fillRect(gtx.Ops, image.Rect(x, y, x+w, y+gtx.Dp(6)), th.Divider)
+		fillRect(gtx.Ops, image.Rect(x, y, x+int(float64(w)*bar), y+gtx.Dp(6)), th.NodeStroke)
+		y += gtx.Dp(12)
 	}
-	centred(gtx, th, b, cy+gtx.Dp(2), 12, th.TextMuted)
+	centred(gtx, th, b, y, 12, th.TextMuted)
 }
 
 // stateWords is what the pane says with no list to show: two lines, and how far a bar is
@@ -512,18 +515,12 @@ func (p *Findings) toolbar(gtx layout.Context, th *Theme) {
 		{toggleWidth(gtx, th, "In window"), func(x, y int) { toggle(gtx, th, &p.inWindow, "In window", x, y) }},
 		{toggleWidth(gtx, th, "Matching filter"), func(x, y int) { toggle(gtx, th, &p.matching, "Matching filter", x, y) }},
 	}
-	type placed struct{ x, y int }
-	at := make([]placed, len(controls))
-	x, y := pad, pad+dp(32)
+	ws := make([]int, len(controls))
 	for i, c := range controls {
-		if x > pad && x+c.w > size.X-pad {
-			x, y = pad, y+dp(28)
-		}
-		at[i] = placed{x, y}
-		p.controlAt[i] = image.Pt(x, y)
-		x += c.w + dp(8)
+		ws[i] = c.w
 	}
-	h := y + dp(30)
+	at, h := wrapControls(gtx, ws, size.X)
+	copy(p.controlAt[:], at)
 	p.toolH = h
 	fillRect(gtx.Ops, image.Rect(0, 0, size.X, h), th.Surface)
 	fillRect(gtx.Ops, image.Rect(0, h-1, size.X, h), th.Divider)
@@ -544,12 +541,41 @@ func (p *Findings) toolbar(gtx layout.Context, th *Theme) {
 	st.Pop()
 
 	for i, c := range controls {
-		c.draw(at[i].x, at[i].y)
+		c.draw(at[i].X, at[i].Y)
 	}
 	if f := p.later; f != nil { // the anchors are this frame's now
 		p.later = nil
 		f()
 	}
+}
+
+// wrapControls places controls ws wide in rows under the search field of a toolbar width wide:
+// where each goes, and the toolbar's height.
+func wrapControls(gtx layout.Context, ws []int, width int) ([]image.Point, int) {
+	pad := gtx.Dp(8)
+	at := make([]image.Point, len(ws))
+	x, y := pad, pad+gtx.Dp(32)
+	for i, w := range ws {
+		if x > pad && x+w > width-pad {
+			x, y = pad, y+gtx.Dp(28)
+		}
+		at[i] = image.Pt(x, y)
+		x += w + gtx.Dp(8)
+	}
+	return at, y + gtx.Dp(30)
+}
+
+// tooSmall reports whether size can't hold the toolbar's widest control, or the toolbar, the
+// footer and two rows: then the pane says so rather than draw over itself (#36).
+func (p *Findings) tooSmall(gtx layout.Context, th *Theme, size image.Point) bool {
+	ws := []int{
+		toolButtonWidth(gtx, th, "Strength: "+findingStrengths[p.s.choice.minGrade]),
+		toolButtonWidth(gtx, th, p.kindsLabel()),
+		toggleWidth(gtx, th, "In window"),
+		toggleWidth(gtx, th, "Matching filter"),
+	}
+	_, h := wrapControls(gtx, ws, size.X)
+	return slices.Max(ws) > size.X-2*gtx.Dp(8) || h+gtx.Dp(findingFootH)+2*gtx.Dp(findingRowH) > size.Y
 }
 
 // kindsLabel is the kind button's text: "Kinds: all 7" or "Kinds: 5 of 7".
@@ -659,11 +685,12 @@ func (p *Findings) footer(gtx layout.Context, th *Theme, st engine.FindingsState
 	case engine.FindingsStopped:
 		note += " · the last run was stopped"
 	}
-	label(gtx, th, note, dp(8), y+dp(2), 12, th.TextMuted, false)
-
 	s := "Sort: " + findingSorts[p.sortBy]
 	w := textWidth(gtx, th, s) + dp(22)
 	x := size.X - w - dp(4)
+	if note = p.small.fit(note, x-dp(16)); note != "…" { // left of Sort, or not at all
+		label(gtx, th, note, dp(8), y+dp(2), 12, th.TextMuted, false)
+	}
 	p.sortAt = image.Pt(x, y)
 	st0 := op.Offset(image.Pt(x, y)).Push(gtx.Ops)
 	p.sortBtn.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
@@ -700,12 +727,16 @@ func (p *Findings) drawRow(gtx layout.Context, th *Theme, r, y, w, h int) {
 		}
 	}
 	tx := dp(34)
-	tw := p.small.width(row.when)
+	when := row.when
+	tw := p.small.width(when)
+	if w-tw-dp(16)-tx < dp(60) { // too narrow for both: the title keeps the room
+		when, tw = "", 0
+	}
 	sc := th.TextMuted // muted text reads too faintly on the selected row's fill
 	if p.strength(r) == selected {
 		sc = th.Text
 	}
-	p.small.paint(gtx, row.when, w-dp(10)-tw, y+dp(4), tw, line, false, sc)
+	p.small.paint(gtx, when, w-dp(10)-tw, y+dp(4), tw, line, false, sc)
 	tc := th.Text
 	if f.Kind.Context() {
 		tc = th.TextMuted
@@ -817,17 +848,18 @@ func label(gtx layout.Context, th *Theme, s string, x, y int, sp unit.Sp, c colo
 }
 
 // centred draws s centred across the pane at y, on up to two lines.
-func centred(gtx layout.Context, th *Theme, s string, y int, sp unit.Sp, c color.NRGBA) {
+func centred(gtx layout.Context, th *Theme, s string, y int, sp unit.Sp, c color.NRGBA) int {
 	if s == "" {
-		return
+		return 0
 	}
 	l := material.Label(th.M, sp, s)
 	l.Color, l.MaxLines, l.Alignment = c, 2, text.Middle
 	st := op.Offset(image.Pt(gtx.Dp(8), y)).Push(gtx.Ops)
+	defer st.Pop()
 	g := gtx
-	g.Constraints = layout.Exact(image.Pt(max(gtx.Constraints.Max.X-gtx.Dp(16), 0), gtx.Dp(40)))
-	l.Layout(g)
-	st.Pop()
+	w := max(gtx.Constraints.Max.X-gtx.Dp(16), 0)
+	g.Constraints = layout.Constraints{Min: image.Pt(w, 0), Max: image.Pt(w, gtx.Dp(40))}
+	return l.Layout(g).Size.Y
 }
 
 func toolButtonWidth(gtx layout.Context, th *Theme, s string) int {
