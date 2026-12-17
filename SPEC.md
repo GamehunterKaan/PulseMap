@@ -418,7 +418,7 @@ dir       = "src" | "dst"
   triangle at its start over the activity, and tints the selected finding's spans. Context
   findings are marked nowhere. Every control is also a command (D42): "Search findings"
   (Ctrl+Shift+F; Escape leaves the field), "Findings strength…", "Finding kinds…" and the two
-  toggles. Where the toolbar is too narrow its controls wrap to a further line. While a rerun
+  toggles; each brings the pane to the front first. Where the toolbar is too narrow its controls wrap to a further line. While a rerun
   runs the footer says "updating…"; after a rerun that failed or was stopped, with the previous
   list still shown, it says "the last run failed" or "was stopped". The selected finding follows
   a rerun to its place in the new list (same kind, subject, protocol, rule and MAC rows), whether

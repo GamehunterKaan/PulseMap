@@ -396,9 +396,22 @@ func TestFindingsKindsClick(t *testing.T) {
 	}
 }
 
-// Every Findings control is also a command (D42): search, strength, kinds and both toggles.
+// Every Findings control is also a command (D42): search, strength, kinds and both toggles. A
+// command brings the pane to the front first: here it starts as a tab behind Details.
 func TestFindingsCommands(t *testing.T) {
 	h, p := findingsHarness(t, DarkPalette, image.Pt(1280, 800))
+	h.v.dock.Move(PaneFindings, h.v.dock.Root.stackOf(PaneDetails), ZoneCentre)
+	h.v.dock.Show(PaneDetails)
+	h.frame()
+	h.run("Finding kinds…")
+	h.frame()
+	if s := h.v.dock.Root.stackOf(PaneFindings); s.Tabs[s.Active] != PaneFindings || !h.v.menu.open ||
+		h.v.menu.titles()[0] != "Show every kind" {
+		t.Fatalf("active %v, menu open %v %v", s.Tabs[s.Active], h.v.menu.open, h.v.menu.titles())
+	}
+	h.press(key.NameEscape, 0)
+	h.v.dock.Show(PaneDetails)
+	h.frame()
 	h.run("Search findings") // gives the search field the caret
 	h.frame()
 	gtx := h.gtx()

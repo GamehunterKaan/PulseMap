@@ -37,7 +37,8 @@ import (
 func init() {
 	registerPane(PaneFindings, func(v *View) pane {
 		p := &Findings{s: &v.shared, wake: v.redraw, focused: func() bool { return v.hasFocus(PaneFindings) },
-			menu: func(at image.Point, entries []menuEntry) { v.paneMenu(PaneFindings, at, entries) }}
+			menu:  func(at image.Point, entries []menuEntry) { v.paneMenu(PaneFindings, at, entries) },
+			front: func() { v.dock.Show(PaneFindings); v.focus = PaneFindings }}
 		p.reset()
 		return p
 	})
@@ -67,6 +68,7 @@ type Findings struct {
 	wake    func()
 	focused func() bool
 	menu    func(at image.Point, entries []menuEntry) // opens a menu at a pane-local point
+	front   func()                                    // brings the pane to the front of its stack and focuses it
 	t       table
 
 	search                 widget.Editor
@@ -83,6 +85,7 @@ type Findings struct {
 	bold, small            cellText
 	copy                   *string // a finding's text for the clipboard, written on the next frame
 	focusSearch            bool    // give the search field the caret on the next frame
+	later                  func()  // a menu a command asked for, opened once the toolbar is drawn
 
 	rows      *findingRows      // the served list in words
 	making    bool              // words are being made
@@ -119,7 +122,7 @@ type shownKey struct {
 }
 
 func (p *Findings) reset() {
-	*p = Findings{s: p.s, wake: p.wake, focused: p.focused, menu: p.menu, minGrade: engine.GradeLow,
+	*p = Findings{s: p.s, wake: p.wake, focused: p.focused, menu: p.menu, front: p.front, minGrade: engine.GradeLow,
 		hidden: map[engine.FindingKind]bool{}, made: make(chan *findingRows, 1),
 		bold: cellText{font: font.Font{Weight: font.Bold}}}
 	p.search.SingleLine, p.search.Submit = true, true
@@ -545,6 +548,10 @@ func (p *Findings) toolbar(gtx layout.Context, th *Theme) {
 	for i, c := range controls {
 		c.draw(at[i].x, at[i].y)
 	}
+	if f := p.later; f != nil { // the anchors are this frame's now
+		p.later = nil
+		f()
+	}
 }
 
 // kindsLabel is the kind button's text: "Kinds: all 7" or "Kinds: 5 of 7".
@@ -753,9 +760,9 @@ func (p *Findings) commands() []command {
 	}
 	cmds = append(cmds,
 		command{title: "Search findings", keys: []key.Filter{{Name: "F", Required: ctrl | key.ModShift}}, ok: listed,
-			run: func() { p.focusSearch = true }},
-		command{title: "Findings strength…", ok: listed, run: p.strengthMenu},
-		command{title: "Finding kinds…", ok: listed, run: p.kindsMenu},
+			run: func() { p.front(); p.focusSearch = true }},
+		command{title: "Findings strength…", ok: listed, run: func() { p.front(); p.later = p.strengthMenu }},
+		command{title: "Finding kinds…", ok: listed, run: func() { p.front(); p.later = p.kindsMenu }},
 		command{title: "Findings in window only (on or off)", ok: listed, run: func() { p.inWindow.Value = !p.inWindow.Value }},
 		command{title: "Findings matching filter only (on or off)", ok: listed, run: func() { p.matching.Value = !p.matching.Value }},
 	)

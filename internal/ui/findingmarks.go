@@ -118,20 +118,24 @@ type findingMarks struct {
 	list  []engine.Finding
 	over  engine.Window
 	width int
-	cover []bool         // by column: inside some finding's span
+	cover []bool         // by column: inside some finding's span; nil when not asked for
 	start []engine.Grade // by column: the strongest finding starting there; 0: none
 }
 
-// update works the columns out again if list, over or width differ from the last time.
-func (m *findingMarks) update(list []engine.Finding, over engine.Window, width int) {
+// update works the columns out again if list, over or width differ from the last time; spans
+// only if cover.
+func (m *findingMarks) update(list []engine.Finding, over engine.Window, width int, cover bool) {
 	if sameList(m.list, list) && m.over == over && m.width == width {
 		return
 	}
 	m.list, m.over, m.width = list, over, width
-	m.cover = grow(m.cover[:0], width)[:width]
 	m.start = grow(m.start[:0], width)[:width]
-	clear(m.cover)
 	clear(m.start)
+	m.cover = m.cover[:0]
+	if cover {
+		m.cover = grow(m.cover, width)[:width]
+		clear(m.cover)
+	}
 	d := over.End - over.Start
 	if d <= 0 || width <= 0 {
 		return
@@ -146,9 +150,10 @@ func (m *findingMarks) update(list []engine.Finding, over engine.Window, width i
 			if s.End < over.Start || s.Start > over.End {
 				continue
 			}
-			x0, x1 := max(col(s.Start), 0), min(col(s.End), width-1)
-			for x := x0; x <= x1; x++ {
-				m.cover[x] = true
+			if cover {
+				for x := max(col(s.Start), 0); x <= min(col(s.End), width-1); x++ {
+					m.cover[x] = true
+				}
 			}
 			if j == 0 && s.Start >= over.Start {
 				x := min(col(s.Start), width-1)
@@ -160,13 +165,13 @@ func (m *findingMarks) update(list []engine.Finding, over engine.Window, width i
 
 // runs is the covered columns as rectangles from y0 to y1.
 func (m *findingMarks) runs(y0, y1 int, out []image.Rectangle) []image.Rectangle {
-	for x := 0; x < m.width; {
+	for x := 0; x < len(m.cover); {
 		if !m.cover[x] {
 			x++
 			continue
 		}
 		x0 := x
-		for x < m.width && m.cover[x] {
+		for x < len(m.cover) && m.cover[x] {
 			x++
 		}
 		out = append(out, image.Rect(x0, y0, x, y1))
@@ -179,7 +184,7 @@ func (m *findingMarks) runs(y0, y1 int, out []image.Rectangle) []image.Rectangle
 func (t *Timeline) stripMarks(gtx layout.Context, th *Theme, size image.Point, span engine.Window) {
 	list, _, _ := t.s.view().Findings()
 	m := &t.stripM
-	m.update(list, span, size.X)
+	m.update(list, span, size.X, true)
 	dp := func(v float32) int { return gtx.Dp(unit.Dp(v)) }
 	t.rs = m.runs(size.Y-dp(2), size.Y, t.rs[:0])
 	rects(gtx.Ops, t.rs, withAlpha(th.Finding, 0xa0))
@@ -213,7 +218,7 @@ func (t *Timeline) activityMarks(gtx layout.Context, th *Theme, size image.Point
 	}
 	list, _, _ := t.s.view().Findings()
 	m := &t.winM
-	m.update(list, win, size.X)
+	m.update(list, win, size.X, false)
 	r := float32(gtx.Dp(4))
 	var p clip.Path
 	p.Begin(gtx.Ops)
