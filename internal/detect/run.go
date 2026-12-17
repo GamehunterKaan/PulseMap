@@ -1,13 +1,16 @@
 package detect
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"log"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"unicode/utf8"
 
 	"github.com/GamehunterKaan/PulseMap/internal/engine"
 )
@@ -129,7 +132,31 @@ func (r *Run) pass(ctx context.Context, p, prev *pass, cfg Config, rerun bool) {
 	if res.scanErr != nil {
 		log.Printf("pulsemap: detection: reading the packets failed (%v); not looked for: %s", res.scanErr, strings.Join(res.unread, ", "))
 	}
-	r.hand(p, toSet(res.findings, res.omitted, s.key(), len(r.c.Flows())))
+	set := toSet(res.findings, res.omitted, s.key(), len(r.c.Flows()))
+	if res.scanErr != nil { // the pane says which kinds weren't looked for, and why
+		for _, name := range res.unread {
+			if k, ok := engine.KindByName(name); ok {
+				set.Unread = append(set.Unread, k)
+			}
+		}
+		slices.Sort(set.Unread)
+		if len(set.Unread) > 0 { // the engine wants the reason exactly when kinds are named
+			set.UnreadErr = cmp.Or(oneLine(res.scanErr.Error(), 256), "unreadable")
+		}
+	}
+	r.hand(p, set)
+}
+
+// oneLine is s on one line, cut to at most n bytes on a rune boundary.
+func oneLine(s string, n int) string {
+	s = strings.Join(strings.Fields(s), " ")
+	if len(s) > n {
+		s = s[:n]
+		for !utf8.ValidString(s) {
+			s = s[:len(s)-1]
+		}
+	}
+	return s
 }
 
 // hand gives set to the capture unless p was stopped or superseded meanwhile.

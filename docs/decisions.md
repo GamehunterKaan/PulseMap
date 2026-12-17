@@ -1316,7 +1316,9 @@ of the flows that carried them, and a windowed finding's `nWindow` is that span.
 *The price:* (1) a rule matching thousands of conversations gives thousands of findings, of which
 1,000 are kept (D25), and a rule whose filter matches only part of a flow's packets counts the
 whole direction (filters are per flow, D191(6)); (3) a flow that also carried other ICMP widens
-the span, within the window.
+the span, within the window. All rules share the `watch` kind's 1,000 findings, so a broad rule
+can push a narrow rule's findings of the same grade out; and a broad rule at the flow cap offers up
+to one candidate a conversation, trimmed as they come (D25).
 
 **D190. M3's file ownership and the findings cache (main session, 2026-12-17).**
 From the advisor's M3 decisions ahead (PulseMap-notes\advisor-m3-decisions-ahead.md, section 0),

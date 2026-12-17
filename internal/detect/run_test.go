@@ -278,4 +278,7 @@ func TestDamagedIndex(t *testing.T) {
 	if !strings.Contains(logged.String(), "pulsemap: detection: reading the packets failed") {
 		t.Errorf("not logged: %q", logged.String())
 	}
+	if _, _, st := c.Findings(); len(st.Unread) != len(recordKinds) || st.UnreadErr == "" {
+		t.Errorf("state: unread %v, %q; want the %d record kinds and why", st.Unread, st.UnreadErr, len(recordKinds))
+	}
 }

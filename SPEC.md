@@ -142,7 +142,8 @@ a kind holds at most 4,000, and the record scan's counts become findings only fo
 messages are counted per endpoint in a window counted in half-window slices, so a burst within
 the window is always seen and one up to 1.5 times as long may be (D181). If the scan fails (a
 damaged block) its kinds find nothing and the error is logged ("pulsemap: detection: reading the
-packets failed"); the findings state is to name them (M3-contract, the `Unread` proposal). The
+packets failed"); the set names them in `Unread`, sorted, with the error on one line of at most
+256 bytes in `UnreadErr`, so the pane can say what wasn't looked for. The
 `mac.*` kinds read `MACs()` (D183): `mac.two-macs` is two of an address's MACs both seen over at
 least the threshold's stretch (from the later first message to the earlier last one), and
 `mac.change` a MAC first seen after the one before it stopped, those two being exclusive for a
