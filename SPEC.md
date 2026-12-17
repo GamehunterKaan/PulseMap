@@ -491,6 +491,17 @@ dir       = "src" | "dst"
   default leaves the file. The pane scrolls by whole rows (the wheel a row a notch, a press on the
   bar's track a page). While a field has the caret the window's shortcuts pause; Escape leaves
   it. Smaller than 280 × 120 dp it says "Too small for the settings: make the pane larger."
+  Under the Watch rule kind, the watch rules (D148(1), D191(2), T4): two lines say a rule is a
+  filter whose matching conversations become findings, and that rules are saved in settings.json
+  with their filters, addresses included. Each rule: its name, "Strength: Low/Medium/High" (a
+  menu), "At least n packets" and Delete (on one line from 620 dp, else a line each for the name,
+  the strength and the packets), then its filter. A filter detection refuses (one that doesn't
+  parse, or uses `finding`) is kept and saved but underlined, its field bordered in the warning
+  colour, with "! <why>: this rule is left out until it is fixed". "Add rule" adds "Rule n",
+  strength medium, scrolled to with its name selected; at 32 rules it is off and says "At most 32
+  rules: delete one to add another." "Save filter as watch rule" (a command, available while a
+  filter that can be a rule is in effect and under 32 rules) adds the filter in effect the same
+  way and brings the pane.
 - **Small panes** (#36, #39): no text overlaps another or is cut mid-word; a text that has no
   room shortens with "…" or is left out. Lanes' names take at most what leaves a few bars beside
   them and "Scale:" gives way before the chips; the Flows table's headers and cells shorten to

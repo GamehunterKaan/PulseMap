@@ -239,13 +239,7 @@ func (f *filterBar) Layout(gtx layout.Context, th *Theme, v *View) layout.Dimens
 	e.Color, e.HintColor, e.SelectionColor = th.Text, th.TextMuted, th.Selection
 	e.Layout(eg)
 	if f.err != nil {
-		// Underline the token at fault, measured as the editor shapes the text before it.
-		t := f.editor.Text()
-		x0 := textWidth(eg, th, t[:min(f.err.Pos, len(t))])
-		x1 := textWidth(eg, th, t[:min(max(f.err.End, f.err.Pos), len(t))])
-		x1 = max(x1, x0+gtx.Dp(6)) // a missing token at the end still gets a mark
-		y := eg.Constraints.Max.Y - gtx.Dp(2)
-		fillRect(gtx.Ops, image.Rect(x0, y, x1, y+gtx.Dp(2)), th.Playhead)
+		underlineFault(eg, th, f.editor.Text(), f.err)
 	}
 	cl.Pop()
 	off.Pop()
@@ -279,6 +273,16 @@ func (f *filterBar) Layout(gtx layout.Context, th *Theme, v *View) layout.Dimens
 		op.Defer(gtx.Ops, m.Stop())
 	}
 	return layout.Dimensions{Size: image.Pt(w, h)}
+}
+
+// underlineFault underlines the part of t at fault in a 13 sp editor laid out in gtx, measured
+// as the editor shapes the text before it: the filter field's and a watch rule's.
+func underlineFault(gtx layout.Context, th *Theme, t string, err *engine.FilterError) {
+	x0 := textWidth(gtx, th, t[:min(max(err.Pos, 0), len(t))])
+	x1 := textWidth(gtx, th, t[:min(max(err.End, err.Pos, 0), len(t))])
+	x1 = max(x1, x0+gtx.Dp(6)) // a missing token at the end still gets a mark
+	y := gtx.Constraints.Max.Y - gtx.Dp(2)
+	fillRect(gtx.Ops, image.Rect(x0, y, x1, y+gtx.Dp(2)), th.Playhead)
 }
 
 // textWidth is how wide s is in the filter field's font.

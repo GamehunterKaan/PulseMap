@@ -1576,7 +1576,10 @@ an out-of-range or empty value to its range or default and says so; "Reset" and 
 show when changed; "Reset all to defaults" clears every override but the watch rules. (4)
 Narrower than 460 dp a threshold takes two lines. (5) The pane scrolls by whole rows, so no text
 is cut by its edge. (6) A press in a pane now takes the caret only out of the filter field, not a
-pane's own field (it took the Findings search field's too). *Provisional:* where it opens and
+pane's own field (it took the Findings search field's too). (7) The watch rules sit under the
+Watch rule kind, in the order kept; a broken rule is kept and saved (T4) and says it is left
+out; new rules, from "Add rule" or "Save filter as watch rule", are named "Rule n", strength
+medium, their name selected to type over. *Provisional:* where it opens and
 folded-or-open go to the product owner as pictures, in
 `PulseMap-notes\m3-findings\settings\` (beside Findings or beside the Graph, folded or all open,
 both themes); the recommendation is beside the Graph, folded.

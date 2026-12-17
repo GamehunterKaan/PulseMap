@@ -51,9 +51,15 @@ type Settings struct {
 	origin   image.Point     // where the row being drawn starts, in the pane: for the text record
 	bar      image.Rectangle // the scroll bar's track, as last drawn
 	kinds    []*kindSetting  // in Detectors' order
+	rules    []*ruleSetting  // the watch rules, in their order
 	loaded   bool            // the fields hold the settings in effect
 	resetAll widget.Clickable
-	small    bool // said it is too small, last frame
+	addRule  widget.Clickable
+	addAt    image.Rectangle // "Add rule" as last drawn, in the pane: for tests
+	small    bool            // said it is too small, last frame
+	// A rule just added: scrolled into view next frame, and its name given the caret.
+	reveal    *ruleSetting
+	focusName bool
 }
 
 // kindSetting is one detector's row: its box, and its thresholds shown when open.
@@ -105,6 +111,13 @@ func (s *Settings) typing(gtx layout.Context) bool {
 			}
 		}
 	}
+	for _, r := range s.rules {
+		for _, ed := range r.editors() {
+			if gtx.Focused(ed) {
+				return true
+			}
+		}
+	}
 	return false
 }
 
@@ -120,6 +133,10 @@ func (s *Settings) load(cfg detect.Config) {
 			vs.ed.SetText(numberText(v, vs.t.Integer))
 			vs.note = ""
 		}
+	}
+	s.rules = s.rules[:0]
+	for _, w := range cfg.Watch {
+		s.rules = append(s.rules, newRule(w))
 	}
 	s.loaded = true
 }
@@ -151,11 +168,13 @@ func (vs *valueSetting) value() (float64, string) {
 	return c, ""
 }
 
-// config is the settings the fields ask for: only what differs from the defaults. The watch
-// rules are kept as they are.
+// config is the settings the fields ask for: only what differs from the defaults, and the watch
+// rules, broken ones included (T4).
 func (s *Settings) config() detect.Config {
-	cur := s.v.prefs.settings.Findings.Config
-	cfg := detect.Config{Watch: slices.Clone(cur.Watch)}
+	var cfg detect.Config
+	for _, r := range s.rules {
+		cfg.Watch = append(cfg.Watch, r.rule())
+	}
 	for _, k := range s.kinds {
 		if k.d.On && !k.on {
 			cfg.Off = append(cfg.Off, k.d.Name)
@@ -219,16 +238,19 @@ func (s *Settings) layout(gtx layout.Context, th *Theme) {
 					changed = true
 				}
 			}
-			for {
-				ev, ok := gtx.Event(key.Filter{Focus: &vs.ed, Name: key.NameEscape})
-				if !ok {
-					break
-				}
-				if e, ok := ev.(key.Event); ok && e.State == key.Press {
-					gtx.Execute(key.FocusCmd{}) // leave the field
-				}
-			}
+			leaveOnEscape(gtx, &vs.ed)
 		}
+	}
+	for i := 0; i < len(s.rules); i++ {
+		c, del := s.ruleEvents(gtx, s.rules[i])
+		changed = changed || c
+		if del {
+			s.rules = slices.Delete(s.rules, i, i+1)
+			i--
+		}
+	}
+	if s.addRule.Clicked(gtx) && len(s.rules) < watchMost {
+		s.newRule(detect.WatchRule{})
 	}
 	if changed {
 		s.v.setFindingsConfig(s.config())
@@ -252,6 +274,23 @@ func (s *Settings) layout(gtx layout.Context, th *Theme) {
 			vs.fieldAt, vs.resetAt = image.Rectangle{}, image.Rectangle{}
 		}
 	}
+	for _, r := range s.rules {
+		r.nameAt, r.filterAt, r.gradeAt, r.leastAt, r.delAt = image.Rectangle{}, image.Rectangle{}, image.Rectangle{}, image.Rectangle{}, image.Rectangle{}
+	}
+	s.addAt = image.Rectangle{}
+	wide := size.X-bw >= gtx.Dp(settingsRuleWideDp)
+	revealAt := -1
+	// The rules: under the watch kind, whose family is titled "Watch rules".
+	addRules := func() {
+		rows = append(rows, row{gtx.Dp(settingsNoteH), func(gtx layout.Context) { s.watchNote(gtx, th) }})
+		for _, r := range s.rules {
+			if r == s.reveal {
+				revealAt = len(rows)
+			}
+			rows = append(rows, row{ruleH(gtx, wide), func(gtx layout.Context) { s.ruleRow(gtx, th, r, wide) }})
+		}
+		rows = append(rows, row{gtx.Dp(settingsAddH), func(gtx layout.Context) { s.addRow(gtx, th) }})
+	}
 	fam := ""
 	for _, k := range s.kinds {
 		if f := family(k.d.Name); f != fam {
@@ -264,6 +303,9 @@ func (s *Settings) layout(gtx layout.Context, th *Theme) {
 				rows = append(rows, row{valueH, func(gtx layout.Context) { s.valueRow(gtx, th, vs, two) }})
 			}
 		}
+		if k.d.Name == watchKind {
+			addRules()
+		}
 	}
 	// The last first row: the one from which the rest all fit.
 	last, rest := len(rows), 0
@@ -272,6 +314,10 @@ func (s *Settings) layout(gtx layout.Context, th *Theme) {
 		rest += rows[last].h
 	}
 	s.scrollEvents(gtx, size, len(rows), last)
+	if revealAt >= 0 { // a rule just added: in view, and the rows after it as far as they fit
+		s.first = min(revealAt, last)
+		s.reveal = nil
+	}
 	s.first = max(min(s.first, last), 0)
 
 	fillRect(gtx.Ops, image.Rectangle{Max: size}, th.Background)
@@ -294,6 +340,10 @@ func (s *Settings) layout(gtx layout.Context, th *Theme) {
 		shown++
 	}
 	view.Pop()
+	if s.focusName && len(s.rules) > 0 { // after the drawing: the field is known to the router
+		gtx.Execute(key.FocusCmd{Tag: &s.rules[len(s.rules)-1].name})
+		s.focusName = false
+	}
 
 	// The scroll bar, when the rows don't all fit.
 	s.bar = image.Rectangle{}

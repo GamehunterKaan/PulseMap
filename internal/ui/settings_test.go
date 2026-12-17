@@ -6,11 +6,15 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"gioui.org/f32"
 	"gioui.org/io/key"
+	"gioui.org/widget"
 
+	"github.com/GamehunterKaan/PulseMap/cmd/pmgen/cases"
 	"github.com/GamehunterKaan/PulseMap/internal/detect"
+	"github.com/GamehunterKaan/PulseMap/internal/engine"
 )
 
 // openSettings shows the settings pane in front, with the first two kinds' thresholds open.
@@ -143,5 +147,139 @@ func TestSettingsEdit(t *testing.T) {
 	h.clickSettings(mid(vs.resetAt))
 	if len(saved().Thresholds) != 0 || vs.ed.Text() != numberText(vs.t.Default, vs.t.Integer) {
 		t.Fatalf("Reset left %v, the field %q", saved().Thresholds, vs.ed.Text())
+	}
+}
+
+// The watch rules at every pane size, scrolled to them: a whole rule, a broken one with its
+// message, and "Add rule" (#39, D172).
+func TestSettingsRulesSmallSizes(t *testing.T) {
+	paneSweep(t, PaneSettings, func(h *harness, size image.Point) sweepState {
+		p := h.v.panes[PaneSettings].(*Settings)
+		if len(p.rules) == 0 {
+			p.rules = []*ruleSetting{
+				newRule(detect.WatchRule{Name: "Admin hosts", Filter: "host 10.0.0.1 and tcp port 22", Grade: "high", MinPackets: 10}),
+				newRule(detect.WatchRule{Name: "Broken", Filter: "host 10.0.0.1 and", Grade: "low"}),
+			}
+		}
+		p.first = 1 << 20 // the end: kept to the last first row
+		if p.small {
+			return sweepTooSmall
+		}
+		return sweepDrew
+	})
+}
+
+// Watch rules from the filter bar to detection (D172, D191(2), T4): "Save filter as watch rule"
+// adds the filter in effect as a rule and shows it with its name to type; the name, strength and
+// least packets are kept; a filter detection refuses is kept, underlined and said to be left out;
+// mended, the rerun finds it; "Add rule" stops at 32 and the command with it; Delete removes one.
+func TestWatchRulesEdit(t *testing.T) {
+	cc, err := cases.Generate("watch", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h, _ := detected(t, caseFile(t, "watch"))
+	v := h.v
+	saved := func() []detect.WatchRule { return v.prefs.settings.Findings.Watch }
+	mid := func(r image.Rectangle) image.Point {
+		t.Helper()
+		if r.Empty() {
+			t.Fatal("not drawn")
+		}
+		return r.Min.Add(r.Max).Div(2)
+	}
+	expr := cc.Rules[0].Filter
+	v.filterBar.setText(expr)
+	v.applyFilter()
+	h.waitFilter()
+
+	h.run("Save filter as watch rule")
+	h.frame()
+	p := v.panes[PaneSettings].(*Settings)
+	if v.focus != PaneSettings || len(p.rules) != 1 {
+		t.Fatalf("focus %s, %d rules", v.focus, len(p.rules))
+	}
+	r := p.rules[0]
+	if w := saved(); len(w) != 1 || w[0].Filter != expr || w[0].Name != "Rule 1" || w[0].Grade != "medium" {
+		t.Fatalf("saved %+v", w)
+	}
+	if !h.focusCtx().Focused(&r.name) {
+		t.Fatal("the new rule's name hasn't the caret")
+	}
+	playing := v.playing
+	h.press(key.NameSpace, 0)
+	if v.playing != playing {
+		t.Fatal("Space played while the name had the caret")
+	}
+	replace := func(ed *widget.Editor, s string) {
+		h.r.Queue(key.EditEvent{Range: key.Range{Start: 0, End: ed.Len()}, Text: s})
+		h.frame()
+		h.frame()
+	}
+	replace(&r.name, "Admin watch")
+	h.clickSettings(mid(r.gradeAt))
+	h.chooseEntry("    High")
+	h.clickSettings(mid(r.leastAt))
+	replace(&r.least, "2")
+	if w := saved()[0]; w.Name != "Admin watch" || w.Grade != "high" || w.MinPackets != 2 {
+		t.Fatalf("saved %+v", w)
+	}
+
+	h.clickSettings(mid(r.filterAt))
+	for _, bad := range []string{expr + " and", "finding"} {
+		replace(&r.filter, bad)
+		if r.err == nil || saved()[0].Filter != bad {
+			t.Fatalf("%q: fault %v, saved %q", bad, r.err, saved()[0].Filter)
+		}
+	}
+	replace(&r.filter, expr)
+	if r.err != nil {
+		t.Fatalf("mended, still %v", r.err)
+	}
+	v.settleFindings(time.Now().Add(settleTime))
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		list, _, _ := v.capture.Findings()
+		if slices.ContainsFunc(list, func(f engine.Finding) bool { return f.Kind == kindOf(t, "watch") && f.Rule == 0 }) {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("no finding from the rule after the rerun")
+		}
+		h.frame()
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	for len(p.rules) < watchMost {
+		n := len(p.rules)
+		h.clickSettings(mid(p.addAt))
+		if len(p.rules) != n+1 {
+			t.Fatalf("Add rule at %d rules made %d", n, len(p.rules))
+		}
+	}
+	h.clickSettings(mid(p.addAt))
+	if len(p.rules) != watchMost || len(saved()) != watchMost || v.canSaveFilterAsRule() {
+		t.Fatalf("at %d: %d rules, %d saved, command on %v", watchMost, len(p.rules), len(saved()), v.canSaveFilterAsRule())
+	}
+	last := p.rules[watchMost-1]
+	h.clickSettings(mid(last.delAt))
+	if len(p.rules) != watchMost-1 || slices.Contains(p.rules, last) || len(saved()) != watchMost-1 {
+		t.Fatalf("Delete left %d rules, %d saved", len(p.rules), len(saved()))
+	}
+}
+
+func TestRenderSettingsRules(t *testing.T) {
+	for _, pal := range []Palette{DarkPalette, LightPalette} {
+		t.Run(pal.Name, func(t *testing.T) {
+			h, p := openSettings(t, pal, image.Pt(1280, 800))
+			p.rules = []*ruleSetting{
+				newRule(detect.WatchRule{Name: "Admin hosts", Filter: "host 10.0.0.1 and tcp port 22", Grade: "high", MinPackets: 10}),
+				newRule(detect.WatchRule{Name: "Broken", Filter: "host 10.0.0.1 and", Grade: "low"}),
+			}
+			p.first = 1 << 20
+			h.frame()
+			h.frame()
+			checkRender(t, "settings_rules", pal, h.screenshot())
+		})
 	}
 }
