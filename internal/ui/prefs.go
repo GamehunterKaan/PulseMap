@@ -5,9 +5,13 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"time"
+
+	"github.com/GamehunterKaan/PulseMap/internal/detect"
 )
 
 // The layout and the settings are two versioned JSON files in %APPDATA%\PulseMap (D68), so
@@ -41,6 +45,82 @@ type settingsFile struct {
 	Version    int    `json:"version"`
 	Theme      string `json:"theme"`      // "follow" (Windows), "dark" or "light" (D73)
 	LanesScale string `json:"lanesScale"` // "linear", "lane" or "log" (D126(4))
+	// Findings is detection's overrides (S2): kinds off, thresholds, watch rules. Overrides only.
+	Findings findingsSettings `json:"findings,omitzero"`
+}
+
+// findingsSettings is detect's Config as settings.json keeps it. It is read leniently: an entry
+// that can't be read is dropped, never the file (the theme survives), and the rest normalized.
+type findingsSettings struct{ detect.Config }
+
+func (f *findingsSettings) UnmarshalJSON(b []byte) error {
+	f.Config = detect.Config{}
+	dropped := false
+	each := func(raw json.RawMessage, v any) bool { // decodes one entry; false drops it
+		if json.Unmarshal(raw, v) != nil {
+			dropped = true
+			return false
+		}
+		return true
+	}
+	var top map[string]json.RawMessage
+	each(b, &top)
+	var offs []json.RawMessage
+	if top["off"] != nil && each(top["off"], &offs) {
+		for _, o := range offs {
+			var k string
+			if each(o, &k) {
+				f.Off = append(f.Off, k)
+			}
+		}
+	}
+	var kinds map[string]json.RawMessage
+	if top["thresholds"] != nil && each(top["thresholds"], &kinds) {
+		for kind, raw := range kinds {
+			var keys map[string]json.RawMessage
+			if !each(raw, &keys) {
+				continue
+			}
+			for key, rv := range keys {
+				var v float64
+				if each(rv, &v) {
+					if f.Thresholds == nil {
+						f.Thresholds = map[string]map[string]float64{}
+					}
+					if f.Thresholds[kind] == nil {
+						f.Thresholds[kind] = map[string]float64{}
+					}
+					f.Thresholds[kind][key] = v
+				}
+			}
+		}
+	}
+	var rules []json.RawMessage
+	if top["watch"] != nil && each(top["watch"], &rules) {
+		for _, r := range rules {
+			var w detect.WatchRule
+			if each(r, &w) {
+				f.Watch = append(f.Watch, w)
+			}
+		}
+	}
+	if dropped {
+		log.Printf("pulsemap: %s: some findings settings couldn't be read and were left out", settingsName)
+	}
+	f.Normalize()
+	return nil
+}
+
+// clone is a deep copy of c: detect normalizes the Config it is given in place.
+func clone(c detect.Config) detect.Config {
+	out := detect.Config{Off: slices.Clone(c.Off), Watch: slices.Clone(c.Watch)}
+	for kind, vals := range c.Thresholds {
+		if out.Thresholds == nil {
+			out.Thresholds = map[string]map[string]float64{}
+		}
+		out.Thresholds[kind] = maps.Clone(vals)
+	}
+	return out
 }
 
 func defaultSettings() settingsFile {

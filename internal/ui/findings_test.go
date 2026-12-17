@@ -15,6 +15,7 @@ import (
 	"gioui.org/f32"
 	"gioui.org/io/key"
 
+	"github.com/GamehunterKaan/PulseMap/cmd/pmgen/cases"
 	"github.com/GamehunterKaan/PulseMap/internal/detect"
 	"github.com/GamehunterKaan/PulseMap/internal/engine"
 )
@@ -642,5 +643,76 @@ func TestFindingsUnreadBanner(t *testing.T) {
 	}
 	if p.bodyTop != p.toolH+int(findingBanner) { // the harness draws at 1 px a dp
 		t.Fatalf("list starts at %d, the toolbar ends at %d: one banner between", p.bodyTop, p.toolH)
+	}
+}
+
+// Watch rules from the settings reach detection (#27, S3): a change waits 1 s to settle, then
+// detection reruns with the rules, and their findings come; Start uses the saved rules.
+func TestWatchRulesRerun(t *testing.T) {
+	cc, err := cases.Generate("watch", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h, _ := detected(t, caseFile(t, "watch"))
+	v := h.v
+	watchFound := func() int {
+		list, _, _ := v.capture.Findings()
+		n := 0
+		for _, f := range list {
+			if f.Kind == kindOf(t, "watch") {
+				n++
+			}
+		}
+		return n
+	}
+	if n := watchFound(); n != 0 {
+		t.Fatalf("%d watch findings with no rules", n)
+	}
+	var cfg detect.Config
+	for _, r := range cc.Rules {
+		cfg.Watch = append(cfg.Watch, detect.WatchRule{Name: r.Name, Filter: r.Filter, Grade: r.Grade})
+	}
+	if len(cfg.Watch) == 0 {
+		t.Fatal("the watch case has no rules")
+	}
+	v.setFindingsConfig(cfg)
+	t0 := time.Now()
+	if at := v.settleFindings(t0); !at.Equal(t0.Add(settleTime)) {
+		t.Fatalf("a change waits until %v, want %v", at, t0.Add(settleTime))
+	}
+	if at := v.settleFindings(t0.Add(settleTime / 2)); at.IsZero() || !v.findingsDirty {
+		t.Fatal("reran before the change had settled")
+	}
+	if at := v.settleFindings(t0.Add(settleTime)); !at.IsZero() || v.findingsDirty {
+		t.Fatal("didn't rerun once the change had settled")
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	for watchFound() == 0 {
+		if time.Now().After(deadline) {
+			_, _, st := v.capture.Findings()
+			t.Fatalf("no watch finding after the rerun: phase %v (%v)", st.Phase, st.Err)
+		}
+		h.frame()
+		time.Sleep(10 * time.Millisecond)
+	}
+	list, _, _ := v.capture.Findings()
+	for _, f := range list {
+		if f.Kind == kindOf(t, "watch") && int(f.Rule) >= len(cfg.Watch) {
+			t.Fatalf("a watch finding names rule %d of %d", f.Rule, len(cfg.Watch))
+		}
+	}
+
+	// A capture opened after the change starts with the saved rules.
+	v.prefs.settings.Findings.Config = cfg
+	if err := v.Open(caseFile(t, "watch")); err != nil {
+		t.Fatal(err)
+	}
+	deadline = time.Now().Add(10 * time.Second)
+	for watchFound() == 0 {
+		if time.Now().After(deadline) {
+			t.Fatal("no watch finding in a capture opened with the saved rules")
+		}
+		h.frame()
+		time.Sleep(10 * time.Millisecond)
 	}
 }

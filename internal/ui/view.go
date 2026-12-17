@@ -160,8 +160,12 @@ type View struct {
 
 	// Detection on the open capture (D190(1)); nil with none. Tests set noDetect, so findings come
 	// only from the stand-ins they set.
-	detect   *detect.Run
-	noDetect bool
+	detect *detect.Run
+	// findingsAt is when the findings settings last changed, waiting 1 s to settle before they
+	// are saved and detection reruns (S3); zero with findingsDirty: stamped on the next frame.
+	findingsAt    time.Time
+	findingsDirty bool
+	noDetect      bool
 
 	panes map[PaneKind]pane // one of each registered kind (pane.go)
 	graph Graph             // the Graph pane's state, kept here so it is reset in place
@@ -263,7 +267,7 @@ func (v *View) receive() {
 		}
 		v.player = player{capture: r.c, name: filepath.Base(r.path), path: r.path, playing: true, speedIdx: v.speedIdx}
 		if !v.noDetect { // before any pane or filter sees the capture, so a finding filter waits
-			v.detect = detect.Start(r.c, detect.Config{}, v.redraw)
+			v.detect = detect.Start(r.c, clone(v.prefs.settings.Findings.Config), v.redraw)
 		}
 		v.menu.open = false // it was for the old capture's items
 		v.resetShared()
@@ -417,6 +421,9 @@ func (v *View) Frame(gtx layout.Context) layout.Dimensions {
 		if at := v.prefs.tick(gtx.Now, v.dock); !at.IsZero() {
 			gtx.Execute(op.InvalidateCmd{At: at})
 		}
+		if at := v.settleFindings(gtx.Now); !at.IsZero() {
+			gtx.Execute(op.InvalidateCmd{At: at})
+		}
 	}()
 	size := gtx.Constraints.Max
 	fillRect(gtx.Ops, image.Rectangle{Max: size}, v.th.Background)
@@ -509,6 +516,34 @@ func (v *View) Close() {
 }
 
 // stopDetect stops detection on the current capture; its findings stay served.
+// setFindingsConfig makes c the findings settings; 1 s after the last change they are saved and
+// detection reruns (S3), not on every keystroke.
+func (v *View) setFindingsConfig(c detect.Config) {
+	c.Normalize()
+	v.prefs.settings.Findings.Config = c
+	v.findingsDirty, v.findingsAt = true, time.Time{}
+}
+
+// settleFindings saves and reruns once the findings settings have been still for settleTime;
+// while they wait it returns when to look again.
+func (v *View) settleFindings(now time.Time) time.Time {
+	if !v.findingsDirty {
+		return time.Time{}
+	}
+	if v.findingsAt.IsZero() {
+		v.findingsAt = now
+	}
+	if at := v.findingsAt.Add(settleTime); now.Before(at) {
+		return at
+	}
+	v.findingsDirty = false
+	v.prefs.saveSettings()
+	if v.detect != nil {
+		v.detect.Rerun(clone(v.prefs.settings.Findings.Config))
+	}
+	return time.Time{}
+}
+
 func (v *View) stopDetect() {
 	if v.detect != nil {
 		v.detect.Stop()

@@ -33,6 +33,9 @@ func Run(v *View, capture string) error {
 	for {
 		switch e := w.Event().(type) {
 		case app.DestroyEvent:
+			if v.findingsDirty { // changed less than a second ago: keep it
+				v.prefs.saveSettings()
+			}
 			v.prefs.flush(v.dock)
 			return e.Err
 		case app.ConfigEvent:

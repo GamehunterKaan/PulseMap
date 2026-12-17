@@ -3,6 +3,8 @@ package ui
 import (
 	"os"
 	"path/filepath"
+	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -136,5 +138,44 @@ func TestSettings(t *testing.T) {
 	v.prefs.flush(v.dock)
 	if s := loadSettings(dir); s.Theme != "dark" {
 		t.Fatal(s)
+	}
+}
+
+// The findings settings (S2) are read leniently: an entry that can't be read is left out, never
+// the file, so the theme survives; the rest is normalized; what is saved reads back the same.
+func TestFindingsSettingsFile(t *testing.T) {
+	dir := t.TempDir()
+	write := func(s string) {
+		if err := os.WriteFile(filepath.Join(dir, settingsName), []byte(s), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(`{"version": 1, "theme": "dark", "findings": 7}`)
+	if s := loadSettings(dir); s.Theme != "dark" || s.Findings.Off != nil || s.Findings.Thresholds != nil || s.Findings.Watch != nil {
+		t.Fatalf(`"findings": 7 gave theme %q, findings %+v`, s.Theme, s.Findings)
+	}
+	write(`{"version": 1, "theme": "light", "findings": {
+		"off": ["no.such.kind", "scan.port", 3],
+		"thresholds": {"scan.port": {"ports": "many", "seconds": 99999, "nope": 1}, "scan.sweep": 5},
+		"watch": [{"name": "telnet", "filter": "tcp port 23", "grade": "high"}, 5, {"name": "x", "filter": "udp", "grade": "loud"}]}}`)
+	s := loadSettings(dir)
+	f := s.Findings
+	if s.Theme != "light" || !slices.Equal(f.Off, []string{"scan.port"}) || len(f.Thresholds) != 1 ||
+		len(f.Thresholds["scan.port"]) != 1 || f.Thresholds["scan.port"]["seconds"] != 3600 ||
+		len(f.Watch) != 2 || f.Watch[0].Name != "telnet" || f.Watch[1].Grade != "medium" {
+		t.Fatalf("read %+v, theme %q", f, s.Theme)
+	}
+	if _, err := os.Stat(filepath.Join(dir, settingsName+".bad")); err == nil {
+		t.Fatal("a bad findings entry moved the whole file aside")
+	}
+	p := prefs{dir: dir, settings: s}
+	p.saveSettings()
+	if back := loadSettings(dir); !reflect.DeepEqual(back, s) {
+		t.Fatalf("saved %+v, read back %+v", s, back)
+	}
+	p.settings.Findings = findingsSettings{}
+	p.saveSettings()
+	if b, _ := os.ReadFile(filepath.Join(dir, settingsName)); strings.Contains(string(b), "findings") {
+		t.Fatalf("no overrides still wrote findings:\n%s", b)
 	}
 }
