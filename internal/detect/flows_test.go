@@ -35,6 +35,7 @@ func TestFlowTableDetectors(t *testing.T) {
 	for i := range 10 { // beacon.connection, every 60 s ± 1 s; the near miss ± 18 s
 		b.flow(engine.ProtoTCP, "10.0.1.7", uint16(33000+i), "203.0.113.50", 443, time.Duration(60*i+i%2)*s, 4, 4)
 		b.flow(engine.ProtoTCP, "10.0.1.70", uint16(33000+i), "203.0.113.51", 443, time.Duration(60*i+jitter[i]+20)*s, 4, 4)
+		b.flow(engine.ProtoUDP, "10.0.1.71", uint16(33000+i), "239.255.255.250", 1900, time.Duration(60*i)*s, 4, 0) // SSDP: no beacon (D208(1))
 	}
 	ll := b.flow(engine.ProtoTCP, "10.0.1.8", 34000, "10.0.0.35", 22, 0, 100, 100)    // pattern.long-lived
 	half := b.flow(engine.ProtoTCP, "10.0.1.80", 34000, "10.0.0.35", 22, 0, 100, 100) // near miss
@@ -66,7 +67,7 @@ func TestFlowTableDetectors(t *testing.T) {
 	check(t, in, fs, "conn.repeated", map[string]bool{"10.99.7.1": true, "10.99.7.2": false})
 	check(t, in, fs, "outlier.fan-out", map[string]bool{"10.99.8.1": true, "10.99.8.2": false})
 	check(t, in, fs, "outlier.fan-in", map[string]bool{"10.0.0.30": true, "10.0.0.31": false})
-	check(t, in, fs, "beacon.connection", map[string]bool{"10.0.1.7": true, "10.0.1.70": false})
+	check(t, in, fs, "beacon.connection", map[string]bool{"10.0.1.7": true, "10.0.1.70": false, "10.0.1.71": false})
 	check(t, in, fs, "pattern.long-lived", map[string]bool{"10.0.1.8": false, "10.0.1.80": false}) // a 12-minute capture: under an hour (TestLongLived)
 	check(t, in, fs, "pattern.amplification", map[string]bool{"10.0.1.9": true, "10.0.1.10": false})
 	check(t, in, fs, "pattern.dns-volume", map[string]bool{"10.0.1.11": true, "10.0.1.12": false})

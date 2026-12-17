@@ -165,7 +165,10 @@ ways that matched (at least the rule's `MinPackets`), graded as the rule says, `
 redirect findings span their messages: the window (or the capture) cut to the first and last
 packets of the flows that carried them; a sweep names its sender's own addresses as MAC entry
 rows; `health.resent` counts a way only if the other way answered (a SYN-ACK, an ACK or data), so
-SYNs sent again to no one stay `conn.failed`'s or a flood's. Not yet landed: UDP probes refused by ICMP port unreachable.
+SYNs sent again to no one stay `conn.failed`'s or a flood's. From the owner's captures (D208):
+`beacon.connection` leaves out connections to a broadcast or multicast address (SSDP, mDNS), and a
+`spike.endpoint` is folded into the `spike.conversation` of that endpoint that peaks in the same
+bucket with at least 90 % of the endpoint's packets there. Not yet landed: UDP probes refused by ICMP port unreachable.
 
 ## 3. Captures and decoding
 

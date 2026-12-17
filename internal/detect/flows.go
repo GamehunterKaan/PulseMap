@@ -149,14 +149,15 @@ func (r *run) fanKind(kind string, peers []int64, side func(engine.FlowID) engin
 
 // beacons finds connections from one source to one host:port starting at evenly spaced times
 // (beacon.connection). Periodic traffic is common (updates, telemetry), so it says how regular,
-// graded low unless it repeats many times.
+// graded low unless it repeats many times. Announcements to a broadcast or multicast address
+// (SSDP, mDNS) are left out: a group can't be the far end of a beacon (D208(1)).
 func (r *run) beacons() {
 	const kind = "beacon.connection"
 	in, s := r.in, r.s
 	need, minGap, jit := int(s.get(kind, "flows")), secs(s.get(kind, "seconds")), s.get(kind, "jitter")/100
 	ids := in.flowsWhere(func(f engine.Flow) bool { return f.Proto == engine.ProtoTCP || f.Proto == engine.ProtoUDP })
 	groups(in, ids, in.tupleKey, func(g []engine.FlowID) {
-		if len(g) < need {
+		if len(g) < need || isGroup(in.endpoints[in.dst(g[0])].Addr) {
 			return
 		}
 		gaps := make([]int64, len(g)-1)

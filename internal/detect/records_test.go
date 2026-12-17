@@ -24,7 +24,12 @@ func TestRecordScan(t *testing.T) {
 
 	ep := b.flow(engine.ProtoTCP, "10.99.9.1", 51000, "10.0.0.32", 80, 0, 1, 1)
 	b.pkts(ep, 0, end, 10)
-	b.pkts(ep, 50*s, 3*s, 3000) // spike.endpoint and spike.conversation; also spike.capture
+	b.pkts(ep, 50*s, 3*s, 3000) // spike.conversation, its endpoints' spikes folded into it (D208(3)); also spike.capture
+	for i := range 10 { // spike.endpoint: 10.99.9.2 to 10 peers at once, 150 packets each (no conversation spike)
+		f := b.flow(engine.ProtoTCP, "10.99.9.2", 52000+uint16(i), fmt.Sprintf("10.0.2.%d", i+1), 80, 0, 1, 1)
+		b.pkts(f, 0, end, 1)
+		b.pkts(f, 100*s, s, 150)
+	}
 	nm := b.flow(engine.ProtoTCP, "10.99.9.4", 51000, "10.0.0.33", 80, 0, 1, 1)
 	b.pkts(nm, 0, end, 10)
 	b.pkts(nm, 60*s, s, 140) // near miss: peaks at 150, under the 200 floor
@@ -37,8 +42,8 @@ func TestRecordScan(t *testing.T) {
 
 	in := b.scanReady()
 	fs := detectAll(t, in)
-	check(t, in, fs, "spike.endpoint", map[string]bool{"10.99.9.1": true, "10.99.9.4": false, "255.255.255.255": false})
-	check(t, in, fs, "spike.conversation", map[string]bool{"10.99.9.1": true, "10.99.9.4": false})
+	check(t, in, fs, "spike.endpoint", map[string]bool{"10.99.9.2": true, "10.99.9.1": false, "10.0.0.32": false, "10.99.9.4": false, "255.255.255.255": false})
+	check(t, in, fs, "spike.conversation", map[string]bool{"10.99.9.1": true, "10.99.9.2": false, "10.99.9.4": false})
 	check(t, in, fs, "spike.broadcast", map[string]bool{"255.255.255.255": true, "224.0.0.251": false})
 
 	cap := ofKind(in, fs, "spike.capture")

@@ -143,17 +143,27 @@ func (r *run) records() {
 		r.spikes("spike.protocol", proto[pr], pr, width, bucket)
 	}
 	var peaks []finding
+	// An endpoint's spike made by one conversation is that conversation's (D208(3)): folded when a
+	// conversation of the endpoint spikes in the same bucket with at least 90 % of its packets.
+	folded := make([]bool, len(in.endpoints))
+	for c := range in.convs {
+		if f, ok := r.peakOf("spike.conversation", convs, c, engine.Selection{Conversations: []engine.ConversationID{engine.ConversationID(c)}}, width, bucket); ok {
+			peaks = append(peaks, f)
+			for _, e := range []engine.EndpointID{in.convs[c].A, in.convs[c].B} {
+				if eps[e].peakAt == convs[c].peakAt && 10*int64(convs[c].peak) >= 9*int64(eps[e].peak) {
+					folded[e] = true
+				}
+			}
+		}
+	}
 	for e := range in.endpoints {
 		kind, p := "spike.endpoint", eps
 		if group[e] {
 			kind, p = "spike.broadcast", dsts
+		} else if folded[e] {
+			continue
 		}
 		if f, ok := r.peakOf(kind, p, e, engine.Selection{Endpoints: []engine.EndpointID{engine.EndpointID(e)}}, width, bucket); ok {
-			peaks = append(peaks, f)
-		}
-	}
-	for c := range in.convs {
-		if f, ok := r.peakOf("spike.conversation", convs, c, engine.Selection{Conversations: []engine.ConversationID{engine.ConversationID(c)}}, width, bucket); ok {
 			peaks = append(peaks, f)
 		}
 	}

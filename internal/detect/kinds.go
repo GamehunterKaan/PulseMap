@@ -7,7 +7,7 @@ package detect
 // Version names the detector set, the thresholds' meanings and the evidence keys. It is part of
 // the findings key, so any change to a detector's logic, a default or a key's meaning bumps it
 // and cached findings are recomputed rather than misread.
-const Version = 7
+const Version = 8
 
 // Threshold is one adjustable number of a detector, as the settings pane shows it.
 type Threshold struct {
