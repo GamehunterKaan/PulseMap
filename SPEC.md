@@ -378,7 +378,12 @@ dir       = "src" | "dst"
   the playhead to its start; the row stays lit while that selection holds. A right-click picks it
   without moving the playhead and opens the menu with Copy; Ctrl+C copies the cursor's finding
   (kind · subject · time, then the summary). ↑ ↓ PageUp PageDown Ctrl+Home Ctrl+End move the
-  cursor.
+  cursor. Elsewhere (D192(2), D198(4)): the Graph rings each finding's subject (its endpoints, or
+  a conversation's or flow's two ends; a folded node takes its strongest member) in the findings'
+  colour, 1.5, 2.5 or 3.5 dp wide by strength; the Timeline marks every finding on the overview
+  strip (a line over its spans, a tick at its start, taller the stronger) and with a small
+  triangle at its start over the activity, and tints the selected finding's spans. Context
+  findings are marked nowhere.
 - **Times** (D121(1)): the bar and the Timeline's axis show offsets since the first packet
   (m:ss.mmm, h:mm:ss past an hour); Details and hover text show the offset and the clock time in
   local time with its UTC offset ("0:12.345 · 14:02:23.801 +03:00"; a date where a moment stands

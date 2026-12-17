@@ -178,6 +178,7 @@ func (t *Timeline) histogram(gtx layout.Context, th *Theme) layout.Dimensions {
 	}
 	x := float32(t.s.playhead-win.Start) / float32(width) * float32(size.X)
 	drawBars(gtx, t.hist, size, th.Bars, withAlpha(th.NodeStroke, 200), x)
+	t.activityMarks(gtx, th, size, win)
 	if note := t.emptyNote(); note != "" {
 		l := material.Label(th.M, unit.Sp(13), note)
 		l.Color, l.MaxLines = th.TextMuted, 1
@@ -292,6 +293,7 @@ func (t *Timeline) overviewStrip(gtx layout.Context, th *Theme) {
 		t.all, t.allKey = view.Activity(span, n), key
 	}
 	drawBars(gtx, t.all, size, withAlpha(th.Bars, 160), withAlpha(th.Bars, 160), -1)
+	t.stripMarks(gtx, th, size, toX)
 
 	// The window as a bar over it, with its edges as handles; the playhead as a thin line.
 	win := t.s.window()

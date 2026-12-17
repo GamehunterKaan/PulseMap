@@ -270,7 +270,8 @@ Unit tests on hand-built tables (`internal/detect`); the per-kind tests on pmgen
 | A stand-in list served through `SetFindings`: the order by strength, medium and up, a kind unticked, search by subnet, address, kind, family and words, "In window", sort by time; "Matching filter" waits for the marks and keeps context findings (`TestFindingsChoices`, `TestFindingsMatchingFilter`) | D148(5), D198(1) | **LOCAL**; CI |
 | A click and Enter select the subject and move the playhead; a new list keeps the finding selected; another selection ends it; a right-click picks without moving the playhead and Copy copies the finding (`TestFindingsPick`, `TestFindingsMenu`) | D148(5), D141 | **LOCAL**; CI |
 | Opening a capture starts detection at once and it reaches Done (`TestFindingsDetectionStarts`) | D190(1) | **LOCAL**; CI |
-| Headless render check, dark and light: the pane in the default layout with a finding selected, and at the end of the list with the context finding (`TestRenderFindings`); wording from a fixed stand-in so detect's wording doesn't move the pictures | D198, D16 | **LOCAL**; CI |
+| Graph rings: each node ringed with the strongest grade of the findings whose subject holds it (endpoints, a conversation's or flow's ends), none for context findings (`TestFindingRings`) | D192(2) | **LOCAL**; CI |
+| Headless render check, dark and light: the pane in the default layout with a finding selected, its subject ringed in the Graph, every finding marked on the Timeline's strip and at its start, the selected one's span tinted; and the list's end with the context finding (`TestRenderFindings`); wording from a fixed stand-in so detect's wording doesn't move the pictures | D198, D192(2), D16 | **LOCAL**; CI |
 
 ### M4 track B: release (D149)
 

@@ -105,8 +105,9 @@ type Graph struct {
 	active    []uint32    // by index in cut.edges: gen while carrying pulses
 	edgePk    []int64     // by index in cut.edges: packets in the pulse window, when active
 	nodeStr   []strength  // by node: the strongest of its endpoints' selection strengths
-	edgeStr   []strength  // by edge: the strongest of its conversations'
-	busy      []int32     // the edges carrying pulses this frame, busiest first once sorted
+	rings     findingRings
+	edgeStr   []strength // by edge: the strongest of its conversations'
+	busy      []int32    // the edges carrying pulses this frame, busiest first once sorted
 	pulses    [4][]f32.Point
 	legend    [4]int64
 	stride    int
@@ -1631,6 +1632,7 @@ func (g *Graph) Layout(gtx layout.Context, th *Theme, v *engine.View, win engine
 	dots(gtx.Ops, g.ctrs, g.rads, th.NodeStroke)
 	dots(gtx.Ops, g.restCtrs, g.restRads, th.TextMuted)
 	g.highlightNodes(gtx, th)
+	g.drawRings(gtx, th)
 	for _, rads := range [][]float32{g.rads, g.restRads} {
 		for i := range rads {
 			rads[i] = max(rads[i]-min(1.5*dp, rads[i]/3), 0)

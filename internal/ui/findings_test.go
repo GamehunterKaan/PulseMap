@@ -340,3 +340,40 @@ func TestRenderFindings(t *testing.T) {
 		})
 	}
 }
+
+// The Graph rings each finding's subject with its strongest grade: endpoints, a conversation's
+// and a flow's two ends; context findings ring nothing.
+func TestFindingRings(t *testing.T) {
+	h, _ := findingsHarness(t, DarkPalette, image.Pt(1280, 800))
+	g := &h.v.graph
+	grades := g.ringGrades()
+	c := h.v.capture
+	want := map[engine.EndpointID]engine.Grade{}
+	for _, f := range standInFindings(t, c) {
+		var eps []engine.EndpointID
+		eps = append(eps, f.Subject.Endpoints...)
+		for _, id := range f.Subject.Conversations {
+			eps = append(eps, c.Conversations()[id].A, c.Conversations()[id].B)
+		}
+		for _, id := range f.Subject.Flows {
+			eps = append(eps, c.Flows()[id].A, c.Flows()[id].B)
+		}
+		for _, e := range eps {
+			want[e] = max(want[e], f.Grade)
+		}
+	}
+	byNode := map[int32]engine.Grade{}
+	for e, gr := range want {
+		if n := g.cut.nodeOf(e); n >= 0 {
+			byNode[n] = max(byNode[n], gr)
+		}
+	}
+	for n, gr := range grades {
+		if gr != byNode[int32(n)] {
+			t.Errorf("node %d ringed %d, want %d", n, gr, byNode[int32(n)])
+		}
+	}
+	if len(byNode) < 4 || byNode[g.cut.nodeOf(1)] != engine.GradeHigh {
+		t.Fatalf("rings %v", byNode)
+	}
+}
