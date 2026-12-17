@@ -64,7 +64,10 @@ type Capture struct {
 	Findings    []Expect `json:"findings"`
 	NotFindings []Expect `json:"notFindings"`
 	Rules       []Rule   `json:"rules,omitempty"`
-	Packets     []Packet `json:"-"`
+	// TableCap, if not 0, is the cap on endpoints, conversations and flows to open the capture
+	// with (the engine's test hook), so that a few thousand flows fill the table.
+	TableCap int      `json:"tableCap,omitempty"`
+	Packets  []Packet `json:"-"`
 }
 
 // families maps a family to its builder.
@@ -88,6 +91,8 @@ var families = map[string]func(b *builder){
 	"context.out-of-order.near": outOfOrderFamily(1, false),
 	"context.repeats":           repeatsFamily,
 	"context.repeats.near":      repeatsNearFamily,
+	"context.table-full":        tableFullFamily(2000),
+	"context.table-full.near":   tableFullFamily(1000),
 }
 
 // Families lists the families in name order.

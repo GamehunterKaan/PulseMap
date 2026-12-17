@@ -226,6 +226,7 @@ own and must pass before it closes.
 
 | Test | Proves | Venue |
 |---|---|---|
+| `context.table-full` cases opened with the caps at 1,000 through `SetTableCapsForTest`: 2,000 flows cap the flow table with 2,000 packets untracked, 1,000 cap nothing (`TestFamilyShapes`); `TestTableCaps` through the same hook; the gate refuses the hook outside tests | M3 | **LOCAL**; CI |
 | `PeakNewTargets`: the most addresses first asked for within any 60 s, sliding, across a minute's edge, repeats not counted, at the pair cap (`TestMACNewTargets`, `TestMACBuildCaps`); meta refuses a peak over `Targets` or zero with targets | M3 | **LOCAL**; CI |
 | Decoder: per-flow kinds of TCP packet each way, SYN-only and RST counts, TTL ranges, ICMP types, per-packet TCP flags, TCP-health counts, ARP frames and MACs, against tshark on the same captures | D148(3), (7) | **LOCAL**; CI |
 | Fuzz smoke of the decoder's new fields and of the findings cache reader (short, in the gate); 10 minutes each weekly | D25 | **LOCAL**; CI |

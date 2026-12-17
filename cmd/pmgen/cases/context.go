@@ -97,3 +97,23 @@ func repeatsNearFamily(b *builder) {
 	}
 	b.wantNot(Expect{Kind: "context.repeats", Why: "1 % of segments resent after 200 ms: real retransmissions"})
 }
+
+// tableFullFamily: one client's answered UDP requests on n flows, at random spacing, opened with
+// the caps at 1,000: 2,000 flows fill the flow table, exactly 1,000 don't.
+func tableFullFamily(n int) func(b *builder) {
+	return func(b *builder) {
+		b.c.TableCap = 1000
+		r, c, srv := b.rand("table-full"), client(0), host4(0, 0, 50)
+		at := time.Duration(0)
+		for i := range n {
+			at += time.Duration(5+r.IntN(90)) * time.Millisecond
+			b.udp(at, c, srv, uint16(20000+i), 5000, 60)
+			b.udp(at+time.Duration(1+r.IntN(3))*time.Millisecond, srv, c, 5000, uint16(20000+i), 200)
+		}
+		if n > b.c.TableCap {
+			b.want(Expect{Kind: "context.table-full"})
+			return
+		}
+		b.wantNot(Expect{Kind: "context.table-full", Why: "exactly as many flows as the cap"})
+	}
+}

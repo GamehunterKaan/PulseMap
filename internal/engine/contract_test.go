@@ -262,8 +262,6 @@ func TestQueriesWhileIndexing(t *testing.T) {
 
 // Past a table's cap, packets are counted as untracked and not indexed (D34).
 func TestTableCaps(t *testing.T) {
-	saved := tableCaps
-	defer func() { tableCaps = saved }()
 	for _, tc := range []struct {
 		name                  string
 		eps, convs, flows     int
@@ -277,7 +275,7 @@ func TestTableCaps(t *testing.T) {
 		{"flows", 100, 100, 2, 4, 2, 2, CappedFlows, 4 * time.Millisecond}, // icmp and the fragment don't fit
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			tableCaps.endpoints, tableCaps.conversations, tableCaps.flows = tc.eps, tc.convs, tc.flows
+			defer SetTableCapsForTest(tc.eps, tc.convs, tc.flows)()
 			c := openBytes(t, flowCapture(t))
 			s := c.Stats()
 			if s.IP != tc.wantIP || s.Untracked != tc.wantUntracked || len(c.Flows()) != tc.wantFlows {

@@ -35,6 +35,9 @@ func open(t *testing.T, c *Capture) *engine.Capture {
 		t.Fatal(err)
 	}
 	f.Close()
+	if c.TableCap > 0 { // while indexing
+		defer engine.SetTableCapsForTest(c.TableCap, c.TableCap, c.TableCap)()
+	}
 	cp, err := engine.Open(path)
 	if err != nil {
 		t.Fatal(err)
@@ -316,6 +319,8 @@ func TestFamilyShapes(t *testing.T) {
 			{"context.out-of-order.near", func(st engine.Stats) bool { return st.Backwards > 0 && st.Backwards*1000 <= st.IP*2 }, "backwards ≤ 0.2 %"},
 			{"context.repeats", func(st engine.Stats) bool { return st.Repeats*100 >= st.IP*20 }, "repeats ≥ 20 % of IP"},
 			{"context.repeats.near", func(st engine.Stats) bool { return st.Repeats == 0 }, "no repeats"},
+			{"context.table-full", func(st engine.Stats) bool { return st.Capped == engine.CappedFlows && st.Untracked == 2000 }, "flows capped, 2,000 packets untracked"},
+			{"context.table-full.near", func(st engine.Stats) bool { return st.Capped == 0 && st.Untracked == 0 }, "nothing capped"},
 		} {
 			c, _ := Generate(tc.fam, 1)
 			if st := open(t, c).Stats(); !tc.ok(st) {
