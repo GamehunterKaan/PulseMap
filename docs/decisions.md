@@ -1211,3 +1211,22 @@ is measured later (#32). *The price:* (1) a filter's result can briefly lag a th
 (3) terminal messages print after the prompt, and the exit code needs a waiting start; (4) about
 0.3 GiB more than D75 at the caps.
 
+**D198. How the Findings pane looks (the product owner, 2026-12-17).**
+Round M3-C1 (track C's mock-ups, PulseMap-notes\m3-findings\). *Decision:* (1) Two lines a
+finding: strength, kind, subject and time, then the whole summary; sorting from a footer menu.
+(2) In the default layout the Findings pane sits in the right column above Details (60/40); a
+saved layout without it gets it at that place (amends D121). (3) Strength is a three-step meter.
+(4) The Timeline marks every finding on the overview strip, a mark at each finding's start over
+the activity, and the selected finding's span tinted. (5) Findings' colour: coral red (#ff6b6b)
+dark, crimson (#c8283c) light. *The price:* 8 findings fit in the right column, against 16 on one
+line; Details gets 40 % of its column.
+
+**D199. The update check is `internal/update`, track B's (main session, 2026-12-17).**
+`internal/ui` must import it, so track B (M4) owns a new package `internal/update` (SPEC §13),
+amending D193's "outside `internal/ui`" to this one package. On the advisor's answer: its own
+state file `update.json`, not `settings.json`; it reads only the latest release's `tag_name` and
+builds the link itself; refuses redirects off `api.github.com`; stamps the attempt before sending;
+never checks a development version; a plain `PulseMap` User-Agent; three calls (`Load`,
+`SetChoice`, `Check`). Proxies from the environment only in v1.0 (#33). *The price:* behind a
+proxy set only in Windows the check fails silently.
+

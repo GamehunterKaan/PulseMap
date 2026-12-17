@@ -323,8 +323,8 @@ dir       = "src" | "dst"
 - **Docking** (D40): tabs show a × to close; a press moved 6 dp starts a drag; the outer quarter of
   a stack on each side is that side's zone, the middle the centre; a release outside every stack or
   Escape cancels. The default layout (D121): Graph, Matrix, Lanes and Flows as tabs in the main stack,
-  Details in a column on its right (a quarter of the width), the Timeline alone along the bottom
-  (a quarter of the height); saved layouts are kept and "Reset layout" gives it. A reopened pane
+  Details in a column on its right (a quarter of the width), with Findings above it in that column
+  (60/40, D198), the Timeline alone along the bottom (a quarter of the height); saved layouts are kept and "Reset layout" gives it. A reopened pane
   joins a stack holding one of its default stack-mates, or else a new stack on the side its
   default stack has, with that stack's share.
 - **v1 panes** (D14):
@@ -610,6 +610,9 @@ mentions (closed or open) opens at its default place.
 - **No silent elevation:** PulseMap never elevates by itself. Later, live capture may offer an
   explicit "Run as administrator" that relaunches it through the Windows consent prompt (D55).
 - **No network** except the opt-in update check (D19), and later opt-in DNS/GeoIP lookups.
+  The update check (D199, `internal/update`) keeps its own state in `%APPDATA%\PulseMap\update.json`
+  and reads only the latest release's tag; it uses a proxy only from the `HTTPS_PROXY` environment
+  variable, so behind a proxy set only in Windows it fails silently (#33).
 - **Hostile captures:** the main threat is a crafted capture file (D25): fuzzing, bounds-checked
   decoding, skip-and-count on malformed data, no unbounded allocation from file-supplied lengths.
 - **Live capture** (later, D22) uses Npcap if it is installed and is the only feature that does.
@@ -652,6 +655,7 @@ mentions (closed or open) opens at its default place.
 | `internal/engine/...` | reading, decoding, index, aggregates, filter, queries | track A |
 | `internal/ui/...` | Gio window, docking, panes, themes | track B in M1; tracks B and C in M2; track C in M3 (D190) |
 | `internal/detect/...` | detectors, the detection pass, thresholds, each finding's wording (M3; the `Finding` type and its cache file are the engine's, D190) | track D |
+| `internal/update/` | the opt-in update check: its state file, the request, the answer (D199) | track B (M4) |
 | `testdata/` | small generated captures | track A |
 | `scripts/` | gate and helper scripts | main session |
 | `go.mod`, `go.sum`, `.github/` | module, dependencies, CI workflows | main session; tracks ask it to add a dependency |
