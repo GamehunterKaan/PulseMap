@@ -31,8 +31,7 @@ func (r *run) add(f finding) {
 func secs(v float64) time.Duration { return time.Duration(v * float64(time.Second)) }
 
 // vertical finds port scans (scan.port for TCP, scan.udp for UDP) and their slow form: one
-// source reaching many ports on one host. A flow's B is the host reached, since its A sent the
-// flow's first packet (D31).
+// source reaching many ports on one host. A refused probe counts as unanswered.
 func (r *run) vertical(kind string, proto engine.Proto) {
 	in, s := r.in, r.s
 	need, win, un := int(s.get(kind, "ports")), secs(s.get(kind, "seconds")), s.get(kind, "unanswered")/100
@@ -40,7 +39,7 @@ func (r *run) vertical(kind string, proto engine.Proto) {
 	ids := in.flowsWhere(func(f engine.Flow) bool { return f.Proto == proto })
 	counts, stamp := make([]int32, 1<<16), make([]uint32, 1<<16)
 	var gen uint32
-	port := func(f engine.FlowID) int { return int(in.flows[f].BPort) }
+	port := func(f engine.FlowID) int { return int(in.port(f)) }
 
 	type hit struct {
 		g     []engine.FlowID
@@ -50,7 +49,7 @@ func (r *run) vertical(kind string, proto engine.Proto) {
 	}
 	var perPair []int64
 	var hits []hit
-	groups(in, ids, func(f engine.FlowID) uint64 { return uint64(in.flows[f].A)<<32 | uint64(in.flows[f].B) }, func(g []engine.FlowID) {
+	groups(in, ids, func(f engine.FlowID) uint64 { return uint64(in.src(f))<<32 | uint64(in.dst(f)) }, func(g []engine.FlowID) {
 		gen++
 		n := distinct(g, port, stamp, gen)
 		perPair = append(perPair, int64(n))
@@ -91,7 +90,7 @@ func (r *run) horizontal() {
 	ids := in.flowsWhere(func(f engine.Flow) bool { return f.Proto == engine.ProtoTCP || f.Proto == engine.ProtoUDP })
 	counts, stamp := make([]int32, len(in.endpoints)), make([]uint32, len(in.endpoints))
 	var gen uint32
-	host := func(f engine.FlowID) int { return int(in.flows[f].B) }
+	host := func(f engine.FlowID) int { return int(in.dst(f)) }
 
 	type agg struct {
 		src                  engine.EndpointID
@@ -123,10 +122,10 @@ func (r *run) horizontal() {
 	}
 	started := false
 	groups(in, ids, func(f engine.FlowID) uint64 {
-		fl := &in.flows[f]
-		return uint64(fl.A)<<32 | uint64(fl.Proto)<<16 | uint64(fl.BPort)
+		src, _, port := in.ends(f)
+		return uint64(src)<<32 | uint64(in.flows[f].Proto)<<16 | uint64(port)
 	}, func(g []engine.FlowID) {
-		src := in.flows[g[0]].A
+		src := in.src(g[0])
 		if !started || src != cur.src {
 			if started {
 				flush()
@@ -146,7 +145,7 @@ func (r *run) horizontal() {
 			cur.ports++
 			cur.hosts = max(cur.hosts, n)
 			if res.peak > cur.peak {
-				cur.peak, cur.peakPort, cur.peakWin = res.peak, in.flows[g[0]].BPort, res.peakWin
+				cur.peak, cur.peakPort, cur.peakWin = res.peak, in.port(g[0]), res.peakWin
 			}
 			return
 		}

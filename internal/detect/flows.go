@@ -25,8 +25,8 @@ func (in *input) spanOf(ids []engine.FlowID) engine.Window {
 // tupleKey orders flows by opener, the host reached, protocol and port. Endpoint IDs are below
 // the table cap (2^20, D34), so 20 bits each are enough.
 func (in *input) tupleKey(f engine.FlowID) uint64 {
-	fl := &in.flows[f]
-	return uint64(fl.A)<<44 | uint64(fl.B)<<24 | uint64(fl.Proto)<<16 | uint64(fl.BPort)
+	src, dst, port := in.ends(f)
+	return uint64(src)<<44 | uint64(dst)<<24 | uint64(in.flows[f].Proto)<<16 | uint64(port)
 }
 
 func convOf(in *input, f engine.FlowID) engine.Selection {
@@ -74,7 +74,7 @@ func (r *run) repeated() {
 		}
 		r.add(finding{kind: kind, grade: min(gradeBy(float64(best), float64(need)), medium), subject: convOf(in, g[0]),
 			members: alike, spans: hits, weight: int64(best),
-			nums: []num{{nFlows, int64(best)}, {nBytes, med}, {nPort, int64(in.flows[g[0]].BPort)}, {nDuration, int64(hits[len(hits)-1].End - hits[0].Start)}}})
+			nums: []num{{nFlows, int64(best)}, {nBytes, med}, {nPort, int64(in.port(g[0]))}, {nDuration, int64(hits[len(hits)-1].End - hits[0].Start)}}})
 	})
 }
 
@@ -89,11 +89,11 @@ func (r *run) fan() {
 		if !in.answered(f) {
 			continue
 		}
-		fl := &in.flows[i]
-		if fl.A == in.convs[fl.Conv].A {
-			opened[fl.Conv] |= 1
+		c := in.flows[i].Conv
+		if in.src(f) == in.convs[c].A {
+			opened[c] |= 1
 		} else {
-			opened[fl.Conv] |= 2
+			opened[c] |= 2
 		}
 	}
 	out, inn := make([]int64, len(in.endpoints)), make([]int64, len(in.endpoints))
@@ -108,11 +108,11 @@ func (r *run) fan() {
 			inn[cv.A]++
 		}
 	}
-	r.fanKind("outlier.fan-out", out, func(fl *engine.Flow) engine.EndpointID { return fl.A }, medium)
-	r.fanKind("outlier.fan-in", inn, func(fl *engine.Flow) engine.EndpointID { return fl.B }, low)
+	r.fanKind("outlier.fan-out", out, in.src, medium)
+	r.fanKind("outlier.fan-in", inn, in.dst, low)
 }
 
-func (r *run) fanKind(kind string, peers []int64, side func(*engine.Flow) engine.EndpointID, top grade) {
+func (r *run) fanKind(kind string, peers []int64, side func(engine.FlowID) engine.EndpointID, top grade) {
 	in, s := r.in, r.s
 	var nonzero []int64
 	for _, p := range peers {
@@ -135,9 +135,9 @@ func (r *run) fanKind(kind string, peers []int64, side func(*engine.Flow) engine
 		return
 	}
 	for i := range in.flows {
-		fl := &in.flows[i]
-		if ms, ok := flagged[side(fl)]; ok && in.answered(engine.FlowID(i)) {
-			flagged[side(fl)] = append(ms, engine.FlowID(i))
+		f := engine.FlowID(i)
+		if ms, ok := flagged[side(f)]; ok && in.answered(f) {
+			flagged[side(f)] = append(ms, f)
 		}
 	}
 	for e, ms := range flagged {
@@ -182,7 +182,7 @@ func (r *run) beacons() {
 			g2 = medium
 		}
 		r.add(finding{kind: kind, grade: g2, subject: convOf(in, g[0]), members: g, spans: []engine.Window{in.spanOf(g)}, weight: int64(len(g)),
-			nums: []num{{nFlows, int64(len(g))}, {nInterval, med}, {nJitter, ppm(median(devs), med)}, {nPort, int64(in.flows[g[0]].BPort)}}})
+			nums: []num{{nFlows, int64(len(g))}, {nInterval, med}, {nJitter, ppm(median(devs), med)}, {nPort, int64(in.port(g[0]))}}})
 	})
 }
 
@@ -471,7 +471,7 @@ func (r *run) oneWay() bool {
 	for i := range in.flows {
 		if in.flows[i].Proto == engine.ProtoTCP && in.packets(engine.FlowID(i)) >= 3 {
 			n++
-			if !in.answered(engine.FlowID(i)) {
+			if in.back(engine.FlowID(i)).Packets == 0 {
 				none++
 			}
 		}

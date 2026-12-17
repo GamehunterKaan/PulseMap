@@ -62,6 +62,9 @@ func TestStartOnACapture(t *testing.T) {
 		if f.Kind.String() == "scan.sweep" {
 			sweeps++
 		}
+		if f.Kind.String() == "outlier.fan-out" {
+			t.Errorf("outlier.fan-out on %s: net-small's servers answer first, but they open nothing", d.Subject)
+		}
 		t.Logf("%-20s %d %-28s %s", f.Kind, f.Grade, d.Subject, d.Summary)
 	}
 	if sweeps == 0 {

@@ -35,8 +35,60 @@ func load(c *engine.Capture) (*input, bool) {
 	return in, true
 }
 
-// answered reports whether f's B sent anything back.
-func (in *input) answered(f engine.FlowID) bool { return in.totals[f][1].Packets > 0 }
+// opener is the side of f that opened it, 0 (its A) or 1. For TCP: the side that alone sent a SYN
+// without ACK; with no SYN seen (the connection was open before the capture began) and data both
+// ways, the side whose port is not a well-known one (under 1024) when exactly one is. Otherwise
+// its A, which sent its first packet (D31): a capture that starts mid-connection often shows the
+// server first. Probes without data keep D31, so a scanner's source port can't turn it round.
+func (in *input) opener(f engine.FlowID) int { return opener(&in.flows[f], &in.facts[f]) }
+
+func opener(fl *engine.Flow, ff *engine.FlowFacts) int {
+	if fl.Proto != engine.ProtoTCP {
+		return 0
+	}
+	a, b := ff.Dir[0].Seen, ff.Dir[1].Seen
+	switch {
+	case a&engine.SeenSYN != 0:
+		return 0
+	case b&engine.SeenSYN != 0:
+		return 1
+	case a&b&engine.SeenData != 0 && fl.APort < 1024 && fl.BPort >= 1024:
+		return 1
+	}
+	return 0
+}
+
+// ends gives f's opener, the endpoint it reached and the port reached there.
+func (in *input) ends(f engine.FlowID) (src, dst engine.EndpointID, port uint16) {
+	return ends(&in.flows[f], in.opener(f))
+}
+
+func ends(fl *engine.Flow, opener int) (src, dst engine.EndpointID, port uint16) {
+	if opener == 1 {
+		return fl.B, fl.A, fl.APort
+	}
+	return fl.A, fl.B, fl.BPort
+}
+
+func (in *input) src(f engine.FlowID) engine.EndpointID { s, _, _ := in.ends(f); return s }
+func (in *input) dst(f engine.FlowID) engine.EndpointID { _, d, _ := in.ends(f); return d }
+func (in *input) port(f engine.FlowID) uint16           { _, _, p := in.ends(f); return p }
+
+// back is what the side f reached sent.
+func (in *input) back(f engine.FlowID) engine.Bucket { return in.totals[f][1-in.opener(f)] }
+
+// refused reports whether f is TCP and the side reached answered with RST alone: no SYN-ACK and
+// no data (a closed port). The Seen bits mean other things for other protocols.
+func (in *input) refused(f engine.FlowID) bool {
+	if in.flows[f].Proto != engine.ProtoTCP {
+		return false
+	}
+	b := in.facts[f].Dir[1-in.opener(f)].Seen
+	return b&engine.SeenRST != 0 && b&(engine.SeenSYNACK|engine.SeenData) == 0
+}
+
+// answered reports whether the side f reached sent anything back other than a refusal.
+func (in *input) answered(f engine.FlowID) bool { return in.back(f).Packets > 0 && !in.refused(f) }
 
 func (in *input) packets(f engine.FlowID) int64 {
 	return in.totals[f][0].Packets + in.totals[f][1].Packets

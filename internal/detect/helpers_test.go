@@ -171,3 +171,8 @@ func (b *builder) scanReady() *input {
 	}
 	return b.in
 }
+
+// seen sets the Seen bits each way of f: a from its A, back from its B.
+func (b *builder) seen(f engine.FlowID, a, back uint16) {
+	b.in.facts[f].Dir[0].Seen, b.in.facts[f].Dir[1].Seen = a, back
+}

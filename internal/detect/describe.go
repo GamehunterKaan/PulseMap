@@ -18,7 +18,7 @@ func KindTitle(k engine.FindingKind) string { return titleOf(k.String()) }
 // Describe words f, which c's findings hold, from its numbers. It reads only c's shared tables,
 // so it is safe on any goroutine and costs a few microseconds.
 func Describe(f engine.Finding, c *engine.Capture) Description {
-	d := describer{f: f, eps: c.Endpoints(), convs: c.Conversations(), flows: c.Flows()}
+	d := describer{f: f, eps: c.Endpoints(), convs: c.Conversations(), flows: c.Flows(), facts: c.FlowFacts()}
 	return Description{Subject: d.subject(), Summary: d.summary()}
 }
 
@@ -27,6 +27,22 @@ type describer struct {
 	eps   []engine.Endpoint
 	convs []engine.Conversation
 	flows []engine.Flow
+	facts []engine.FlowFacts // nil once the capture is closed
+}
+
+// ends gives flow f's opener and the side it reached, with their ports.
+func (d describer) ends(f engine.FlowID) (src, dst engine.EndpointID, sport, dport uint16) {
+	fl := &d.flows[f]
+	o := 0
+	if int(f) < len(d.facts) {
+		o = opener(fl, &d.facts[f])
+	}
+	src, dst, dport = ends(fl, o)
+	sport = fl.APort
+	if o == 1 {
+		sport = fl.BPort
+	}
+	return src, dst, sport, dport
 }
 
 func (d describer) n(k nkey) int64 {
@@ -64,8 +80,8 @@ func (d describer) subject() string {
 	case len(s.Conversations) == 1 && int(s.Conversations[0]) < len(d.convs):
 		return d.pair(s.Conversations[0])
 	case len(s.Flows) == 1 && int(s.Flows[0]) < len(d.flows):
-		fl := d.flows[s.Flows[0]]
-		return fmt.Sprintf("%s → %s", hostPort(d.addr(fl.A), fl.APort), hostPort(d.addr(fl.B), fl.BPort))
+		src, dst, sp, dp := d.ends(s.Flows[0])
+		return fmt.Sprintf("%s → %s", hostPort(d.addr(src), sp), hostPort(d.addr(dst), dp))
 	case d.f.Proto != engine.ProtoOther:
 		return d.f.Proto.String()
 	}
@@ -77,8 +93,8 @@ func (d describer) subject() string {
 func (d describer) pair(c engine.ConversationID) string {
 	cv := d.convs[c]
 	if len(d.f.Flows) > 0 && int(d.f.Flows[0]) < len(d.flows) {
-		fl := d.flows[d.f.Flows[0]]
-		return d.addr(fl.A) + " → " + d.addr(fl.B)
+		src, dst, _, _ := d.ends(d.f.Flows[0])
+		return d.addr(src) + " → " + d.addr(dst)
 	}
 	return d.addr(cv.A) + " ↔ " + d.addr(cv.B)
 }
@@ -98,17 +114,17 @@ func (d describer) summary() string {
 	var s string
 	switch d.f.Kind.String() {
 	case "scan.port", "scan.udp":
-		s = fmt.Sprintf("reached %d ports in %s, %s unanswered; most pairs here reach %d", n(nPorts), dur(n(nWindow)), pct(n(nUnanswered)), n(nMedian))
+		s = fmt.Sprintf("reached %d ports in %s, %s unanswered or refused; most pairs here reach %d", n(nPorts), dur(n(nWindow)), pct(n(nUnanswered)), n(nMedian))
 	case "scan.sweep":
-		s = fmt.Sprintf("reached %d hosts on port %d in %s, %s unanswered", n(nHosts), n(nPort), dur(n(nWindow)), pct(n(nUnanswered)))
+		s = fmt.Sprintf("reached %d hosts on port %d in %s, %s unanswered or refused", n(nHosts), n(nPort), dur(n(nWindow)), pct(n(nUnanswered)))
 		if n(nPorts) > 1 {
 			s += fmt.Sprintf("; %d ports swept", n(nPorts))
 		}
 	case "scan.slow":
 		if d.has(nTotalPorts) {
-			s = fmt.Sprintf("reached %d ports over %s, %s unanswered, never many at once", n(nTotalPorts), dur(n(nDuration)), pct(n(nUnanswered)))
+			s = fmt.Sprintf("reached %d ports over %s, %s unanswered or refused, never many at once", n(nTotalPorts), dur(n(nDuration)), pct(n(nUnanswered)))
 		} else {
-			s = fmt.Sprintf("reached %d hosts over %s, %s unanswered, never many at once", n(nTotalHosts), dur(n(nDuration)), pct(n(nUnanswered)))
+			s = fmt.Sprintf("reached %d hosts over %s, %s unanswered or refused, never many at once", n(nTotalHosts), dur(n(nDuration)), pct(n(nUnanswered)))
 		}
 	case "conn.repeated":
 		s = fmt.Sprintf("%d similar connections to port %d within %s, about %s each", n(nFlows), n(nPort), dur(n(nDuration)), size(n(nBytes)))

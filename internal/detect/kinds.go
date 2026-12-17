@@ -44,14 +44,14 @@ func seconds(key, label string, def, min, max float64) Threshold {
 // PulseMap-notes\M3-pmgen-cases.md. Every default is provisional until tuned on real captures
 // (D148(9)).
 var detectors = []Detector{
-	{"scan.port", "Port scan", "One source reaching many ports on one host in a short time, most of them unanswered.", true, []Threshold{
-		count("ports", "Ports at least", "ports", 20, 3, 65535), seconds("seconds", "Within", 60, 1, 3600), share("unanswered", "Unanswered at least", 80)}},
-	{"scan.sweep", "Host sweep", "One source reaching many hosts on one TCP or UDP port in a short time, most of them unanswered.", true, []Threshold{
-		count("hosts", "Hosts at least", "hosts", 30, 3, 1<<20), seconds("seconds", "Within", 60, 1, 3600), share("unanswered", "Unanswered at least", 60)}},
+	{"scan.port", "Port scan", "One source reaching many ports on one host in a short time, most of them unanswered or refused.", true, []Threshold{
+		count("ports", "Ports at least", "ports", 20, 3, 65535), seconds("seconds", "Within", 60, 1, 3600), share("unanswered", "Unanswered or refused at least", 80)}},
+	{"scan.sweep", "Host sweep", "One source reaching many hosts on one TCP or UDP port in a short time, most of them unanswered or refused.", true, []Threshold{
+		count("hosts", "Hosts at least", "hosts", 30, 3, 1<<20), seconds("seconds", "Within", 60, 1, 3600), share("unanswered", "Unanswered or refused at least", 60)}},
 	{"scan.ping", "Ping sweep", "One source sending ICMP echo requests to many hosts in a short time.", true, []Threshold{
 		count("hosts", "Hosts at least", "hosts", 30, 3, 1<<20), seconds("seconds", "Within", 60, 1, 3600)}},
 	{"scan.slow", "Slow scan", "A port scan or host sweep spread over the whole capture, never fast enough to count as one in a short time.", true, []Threshold{
-		count("ports", "Ports at least", "ports", 20, 3, 65535), count("hosts", "Hosts at least", "hosts", 30, 3, 1<<20), share("unanswered", "Unanswered at least", 80)}},
+		count("ports", "Ports at least", "ports", 20, 3, 65535), count("hosts", "Hosts at least", "hosts", 30, 3, 1<<20), share("unanswered", "Unanswered or refused at least", 80)}},
 	{"scan.odd-flags", "Odd TCP flags", "TCP packets with flag combinations no ordinary stack sends: none, FIN without ACK, FIN+PSH+URG, SYN+FIN, or ACK with no connection.", true, []Threshold{
 		count("flows", "Flows at least", "flows", 5, 1, 1<<20)}},
 	{"scan.udp", "UDP scan", "One source reaching many UDP ports on one host in a short time, mostly unanswered or refused.", true, []Threshold{
