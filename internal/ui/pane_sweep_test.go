@@ -22,14 +22,14 @@ const (
 // nearly nothing to nearly everything, on a capture with many endpoints (#36, #39).
 func paneSweep(t *testing.T, kind PaneKind, state func(h *harness, size image.Point) sweepState) {
 	h := newHarness(t, DarkPalette, "../../testdata/net-small.pcapng", image.Pt(1280, 800), 0.5)
-	sweepDock(t, h, []PaneKind{kind}, func(size image.Point) sweepState { return state(h, size) })
+	sweepDock(t, h, []PaneKind{kind}, 0, func(size image.Point) sweepState { return state(h, size) })
 }
 
-// sweepDock is paneSweep's layouts on h, with tabs in the swept stack (its first the one shown).
+// sweepDock is paneSweep's layouts on h, with tabs in the swept stack, tabs[active] shown.
 // At each size it frames until state says the pane has settled, then checks every text drawn
 // that frame, the tab strip's and the other panes' included (checkTexts). Both a drawing and the
 // too-small note must turn up.
-func sweepDock(t *testing.T, h *harness, tabs []PaneKind, state func(size image.Point) sweepState) {
+func sweepDock(t *testing.T, h *harness, tabs []PaneKind, active int, state func(size image.Point) sweepState) {
 	t.Helper()
 	var texts []shownText
 	textLog = &texts
@@ -43,14 +43,14 @@ func sweepDock(t *testing.T, h *harness, tabs []PaneKind, state func(size image.
 		for fx := float32(0.03); fx < 0.98; fx += 0.03 {
 			h.v.dock = &Dock{Root: &dockNode{Axis: SplitRows, Frac: fy,
 				A: &dockNode{Axis: SplitColumns, Frac: fx,
-					A: &dockNode{Tabs: tabs},
+					A: &dockNode{Tabs: tabs, Active: active},
 					B: &dockNode{Tabs: []PaneKind{beside}}},
 				B: &dockNode{Tabs: []PaneKind{PaneTimeline}},
 			}}
 			st := sweepLoading
 			for i := 0; st == sweepLoading; i++ {
 				if i == 400 {
-					t.Fatalf("%v of the dock: %s still counting", image.Pt(int(fx*100), int(fy*100)), tabs[0].Title())
+					t.Fatalf("%v of the dock: %s still counting", image.Pt(int(fx*100), int(fy*100)), tabs[active].Title())
 				}
 				if i > 1 {
 					time.Sleep(5 * time.Millisecond)
@@ -58,7 +58,7 @@ func sweepDock(t *testing.T, h *harness, tabs []PaneKind, state func(size image.
 				texts = texts[:0]
 				h.frame()
 				for _, r := range h.v.dockUI.panes {
-					if r.kind == tabs[0] {
+					if r.kind == tabs[active] {
 						st = state(r.r.Size())
 					}
 				}
@@ -67,11 +67,11 @@ func sweepDock(t *testing.T, h *harness, tabs []PaneKind, state func(size image.
 				}
 			}
 			counts[st]++
-			checkTexts(t, fmt.Sprintf("%s at %d %% × %d %%", tabs[0].Title(), int(fx*100), int(fy*100)), texts)
+			checkTexts(t, fmt.Sprintf("%s at %d %% × %d %%", tabs[active].Title(), int(fx*100), int(fy*100)), texts)
 		}
 	}
 	if counts[sweepDrew] == 0 || counts[sweepTooSmall] == 0 {
-		t.Fatalf("%s: %d sizes drawn, %d too small: the sweep misses a case", tabs[0].Title(), counts[sweepDrew], counts[sweepTooSmall])
+		t.Fatalf("%s: %d sizes drawn, %d too small: the sweep misses a case", tabs[active].Title(), counts[sweepDrew], counts[sweepTooSmall])
 	}
 }
 
@@ -115,7 +115,7 @@ func TestMatrixSmallSizes(t *testing.T) {
 // control inside the pane, or says it is too small.
 func TestFindingsSmallSizes(t *testing.T) {
 	h, p := findingsHarness(t, DarkPalette, image.Pt(1280, 800))
-	sweepDock(t, h, []PaneKind{PaneFindings}, func(size image.Point) sweepState {
+	sweepDock(t, h, []PaneKind{PaneFindings}, 0, func(size image.Point) sweepState {
 		if p.rows == nil {
 			return sweepLoading
 		}
@@ -174,7 +174,7 @@ func TestFlowsSmallSizes(t *testing.T) {
 // left out where it would take more than half the pane; and below room for a few nodes it says so.
 func TestGraphSmallSizes(t *testing.T) {
 	h := newHarness(t, DarkPalette, "../../testdata/net-small.pcapng", image.Pt(1280, 800), 0.5)
-	sweepDock(t, h, []PaneKind{PaneGraph}, func(size image.Point) sweepState {
+	sweepDock(t, h, []PaneKind{PaneGraph}, 0, func(size image.Point) sweepState {
 		if h.v.graph.small {
 			return sweepTooSmall
 		}
@@ -185,16 +185,28 @@ func TestGraphSmallSizes(t *testing.T) {
 	})
 }
 
-// The tab strip at every stack width (#39): three tabs in the swept stack, every title and ×
-// checked; titles shorten with "…" before their ×, and a tab with no room for its × is left out.
+// The tab strip at every stack width (#39): three tabs in the swept stack, the first and then the
+// last shown, every title and × checked; titles shorten with "…" before their ×, a tab with no
+// room is left out, and the shown pane's tab is always among those drawn (else it couldn't be
+// closed or switched by mouse).
 func TestTabStripSmallSizes(t *testing.T) {
-	h := newHarness(t, DarkPalette, "../../testdata/net-small.pcapng", image.Pt(1280, 800), 0.5)
-	sweepDock(t, h, []PaneKind{PaneDetails, PaneFlows, PaneLanes}, func(size image.Point) sweepState {
-		for _, tr := range h.v.dockUI.tabs {
-			if tr.kind == PaneLanes && tr.r.Dx() > 0 {
-				return sweepDrew // all three tabs drawn
+	tabs := []PaneKind{PaneDetails, PaneFlows, PaneLanes}
+	for _, active := range []int{0, 2} {
+		h := newHarness(t, DarkPalette, "../../testdata/net-small.pcapng", image.Pt(1280, 800), 0.5)
+		sweepDock(t, h, tabs, active, func(size image.Point) sweepState {
+			drawn := map[PaneKind]bool{}
+			for _, tr := range h.v.dockUI.tabs {
+				if slices.Contains(tabs, tr.kind) && tr.r.Dx() > 0 {
+					drawn[tr.kind] = true
+				}
 			}
-		}
-		return sweepTooSmall // some left out
-	})
+			if !drawn[tabs[active]] && size.X > 60 {
+				t.Fatalf("%v: the shown pane's tab %s isn't drawn", size, tabs[active].Title())
+			}
+			if len(drawn) == len(tabs) {
+				return sweepDrew
+			}
+			return sweepTooSmall
+		})
+	}
 }

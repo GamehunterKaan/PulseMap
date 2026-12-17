@@ -468,7 +468,8 @@ dir       = "src" | "dst"
   them and "Scale:" gives way before the chips; the Flows table's headers and cells shorten to
   their column and the pane's edge; the Graph's legend is left out where it would take more than
   half the pane's width or height; a tab's title shortens before its ×, and a tab with no room
-  for a shortened title is left out with those after it. Below a useful size a pane says "Too
+  for a shortened title is left out with those after it, and when the tabs don't all fit the
+  strip starts at the shown pane's tab, so it can always be switched or closed. Below a useful size a pane says "Too
   small for the … : make the pane larger." instead: the Matrix under three endpoints, Findings as
   above, Lanes without room for its chips, a lane, or 60 dp of names beside 40 dp of bars, Flows
   under the header, two rows and the footer or the protocol and 80 dp of A, the Graph under

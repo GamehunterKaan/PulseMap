@@ -169,7 +169,19 @@ func (u *dockUI) stack(gtx layout.Context, th *Theme, d *Dock, n *dockNode, r im
 		logText(s, whole, r.Sub(strip.Min), room.Sub(strip.Min))
 		textPane = image.Rectangle{}
 	}
+	first := 0 // where the strip starts: at the active tab when they don't all fit (#39)
+	need := 0
+	for _, k := range tabs {
+		d, _ := title(k.Title(), th.Text)
+		need += pad + d.Size.X + closeW + gtx.Dp(4) + 1
+	}
+	if need > strip.Dx() {
+		first = active
+	}
 	for i, k := range tabs {
+		if i < first {
+			continue
+		}
 		tc := th.TextMuted
 		if i == active {
 			tc = th.Text
