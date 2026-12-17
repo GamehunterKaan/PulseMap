@@ -7,7 +7,7 @@ package detect
 // Version names the detector set, the thresholds' meanings and the evidence keys. It is part of
 // the findings key, so any change to a detector's logic, a default or a key's meaning bumps it
 // and cached findings are recomputed rather than misread.
-const Version = 1
+const Version = 2
 
 // Threshold is one adjustable number of a detector, as the settings pane shows it.
 type Threshold struct {
@@ -124,12 +124,12 @@ var detectors = []Detector{
 	{"health.dup-ack", "Duplicate ACKs", "Repeated acknowledgements, sent when segments go missing.", true, []Threshold{
 		count("packets", "Packets at least", "packets", 30, 1, 1<<30)}},
 
-	{"mac.change", "MAC changed", "An address whose MAC changed during the capture.", true, nil},
-	{"mac.two-macs", "Two MACs for one address", "Two MACs answering for one address at the same time.", true, []Threshold{
-		seconds("seconds", "Within", 10, 1, 3600)}},
+	{"mac.change", "MAC changed", "An address whose MAC changed during the capture: the new one seen after the old one stopped.", true, nil},
+	{"mac.two-macs", "Two MACs for one address", "Two MACs claiming one address at the same time, both seen over a stretch.", true, []Threshold{
+		seconds("seconds", "Both seen over at least", 10, 1, 3600)}},
 	{"mac.gratuitous", "Gratuitous announcements", "Many unsolicited ARP or neighbour announcements from one MAC.", true, []Threshold{
 		count("rate", "A second at least", "/s", 10, 1, 1<<20), count("total", "Or in all at least", "frames", 100, 1, 1<<30)}},
-	{"mac.sweep", "Address sweep", "One sender asking for many addresses (ARP or neighbour solicitations).", true, []Threshold{
+	{"mac.sweep", "Address sweep", "One sender asking for many addresses (ARP requests or neighbour solicitations), on average within the time given.", true, []Threshold{
 		count("targets", "Addresses at least", "addresses", 50, 3, 65535), seconds("seconds", "Within", 60, 1, 3600)}},
 
 	{"context.table-full", "Tables full", "The capture had more endpoints, conversations or flows than PulseMap keeps; later traffic was counted but not indexed.", true, nil},

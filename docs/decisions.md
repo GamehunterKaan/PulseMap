@@ -1238,6 +1238,25 @@ timestamps may span centuries (D30). *The price:* (1) amplification and port-53 
 count the bytes of later fragments; (2) a doubled capture of almost nothing but bare ACKs may
 stay under 10 %.
 
+**D183. The MAC kinds from the MAC table (track D, 2026-12-17).**
+Provisional (advisor). The table keeps per address up to four MACs with their first and last
+message, and per sender whole-capture counts, so: (1) **Two MACs** is two of an address's MACs
+both seen over at least 10 s (the later first message to the earlier last one); the threshold
+"Within" becomes "Both seen over at least". (2) **A change** is a MAC first seen after the one
+before it stopped, or overlapping it by less than (1)'s stretch: a handover is a change, never two
+MACs; more MACs than the four kept count as a change, graded high (three MACs medium, two low).
+(3) **Gratuitous** sums a MAC's gratuitous messages over every address it claimed (the total);
+the rate uses the sender's busiest second, which counts every message, so it holds only when the
+gratuitous ones reach it too and are at least half the MAC's messages. (4) **A sweep** holds the
+distinct addresses asked for on average over the sender's first to last message, or the window if
+that is shorter. (5) Each finding names its table rows and up to 16 of their frames; it selects
+the address's IP endpoint when there is one, else nothing, its rows then telling findings apart
+(a finding's identity gains the rows); from neighbour discovery it also has the ICMPv6 flows its
+endpoints sent those messages in (D191(7)). `Version` 2. *The price:* (3) a short gratuitous burst
+inside a busy MAC's traffic can pass unseen; (4) a sweep inside a sender's long, otherwise quiet
+life is missed: the table has no per-window count (asked of track A); a sweep past the table's
+262,144 (sender, address) pairs is undercounted.
+
 **D190. M3's file ownership and the findings cache (main session, 2026-12-17).**
 From the advisor's M3 decisions ahead (PulseMap-notes\advisor-m3-decisions-ahead.md, section 0),
 refining D149. *Decision:* (1) Track C owns all of `internal/ui` in M3, the shared files included

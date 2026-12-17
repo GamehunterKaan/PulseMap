@@ -2,6 +2,7 @@ package detect
 
 import (
 	"fmt"
+	"net"
 	"strings"
 	"time"
 
@@ -18,7 +19,7 @@ func KindTitle(k engine.FindingKind) string { return titleOf(k.String()) }
 // Describe words f, which c's findings hold, from its numbers. It reads only c's shared tables,
 // so it is safe on any goroutine and costs a few microseconds.
 func Describe(f engine.Finding, c *engine.Capture) Description {
-	d := describer{f: f, eps: c.Endpoints(), convs: c.Conversations(), flows: c.Flows(), facts: c.FlowFacts()}
+	d := describer{f: f, eps: c.Endpoints(), convs: c.Conversations(), flows: c.Flows(), facts: c.FlowFacts(), macs: c.MACs()}
 	return Description{Subject: d.subject(), Summary: d.summary()}
 }
 
@@ -28,6 +29,40 @@ type describer struct {
 	convs []engine.Conversation
 	flows []engine.Flow
 	facts []engine.FlowFacts // nil once the capture is closed
+	macs  *engine.MACTable   // nil for none
+}
+
+// entry and sender are the finding's first MAC table rows, nil if it has none or they are gone.
+func (d describer) entry() *engine.MACEntry {
+	if d.macs == nil || len(d.f.MACEntries) == 0 || int(d.f.MACEntries[0]) >= len(d.macs.Entries) {
+		return nil
+	}
+	return &d.macs.Entries[d.f.MACEntries[0]]
+}
+
+func (d describer) sender() *engine.MACSender {
+	if d.macs == nil || len(d.f.MACSenders) == 0 || int(d.f.MACSenders[0]) >= len(d.macs.Senders) {
+		return nil
+	}
+	return &d.macs.Senders[d.f.MACSenders[0]]
+}
+
+func macString(m engine.MAC) string { return net.HardwareAddr(m[:]).String() }
+
+func vlan(v uint16) string {
+	if v == 0 {
+		return ""
+	}
+	return fmt.Sprintf(" (VLAN %d)", v)
+}
+
+// macs names the MACs of an entry's bindings, joined by sep.
+func macNames(e *engine.MACEntry, sep string) string {
+	var ns []string
+	for _, b := range e.Bindings {
+		ns = append(ns, macString(b.MAC))
+	}
+	return strings.Join(ns, sep)
 }
 
 // ends gives flow f's opener and the side it reached, with their ports.
@@ -84,6 +119,12 @@ func (d describer) subject() string {
 		return fmt.Sprintf("%s → %s", hostPort(d.addr(src), sp), hostPort(d.addr(dst), dp))
 	case d.f.Proto != engine.ProtoOther:
 		return d.f.Proto.String()
+	case d.entry() != nil:
+		e := d.entry()
+		return e.Addr.String() + vlan(e.VLAN)
+	case d.sender() != nil:
+		s := d.sender()
+		return macString(s.MAC) + vlan(s.VLAN)
 	}
 	return "the capture"
 }
@@ -212,6 +253,31 @@ func (d describer) summary() string {
 		}
 	case "context.one-way":
 		s = fmt.Sprintf("%s of %d TCP flows have no packets back: the capture likely saw one direction", pct(n(nShare)), n(nFlows))
+	case "mac.change":
+		s = fmt.Sprintf("bound to %d MACs one after another", n(nCount))
+		if e := d.entry(); e != nil {
+			s += ": " + macNames(e, ", then ")
+		}
+		if d.has(nMoreMACs) {
+			s += fmt.Sprintf("; %d more messages for further MACs", n(nMoreMACs))
+		}
+	case "mac.two-macs":
+		s = fmt.Sprintf("claimed by %d MACs at once, together for %s", n(nCount), dur(n(nWindow)))
+		if e := d.entry(); e != nil {
+			s = fmt.Sprintf("claimed by %s at once, together for %s", macNames(e, " and "), dur(n(nWindow)))
+		}
+	case "mac.gratuitous":
+		from := ""
+		if sd := d.sender(); sd != nil {
+			from = " from " + macString(sd.MAC)
+		}
+		s = fmt.Sprintf("%d unsolicited announcements%s for %s, up to %d messages a second", n(nCount), from, addresses(n(nHosts)), n(nPeak))
+	case "mac.sweep":
+		who := "one MAC"
+		if sd := d.sender(); sd != nil {
+			who = macString(sd.MAC)
+		}
+		s = fmt.Sprintf("%s asked for %d addresses over %s, up to %d messages a second", who, n(nHosts), dur(n(nDuration)), n(nPeak))
 	case "context.table-full":
 		s = fmt.Sprintf("%d packets past the table caps were counted but not indexed", n(nPackets))
 		var full []string
@@ -271,6 +337,13 @@ func oddNames(bits int64) string {
 		}
 	}
 	return strings.Join(ns, ", ")
+}
+
+func addresses(v int64) string {
+	if v == 1 {
+		return "1 address"
+	}
+	return fmt.Sprintf("%d addresses", v)
 }
 
 func plural(v int64, word string) string {

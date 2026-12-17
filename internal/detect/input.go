@@ -21,6 +21,7 @@ type input struct {
 	times     []engine.FlowTime                                              // per flow: its first and last packet, both directions (D124)
 	facts     []engine.FlowFacts                                             // per flow, by direction as totals
 	scan      func(ctx context.Context, fn func([]engine.Packet) bool) error // every packet in time order, in batches, until fn returns false
+	macs      *engine.MACTable                                               // what ARP and neighbour discovery said; nil for none
 }
 
 // load reads c's tables. Call it after c.Wait. It reports false if c was closed meanwhile: the
@@ -29,6 +30,7 @@ func load(c *engine.Capture) (*input, bool) {
 	in := &input{span: c.Span(), stats: c.Stats(), endpoints: c.Endpoints(), convs: c.Conversations(), flows: c.Flows()}
 	in.totals, in.times = c.FlowTotals()
 	in.facts = c.FlowFacts()
+	in.macs = c.MACs()
 	if n := len(in.flows); len(in.totals) != n || len(in.times) != n || len(in.facts) != n {
 		return nil, false
 	}

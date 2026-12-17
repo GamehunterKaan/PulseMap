@@ -69,6 +69,7 @@ const (
 	nMax             // the most of a range (TTL)
 	nRSTMin          // the least TTL of the RSTs that way
 	nRSTMax          // the most TTL of the RSTs that way
+	nMoreMACs        // messages for an address's MACs past the four the MAC table keeps
 )
 
 type num struct {
@@ -93,6 +94,9 @@ type finding struct {
 	spans   []engine.Window
 	nums    []num
 	weight  int64 // ranks findings of one kind and grade: the busiest first
+
+	frames                 []uint64 // a MAC finding's frames, sorted, at most maxRows
+	macEntries, macSenders []uint32 // a MAC finding's rows of the MAC table, sorted, at most maxRows each
 }
 
 // Bounds of the findings list (D25, M3-contract §3).
@@ -102,6 +106,7 @@ const (
 	maxSpans    = 16
 	maxNums     = 16
 	maxIDs      = 4096 // per finding: subject IDs, and flows kept in Flows
+	maxRows     = 16   // per finding: frames, MAC entries and MAC senders
 )
 
 // mergeSpans sorts and merges ws; past maxSpans it keeps the longest and says how many it left.
@@ -147,13 +152,15 @@ func subjectKey(s engine.Selection) uint32 {
 
 // finish applies the per-kind and total caps and puts the list in its order: by the detectors'
 // order, then grade, weight and subject. omitted counts what each kind lost to the caps.
-// rank orders findings heaviest first: grade, then weight, then subject and protocol.
+// rank orders findings heaviest first: grade, then weight, then subject, protocol and MAC rows.
 func rank(a, b finding) int {
 	return cmp.Or(
 		cmp.Compare(b.grade, a.grade),
 		cmp.Compare(b.weight, a.weight),
 		cmp.Compare(subjectKey(a.subject), subjectKey(b.subject)),
 		cmp.Compare(a.proto, b.proto),
+		slices.Compare(a.macEntries, b.macEntries),
+		slices.Compare(a.macSenders, b.macSenders),
 	)
 }
 
@@ -188,9 +195,9 @@ func finish(fs []finding) (kept []finding, omitted map[string]int) {
 }
 
 // identity is what makes a finding itself across reruns (M3-contract §11 C2): kind, subject and
-// protocol (MAC rows and rules join it as those detectors land).
+// protocol and MAC rows (rules join it as watch lands).
 func identity(f *finding) string {
-	return fmt.Sprint(f.kind, "|", f.proto, "|", f.subject.Endpoints, f.subject.Conversations, f.subject.Flows)
+	return fmt.Sprint(f.kind, "|", f.proto, "|", f.subject.Endpoints, f.subject.Conversations, f.subject.Flows, "|", f.macEntries, f.macSenders)
 }
 
 // merge joins findings with one identity, which the engine refuses twice (a pair scanning each

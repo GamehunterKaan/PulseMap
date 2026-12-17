@@ -1,0 +1,279 @@
+package detect
+
+import (
+	"encoding/binary"
+	"net/netip"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/GamehunterKaan/PulseMap/internal/engine"
+)
+
+func mac(last byte) engine.MAC { return engine.MAC{2, 0, 0, 0, 0, last} }
+
+// bind is a binding of m from first to last second with n replies, g of them gratuitous.
+func bind(m engine.MAC, first, last float64, n, g uint32) engine.MACBinding {
+	sec := func(s float64) time.Duration { return time.Duration(s * float64(time.Second)) }
+	return engine.MACBinding{MAC: m, First: sec(first), Last: sec(last), Replies: n, Gratuitous: g,
+		Frames: []engine.MACFrame{{Frame: uint64(m[5])*100 + 1, At: sec(first)}}}
+}
+
+// entry adds a MAC table entry for addr (an endpoint of b unless none), returning its row.
+func (b *builder) entry(t *engine.MACTable, vlan uint16, addr string, none bool, bs ...engine.MACBinding) uint32 {
+	ep := engine.NoEndpoint
+	if !none {
+		ep = b.ep(addr)
+	}
+	a := netip.MustParseAddr(addr)
+	for i := range bs {
+		bs[i].ND = a.Is6()
+	}
+	t.Entries = append(t.Entries, engine.MACEntry{VLAN: vlan, Addr: a, Endpoint: ep, Bindings: bs})
+	return uint32(len(t.Entries) - 1)
+}
+
+func macFindings(t *testing.T, in *input, kind string) []finding {
+	t.Helper()
+	var out []finding
+	for _, f := range detectAll(t, in) {
+		if f.kind == kind {
+			out = append(out, f)
+		}
+	}
+	return out
+}
+
+func rowsOf(fs []finding) (rows []uint32) {
+	for _, f := range fs {
+		rows = append(rows, f.macEntries...)
+	}
+	return rows
+}
+
+func TestMACEntries(t *testing.T) {
+	b := newBuilder()
+	background(b, 300*time.Second)
+	tab := &engine.MACTable{LinkLayer: true}
+	change := b.entry(tab, 0, "10.0.1.20", false, bind(mac(1), 0, 100, 11, 0), bind(mac(2), 101, 200, 10, 0))
+	// The same address in two VLANs with different MACs is two addresses (M5).
+	vlans := []uint32{b.entry(tab, 10, "10.0.1.21", false, bind(mac(3), 0, 200, 20, 0)),
+		b.entry(tab, 20, "10.0.1.21", false, bind(mac(4), 0, 200, 20, 0))}
+	two := b.entry(tab, 0, "10.0.0.1", false, bind(mac(5), 0, 60, 30, 0), bind(mac(0x66), 1, 59, 30, 0))
+	// A handover overlapping by 1 s is a change, not two MACs.
+	handover := b.entry(tab, 0, "10.0.1.22", false, bind(mac(7), 0, 50, 10, 0), bind(mac(8), 49, 100, 10, 0))
+	// Addresses with no IP endpoint: both kept, told apart by their rows.
+	bare := []uint32{b.entry(tab, 0, "10.0.9.1", true, bind(mac(9), 0, 10, 2, 0), bind(mac(10), 20, 30, 2, 0)),
+		b.entry(tab, 0, "10.0.9.2", true, bind(mac(11), 0, 10, 2, 0), bind(mac(12), 20, 30, 2, 0))}
+	// Many MACs: past the four kept.
+	many := b.entry(tab, 0, "10.0.1.23", false, bind(mac(13), 0, 10, 2, 0), bind(mac(14), 20, 30, 2, 0))
+	tab.Entries[many].MoreMACs = 7
+	in := b.done()
+	in.macs = tab
+
+	changes, twos := macFindings(t, in, "mac.change"), macFindings(t, in, "mac.two-macs")
+	if got := rowsOf(changes); !sameSet(got, []uint32{change, handover, bare[0], bare[1], many}) {
+		t.Errorf("mac.change rows %v", got)
+	}
+	if got := rowsOf(twos); !slices.Equal(got, []uint32{two}) {
+		t.Errorf("mac.two-macs rows %v, want [%d]", got, two)
+	}
+	for _, f := range append(changes, twos...) {
+		if slices.Contains(f.macEntries, vlans[0]) || slices.Contains(f.macEntries, vlans[1]) {
+			t.Error("one address in two VLANs found")
+		}
+		if len(f.frames) == 0 {
+			t.Errorf("%s %v without frames", f.kind, f.macEntries)
+		}
+	}
+	for _, f := range changes {
+		switch f.macEntries[0] {
+		case change:
+			if f.grade != low || len(f.subject.Endpoints) != 1 || in.endpoints[f.subject.Endpoints[0]].Addr.String() != "10.0.1.20" {
+				t.Errorf("change: grade %d, subject %v", f.grade, f.subject)
+			}
+			if w := f.spans[0]; w.Start != 100*time.Second || w.End != 101*time.Second+1 {
+				t.Errorf("change span %v, want the handover 100–101 s", w)
+			}
+		case bare[0], bare[1]:
+			if len(f.subject.Endpoints) != 0 {
+				t.Errorf("a bare address with subject %v", f.subject)
+			}
+		case many:
+			if v, _ := numOf(f, nMoreMACs); f.grade != high || v != 7 {
+				t.Errorf("many MACs: grade %d, more %d", f.grade, v)
+			}
+		}
+	}
+	if w := twos[0].spans[0]; w.Start != time.Second || w.End != 59*time.Second {
+		t.Errorf("two-macs span %v, want 1–59 s", w)
+	}
+}
+
+func sameSet(a, b []uint32) bool {
+	a, b = slices.Clone(a), slices.Clone(b)
+	slices.Sort(a)
+	slices.Sort(b)
+	return slices.Equal(a, b)
+}
+
+func TestMACSenders(t *testing.T) {
+	b := newBuilder()
+	background(b, 4000*time.Second)
+	tab := &engine.MACTable{LinkLayer: true}
+	flood := b.entry(tab, 0, "10.0.3.1", false, bind(mac(0x21), 0, 10, 500, 500))
+	b.entry(tab, 0, "10.0.3.2", false, bind(mac(0x22), 0, 1, 3, 3))       // 3 announcements at start-up
+	b.entry(tab, 0, "10.0.3.3", false, bind(mac(0x23), 0, 9, 20, 15))     // 15 in a burst of 15 a second
+	b.entry(tab, 0, "10.0.3.4", false, bind(mac(0x24), 0, 3600, 900, 12)) // busy, 12 of 900 gratuitous
+	b.entry(tab, 0, "10.0.2.5", false, bind(mac(0x25), 0, 10, 0, 0))
+	b.entry(tab, 0, "10.0.2.6", false, bind(mac(0x26), 0, 10, 0, 0))
+	b.entry(tab, 0, "10.0.0.254", false, bind(mac(0x27), 0, 3600, 0, 0))
+	sender := func(m engine.MAC, last float64, targets, peak uint32) {
+		tab.Senders = append(tab.Senders, engine.MACSender{MAC: m, Last: time.Duration(last * float64(time.Second)), Targets: targets, Requests: targets, PeakPerSecond: peak,
+			Frames: []engine.MACFrame{{Frame: uint64(m[5]), At: 0}}})
+	}
+	sender(mac(0x21), 10, 0, 50)
+	sender(mac(0x22), 1, 0, 3)
+	sender(mac(0x23), 9, 0, 15)
+	sender(mac(0x24), 3600, 0, 20)
+	sender(mac(0x25), 10, 254, 26)   // a /24 in 10 s
+	sender(mac(0x26), 10, 10, 2)     // asks for 10
+	sender(mac(0x27), 3600, 254, 20) // a gateway asking for every host over an hour
+	in := b.done()
+	in.macs = tab
+
+	grat := macFindings(t, in, "mac.gratuitous")
+	check(t, in, grat, "mac.gratuitous", map[string]bool{"10.0.3.1": true, "10.0.3.2": false, "10.0.3.3": true, "10.0.3.4": false, "10.0.2.5": false})
+	sweeps := macFindings(t, in, "mac.sweep")
+	check(t, in, sweeps, "mac.sweep", map[string]bool{"10.0.2.5": true, "10.0.2.6": false, "10.0.0.254": false, "10.0.3.1": false})
+	for _, f := range append(grat, sweeps...) {
+		if len(f.macSenders) != 1 || len(f.frames) == 0 {
+			t.Errorf("%s: senders %v, frames %v", f.kind, f.macSenders, f.frames)
+		}
+		if f.kind == "mac.gratuitous" && in.endpoints[f.subject.Endpoints[0]].Addr.String() == "10.0.3.1" {
+			if !slices.Equal(f.macEntries, []uint32{flood}) || f.grade != high {
+				t.Errorf("flood: entries %v, grade %d", f.macEntries, f.grade)
+			}
+		}
+	}
+}
+
+// Neighbour discovery's findings carry the ICMPv6 flows their endpoint sent it in (D191(7)).
+func TestNDFindingsHaveFlows(t *testing.T) {
+	b := newBuilder()
+	background(b, 300*time.Second)
+	f := b.flow(engine.ProtoICMP, "fd00::20", 0, "ff02::1", 0, 0, 20, 0)
+	b.seen(f, engine.SeenNeighborAdvert, 0)
+	other := b.flow(engine.ProtoICMP, "fd00::20", 0, "fd00::1", 0, 0, 20, 20)
+	b.seen(other, engine.SeenEchoRequest, engine.SeenEchoReply)
+	tab := &engine.MACTable{LinkLayer: true}
+	b.entry(tab, 0, "fd00::20", false, bind(mac(1), 0, 100, 10, 0), bind(mac(2), 101, 200, 10, 0))
+	in := b.done()
+	in.macs = tab
+	got := macFindings(t, in, "mac.change")
+	if len(got) != 1 || !slices.Equal(got[0].members, []engine.FlowID{f}) {
+		t.Fatalf("findings %+v, want one with flow %d only", got, f)
+	}
+}
+
+// pcapWriter writes a classic Ethernet pcap.
+type pcapWriter struct{ b []byte }
+
+func newPcap() *pcapWriter {
+	w := &pcapWriter{}
+	w.b = binary.LittleEndian.AppendUint32(w.b, 0xa1b2c3d4)
+	w.b = binary.LittleEndian.AppendUint16(w.b, 2)
+	w.b = binary.LittleEndian.AppendUint16(w.b, 4)
+	w.b = append(w.b, make([]byte, 8)...)
+	w.b = binary.LittleEndian.AppendUint32(w.b, 65535)
+	w.b = binary.LittleEndian.AppendUint32(w.b, 1)
+	return w
+}
+
+func (w *pcapWriter) frame(at time.Duration, data []byte) {
+	w.b = binary.LittleEndian.AppendUint32(w.b, uint32(1_700_000_000+at/time.Second))
+	w.b = binary.LittleEndian.AppendUint32(w.b, uint32(at%time.Second/time.Microsecond))
+	w.b = binary.LittleEndian.AppendUint32(w.b, uint32(len(data)))
+	w.b = binary.LittleEndian.AppendUint32(w.b, uint32(len(data)))
+	w.b = append(w.b, data...)
+}
+
+// arpReply is an ARP reply from m claiming spa, to tpa.
+func (w *pcapWriter) arpReply(at time.Duration, m engine.MAC, spa, tpa string) {
+	d := append([]byte{0xff, 0xff, 0xff, 0xff, 0xff, 0xff}, m[:]...)
+	d = append(d, 0x08, 0x06, 0, 1, 0x08, 0, 6, 4, 0, 2)
+	s, t := netip.MustParseAddr(spa).As4(), netip.MustParseAddr(tpa).As4()
+	d = append(append(append(d, m[:]...), s[:]...), make([]byte, 6)...)
+	w.frame(at, append(d, t[:]...))
+}
+
+// udp is a UDP packet between two IPv4 addresses.
+func (w *pcapWriter) udp(at time.Duration, src, dst string) {
+	d := append(append([]byte{2, 0, 0, 0, 0, 0xee}, 2, 0, 0, 0, 0, 0xef), 0x08, 0)
+	s, t := netip.MustParseAddr(src).As4(), netip.MustParseAddr(dst).As4()
+	ip := []byte{0x45, 0, 0, 36, 0, 0, 0, 0, 64, 17, 0, 0}
+	ip = append(append(ip, s[:]...), t[:]...)
+	udp := []byte{0x13, 0x88, 0x13, 0x89, 0, 16, 0, 0, 1, 2, 3, 4, 5, 6, 7, 8}
+	w.frame(at, append(append(d, ip...), udp...))
+}
+
+// A capture with real ARP bodies goes through the engine: the set is accepted, and the MAC
+// findings name their address, rows and frames.
+func TestMACFindingsOnACapture(t *testing.T) {
+	w := newPcap()
+	for s := time.Duration(0); s <= 200*time.Second; s += 2 * time.Second {
+		w.udp(s, "10.0.1.20", "10.0.1.1")
+		m := mac(1)
+		if s > 100*time.Second {
+			m = mac(2)
+		}
+		if s%(10*time.Second) == 0 {
+			w.arpReply(s, m, "10.0.1.20", "10.0.1.1")
+		}
+		gw := mac(5) // two MACs answering for the gateway, alternately
+		if s/(2*time.Second)%2 == 1 {
+			gw = mac(0x66)
+		}
+		w.arpReply(s+time.Millisecond, gw, "10.0.1.1", "10.0.1.20")
+	}
+	path := filepath.Join(t.TempDir(), "arp.pcap")
+	if err := os.WriteFile(path, w.b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c, err := engine.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	ch := make(chan struct{}, 1)
+	Start(c, Config{}, signal(ch))
+	if st := waitFinal(t, c, ch); st.Phase != engine.FindingsDone || st.Err != nil {
+		t.Fatalf("phase %d, err %v", st.Phase, st.Err)
+	}
+	list, _, _ := c.Findings()
+	want := map[string]string{
+		"mac.change":   "10.0.1.20|bound to 2 MACs one after another: 02:00:00:00:00:01, then 02:00:00:00:00:02",
+		"mac.two-macs": "10.0.1.1|claimed by 02:00:00:00:00:05 and 02:00:00:00:00:66 at once",
+	}
+	for _, f := range list {
+		w, ok := want[f.Kind.String()]
+		if !ok {
+			continue
+		}
+		delete(want, f.Kind.String())
+		d := Describe(f, c)
+		subject, summary, _ := strings.Cut(w, "|")
+		if d.Subject != subject || !strings.HasPrefix(d.Summary, summary) {
+			t.Errorf("%s: %q, %q; want %q, %q…", f.Kind, d.Subject, d.Summary, subject, summary)
+		}
+		if len(f.Frames) == 0 || len(f.MACEntries) != 1 {
+			t.Errorf("%s: frames %v, entries %v", f.Kind, f.Frames, f.MACEntries)
+		}
+	}
+	for k := range want {
+		t.Errorf("no %s", k)
+	}
+}

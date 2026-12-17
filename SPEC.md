@@ -141,8 +141,18 @@ a kind holds at most 4,000, and the record scan's counts become findings only fo
 messages are counted per endpoint in a window counted in half-window slices, so a burst within
 the window is always seen and one up to 1.5 times as long may be (D181). If the scan fails (a
 damaged block) its kinds find nothing and the error is logged ("pulsemap: detection: reading the
-packets failed"); the findings state is to name them (M3-contract, the `Unread` proposal). Not yet landed: `mac.*` (on `MACs`),
-UDP probes refused by ICMP port unreachable, watch rules and `CheckWatch` (on `MatchFlows` and
+packets failed"); the findings state is to name them (M3-contract, the `Unread` proposal). The
+`mac.*` kinds read `MACs()` (D183): `mac.two-macs` is two of an address's MACs both seen over at
+least the threshold's stretch (from the later first message to the earlier last one), and
+`mac.change` a MAC first seen after the one before it stopped, those two being exclusive for a
+pair of MACs; `mac.gratuitous` sums a MAC's gratuitous messages over every address it claimed,
+its rate holding only when they reach it and are at least half the MAC's messages, the table's
+per-second peak counting every message; `mac.sweep` holds the distinct addresses asked for on
+average over the sender's first to last message, or the window if shorter. Each names its rows of
+the table (at most 16), carries their frames (at most 16), selects the address's IP endpoint when
+there is one (none otherwise, the rows telling such findings apart), and, from neighbour
+discovery, has the ICMPv6 flows its endpoints sent those messages in. Not yet landed: UDP probes
+refused by ICMP port unreachable, watch rules and `CheckWatch` (on `MatchFlows` and
 `UsesFindings`).
 
 ## 3. Captures and decoding
