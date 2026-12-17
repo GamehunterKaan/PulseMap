@@ -43,7 +43,8 @@ func init() {
 			// Through the filter field, as if typed and Enter pressed: its text and history agree.
 			filterTo: func(expr string) { v.filterBar.setText(expr); v.applyFilter() },
 			// The window's, as a menu's Copy: written whether or not the pane is in front.
-			toClipboard: func(s string) { v.toClipboard = &s }}
+			toClipboard: func(s string) { v.toClipboard = &s },
+			cached:      func() bool { return v.cache != nil && !v.cacheFault }}
 		p.reset()
 		return p
 	})
@@ -78,6 +79,7 @@ type Findings struct {
 	settings    func()                                    // shows the detection settings pane
 	filterTo    func(expr string)                         // puts expr in the filter field and applies it
 	toClipboard func(s string)                            // copies s through the window
+	cached      func() bool                               // captures open through the index cache
 	t           table
 
 	search                 widget.Editor
@@ -130,7 +132,7 @@ type shownKey struct {
 }
 
 func (p *Findings) reset() {
-	*p = Findings{s: p.s, wake: p.wake, focused: p.focused, menu: p.menu, front: p.front, settings: p.settings, filterTo: p.filterTo, toClipboard: p.toClipboard, rules: p.rules, made: make(chan *findingRows, 1),
+	*p = Findings{s: p.s, wake: p.wake, focused: p.focused, menu: p.menu, front: p.front, settings: p.settings, filterTo: p.filterTo, toClipboard: p.toClipboard, cached: p.cached, rules: p.rules, made: make(chan *findingRows, 1),
 		bold: cellText{font: font.Font{Weight: font.Bold}}}
 	p.search.SingleLine, p.search.Submit = true, true
 	p.s.choice = findingChoice{minGrade: engine.GradeLow, hidden: map[engine.FindingKind]bool{}}
@@ -721,14 +723,8 @@ func boxMark(on bool) menuMark {
 	return markBoxOff
 }
 
-// footer says how many findings show, and holds the sort menu.
-func (p *Findings) footer(gtx layout.Context, th *Theme, st engine.FindingsState, size image.Point, foot int) {
-	if p.sortBtn.Clicked(gtx) {
-		p.sortMenu()
-	}
-	dp := func(v unit.Dp) int { return gtx.Dp(v) }
-	y := size.Y - foot
-	fillRect(gtx.Ops, image.Rect(0, y, size.X, size.Y), th.Surface)
+// footNote is what the footer says: how many findings show, of what, and how the list stands.
+func (p *Findings) footNote(st engine.FindingsState) string {
 	ctx := 0
 	for _, i := range p.shown {
 		if p.rows.rows[i].f.Kind.Context() {
@@ -756,7 +752,25 @@ func (p *Findings) footer(gtx layout.Context, th *Theme, st engine.FindingsState
 		note += " · the last run failed"
 	case engine.FindingsStopped:
 		note += " · the last run was stopped"
+	case engine.FindingsDone:
+		// Not in the index cache though the cache is in use (an uncached open says so in the
+		// bar): the next open runs detection again (C8).
+		if st.NotKept && p.cached() {
+			note += " · not saved: detection runs again next time"
+		}
 	}
+	return note
+}
+
+// footer says how many findings show, and holds the sort menu.
+func (p *Findings) footer(gtx layout.Context, th *Theme, st engine.FindingsState, size image.Point, foot int) {
+	if p.sortBtn.Clicked(gtx) {
+		p.sortMenu()
+	}
+	dp := func(v unit.Dp) int { return gtx.Dp(v) }
+	y := size.Y - foot
+	fillRect(gtx.Ops, image.Rect(0, y, size.X, size.Y), th.Surface)
+	note := p.footNote(st)
 	s := "Sort: " + findingSorts[p.sortBy]
 	w := textWidth(gtx, th, s) + dp(22)
 	x := size.X - w - dp(4)

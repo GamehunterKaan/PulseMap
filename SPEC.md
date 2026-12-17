@@ -460,7 +460,9 @@ dir       = "src" | "dst"
   as the Go fonts have no ✓), "In window" (a span meets the
   window) and "Matching filter" (packets in the filter; context findings stay); the controls wrap
   in a narrow pane. The footer counts what shows ("5 of 7 findings · 1 context", "n more not
-  kept", "updating…" during a rerun, D197(1)) and holds the sort menu: strength (context last,
+  kept", "updating…" during a rerun, D197(1); "not saved: detection runs again next time" when
+  the list isn't in the index cache though the cache is in use, C8: an uncached open is said in
+  the bar) and holds the sort menu: strength (context last,
   then by start), time, kind. A click or Enter picks a finding: it selects its subject and moves
   the playhead to its start; the row stays lit while that selection holds (a finding with no
   subject, such as a MAC finding for an address with no IP traffic, selects nothing and stays lit

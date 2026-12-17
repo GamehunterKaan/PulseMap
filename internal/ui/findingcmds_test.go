@@ -305,3 +305,41 @@ func TestFindingMenuCommands(t *testing.T) {
 		t.Fatalf("%s: menu %v %q, want %q", p.row(r).title, h.v.menu.open, got, want)
 	}
 }
+
+// Findings not kept in the index cache (C8) are said in the footer only when the cache is in use:
+// opened uncached, the bar already says so. Through a cache they are kept, and nothing is said.
+func TestFindingsNotKept(t *testing.T) {
+	const said = "not saved: detection runs again next time"
+	h, p := findingsHarness(t, DarkPalette, image.Pt(1280, 800))
+	_, _, st := h.v.capture.Findings()
+	if !st.NotKept || strings.Contains(p.footNote(st), said) {
+		t.Fatalf("uncached: not kept %v, footer %q", st.NotKept, p.footNote(st))
+	}
+	p.cached = func() bool { return true }
+	if !strings.Contains(p.footNote(st), said) {
+		t.Fatalf("cached, not kept: footer %q", p.footNote(st))
+	}
+
+	dir := t.TempDir() // made first, so removed after the view closes
+	v := NewView(NewTheme(DarkPalette))
+	t.Cleanup(v.Close)
+	v.UseCacheDir(dir)
+	if err := v.Open("../../testdata/small.pcap"); err != nil {
+		t.Fatal(err)
+	}
+	h = &harness{t: t, v: v, size: image.Pt(1280, 800)}
+	p = v.panes[PaneFindings].(*Findings)
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		h.frame()
+		var list []engine.Finding
+		if list, _, st = v.capture.Findings(); st.Phase == engine.FindingsDone && !st.NotKept && p.rows != nil && sameList(p.rows.list, list) {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("through the cache: phase %v, not kept %v", st.Phase, st.NotKept)
+		}
+	}
+	if !p.cached() || strings.Contains(p.footNote(st), said) {
+		t.Fatalf("kept: cached %v, footer %q", p.cached(), p.footNote(st))
+	}
+}
