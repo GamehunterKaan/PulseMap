@@ -30,7 +30,7 @@ func kindOf(t testing.TB, name string) engine.FindingKind {
 
 // standIn serves fs on c as detection would, failing the test if the engine refuses the set (a
 // refused set would otherwise look like an empty pane).
-func standIn(t testing.TB, c *engine.Capture, fs []engine.Finding) {
+func standIn(t testing.TB, c *engine.Capture, fs []engine.Finding, unread ...engine.FindingKind) {
 	t.Helper()
 	nk := len(engine.Kinds()) + 1
 	words := (len(c.Flows()) + 63) / 64
@@ -44,7 +44,11 @@ func standIn(t testing.TB, c *engine.Capture, fs []engine.Finding) {
 		}
 	}
 	c.ExpectFindings()
-	if err := c.SetFindings(engine.FindingSet{Findings: fs, KindFlows: kf, Omitted: make([]uint32, nk)}); err != nil {
+	set := engine.FindingSet{Findings: fs, KindFlows: kf, Omitted: make([]uint32, nk), Unread: unread}
+	if len(unread) > 0 {
+		set.UnreadErr = "index block 3 is damaged"
+	}
+	if err := c.SetFindings(set); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -173,6 +177,8 @@ func TestFindingsStateWords(t *testing.T) {
 		{engine.FindingsState{Phase: engine.FindingsDone}, done, true, "Nothing stood out.", "Every detector that is on ran over the whole capture.", -1},
 		{engine.FindingsState{Phase: engine.FindingsDone, Partial: true}, done, true, "Nothing stood out.",
 			"Every detector that is on ran over what was read before indexing was cancelled.", -1},
+		{engine.FindingsState{Phase: engine.FindingsDone, Unread: []engine.FindingKind{kindOf(t, "scan.port"), kindOf(t, "beacon.connection")}}, done, true, "Nothing stood out.",
+			"Partly read: not looked for, as their packets couldn't be read (the log says why): " + detect.KindTitle(kindOf(t, "scan.port")) + ", " + detect.KindTitle(kindOf(t, "beacon.connection")) + ".", -1},
 		{engine.FindingsState{Phase: engine.FindingsFailed, Err: errors.New("detect: boom")}, done, true, "Detection failed.", "detect: boom", -1},
 		{engine.FindingsState{Phase: engine.FindingsStopped}, done, true, "Detection was stopped.", "", -1},
 	}
@@ -606,5 +612,35 @@ func TestFindingsWithoutSubject(t *testing.T) {
 	h.typeInto(&p.search, "10.0.1.0/24")
 	if len(p.shown) != 1 || p.row(0).f.Kind != kindOf(t, "mac.change") {
 		t.Fatalf("a subnet search finds %d, want the MAC change of 10.0.1.20", len(p.shown))
+	}
+}
+
+// Kinds a failed record scan couldn't look for show as a banner over the list, by title, with
+// the partly-read one when indexing was also cancelled; the pane's room counts them.
+func TestFindingsUnreadBanner(t *testing.T) {
+	h, p := findingsHarness(t, DarkPalette, image.Pt(1280, 800))
+	sweep := kindOf(t, "mac.sweep")
+	standIn(t, h.v.capture, standInFindings(t, h.v.capture), sweep)
+	var texts []shownText
+	textLog = &texts
+	t.Cleanup(func() { textLog = nil })
+	h.frame()
+	texts = texts[:0]
+	h.frame()
+	want := unreadWords([]engine.FindingKind{sweep})
+	found := false
+	for _, x := range texts {
+		if x.whole == want {
+			found = true
+			if !strings.Contains(want, detect.KindTitle(sweep)) {
+				t.Fatalf("%q doesn't name %s", want, detect.KindTitle(sweep))
+			}
+		}
+	}
+	if !found || len(p.shown) == 0 {
+		t.Fatalf("no banner %q over %d rows", want, len(p.shown))
+	}
+	if p.bodyTop != p.toolH+int(findingBanner) { // the harness draws at 1 px a dp
+		t.Fatalf("list starts at %d, the toolbar ends at %d: one banner between", p.bodyTop, p.toolH)
 	}
 }

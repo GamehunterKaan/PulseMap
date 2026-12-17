@@ -154,18 +154,19 @@ func (p *Findings) layout(gtx layout.Context, th *Theme) {
 		return
 	}
 	p.choose(marks)
-	if p.tooSmall(gtx, th, size) {
+	if p.tooSmall(gtx, th, size, len(banners(st))) {
 		hint(gtx, th, "Too small for the findings: make the pane larger.")
 		return
 	}
 	p.toolbar(gtx, th)
 	top := p.toolH
-	if st.Partial {
+	p.small.prepare(th, gtx.Sp(12))
+	for _, b := range banners(st) {
 		r := image.Rect(0, top, size.X, top+gtx.Dp(findingBanner))
 		fillRect(gtx.Ops, r, withAlpha(th.Playhead, 0x24))
 		fillRect(gtx.Ops, image.Rect(0, r.Min.Y, gtx.Dp(3), r.Max.Y), th.Playhead)
 		label(gtx, th, "!", gtx.Dp(10), top+gtx.Dp(4), 13, th.Playhead, true)
-		label(gtx, th, "Partly read: indexing was cancelled, so these cover only what was read.", gtx.Dp(24), top+gtx.Dp(5), 12, th.Text, false)
+		p.small.fitPaint(gtx, b, gtx.Dp(24), top, size.X-gtx.Dp(32), r.Dy(), false, th.Text)
 		top = r.Max.Y
 	}
 	foot := gtx.Dp(findingFootH)
@@ -176,7 +177,6 @@ func (p *Findings) layout(gtx layout.Context, th *Theme) {
 	tg.Constraints = layout.Exact(body.Size())
 	p.t.onRow, p.t.onEmpty, p.t.onHeader = p.click, nil, nil
 	p.bold.prepare(th, gtx.Sp(13))
-	p.small.prepare(th, gtx.Sp(12))
 	p.t.layout(tg, th, tableView{
 		n:        len(p.shown),
 		rowH:     findingRowH,
@@ -458,6 +458,9 @@ func stateWords(st engine.FindingsState, pr engine.Progress, described bool) (a,
 		if st.Partial {
 			b = "Every detector that is on ran over what was read before indexing was cancelled."
 		}
+		if len(st.Unread) > 0 {
+			b = unreadWords(st.Unread)
+		}
 	case engine.FindingsFailed:
 		a = "Detection failed."
 		if st.Err != nil {
@@ -572,9 +575,9 @@ func wrapControls(gtx layout.Context, ws []int, width int) ([]image.Point, int) 
 	return at, y + gtx.Dp(30)
 }
 
-// tooSmall reports whether size can't hold the toolbar's widest control, or the toolbar, the
-// footer and two rows: then the pane says so rather than draw over itself (#36).
-func (p *Findings) tooSmall(gtx layout.Context, th *Theme, size image.Point) bool {
+// tooSmall reports whether size can't hold the toolbar's widest control, or the toolbar, n
+// banners, the footer and two rows: then the pane says so rather than draw over itself (#36).
+func (p *Findings) tooSmall(gtx layout.Context, th *Theme, size image.Point, n int) bool {
 	ws := []int{
 		toolButtonWidth(gtx, th, "Strength: "+findingStrengths[p.s.choice.minGrade]),
 		toolButtonWidth(gtx, th, p.kindsLabel()),
@@ -582,7 +585,28 @@ func (p *Findings) tooSmall(gtx layout.Context, th *Theme, size image.Point) boo
 		toggleWidth(gtx, th, "Matching filter"),
 	}
 	_, h := wrapControls(gtx, ws, size.X)
-	return slices.Max(ws) > size.X-2*gtx.Dp(8) || h+gtx.Dp(findingFootH)+2*gtx.Dp(findingRowH) > size.Y
+	return slices.Max(ws) > size.X-2*gtx.Dp(8) || h+n*gtx.Dp(findingBanner)+gtx.Dp(findingFootH)+2*gtx.Dp(findingRowH) > size.Y
+}
+
+// banners are the notes above the list: indexing was cancelled; kinds weren't looked for.
+func banners(st engine.FindingsState) []string {
+	var out []string
+	if st.Partial {
+		out = append(out, "Partly read: indexing was cancelled, so these cover only what was read.")
+	}
+	if len(st.Unread) > 0 {
+		out = append(out, unreadWords(st.Unread))
+	}
+	return out
+}
+
+// unreadWords names the kinds a failed record scan left unlooked for; the log has why.
+func unreadWords(ks []engine.FindingKind) string {
+	titles := make([]string, len(ks))
+	for i, k := range ks {
+		titles[i] = detect.KindTitle(k)
+	}
+	return "Partly read: not looked for, as their packets couldn't be read (the log says why): " + strings.Join(titles, ", ") + "."
 }
 
 // kindsLabel is the kind button's text: "Kinds: all 7" or "Kinds: 5 of 7".

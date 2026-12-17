@@ -287,7 +287,7 @@ Unit tests on hand-built tables (`internal/detect`); the per-kind tests on pmgen
 | Test | Proves | Venue |
 |---|---|---|
 | Findings in the default layout above Details, 60/40; a saved layout without it gets it there when Details stands alone, else the right column; Details reopens below an open Findings (`TestDockDefault`, `TestDockPlaceFindings`, `TestDockCloseAndReopen`, `TestLayoutSanitized`) | D198(2) | **LOCAL**; CI |
-| What the pane says in each phase: none, waiting for indexing, detecting with a bar, nothing stood out (whole or partly read), failed, stopped (`TestFindingsStateWords`) | D148(5), D196 | **LOCAL**; CI |
+| What the pane says in each phase: none, waiting for indexing, detecting with a bar, nothing stood out (whole, partly read, or kinds not looked for), failed, stopped (`TestFindingsStateWords`); kinds not looked for as a banner over the list, by title, the list starting below it (`TestFindingsUnreadBanner`) | D148(5), D196 | **LOCAL**; CI |
 | A stand-in list served through `SetFindings`: the order by strength, medium and up, a kind unticked, search by subnet, address, kind, family and words, "In window", sort by time; "Matching filter" waits for the marks and keeps context findings (`TestFindingsChoices`, `TestFindingsMatchingFilter`) | D148(5), D198(1) | **LOCAL**; CI |
 | A click and Enter select the subject and move the playhead; a new list keeps the finding selected; another selection ends it; a right-click picks without moving the playhead and Copy copies the finding (`TestFindingsPick`, `TestFindingsMenu`) | D148(5), D141 | **LOCAL**; CI |
 | Opening a capture starts detection at once and it reaches Done (`TestFindingsDetectionStarts`) | D190(1) | **LOCAL**; CI |

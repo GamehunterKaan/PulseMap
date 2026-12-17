@@ -430,7 +430,10 @@ dir       = "src" | "dst"
 - **Findings** (D148(5), D198), the seventh pane: detection starts when a capture opens, before
   any pane or filter sees it (D190(1)). With no list the pane says where detection stands: waiting
   for indexing (its per cent), detecting (a bar and steps done), nothing stood out, failed (why) or
-  stopped. A list shows two lines a finding: a three-step strength meter in the findings' colour
+  stopped. Over a list, a banner says when indexing was cancelled ("Partly read: … only what was
+  read"), and another names, by title, the kinds not looked for because their packets couldn't be
+  read (a damaged index, `Unread`), saying the log has why; with no list that sentence replaces
+  "Every detector that is on ran over the whole capture". A list shows two lines a finding: a three-step strength meter in the findings' colour
   (coral red #ff6b6b dark, crimson #c8283c light), or an "i" for a context finding; the kind, its
   subject and its start; then the summary, cut with "…" where the pane is too narrow. Above it a
   search field (every word must match: a subnet such as 10.0.0.0/24 by the subject's addresses

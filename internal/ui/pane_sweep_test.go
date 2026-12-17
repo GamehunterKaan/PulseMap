@@ -119,7 +119,7 @@ func TestFindingsSmallSizes(t *testing.T) {
 		if p.rows == nil {
 			return sweepLoading
 		}
-		if p.tooSmall(h.gtx(), h.v.th, size) {
+		if p.tooSmall(h.gtx(), h.v.th, size, 0) {
 			return sweepTooSmall
 		}
 		if p.toolH+int(findingFootH)+2*int(findingRowH) > size.Y {
