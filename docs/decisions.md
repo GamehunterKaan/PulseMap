@@ -1203,6 +1203,15 @@ script lookup then fails and the fixed proxy is used). *The price:* a failing ch
 to give up; a proxy that needs a sign-in, or one found only by automatic detection, still fails the
 check silently; an admin's edited script may be seen late, as with other WinHTTP programs.
 
+**D166. The logo: a constellation with a ringed endpoint (the product owner, 2026-12-17).**
+Rounds M4-B4 to M4-B6 (#37; pictures in `PulseMap-notes\logo\`). *Decision:* PulseMap's logo
+and app icon is mark C5a: a filled hub and four endpoints sized by traffic, joined by edges
+weighted by traffic, a warm pulse on the busiest edge, and the Graph's finding ring (D198) around
+one endpoint. Below 32 px it is redrawn as three filled endpoints with the ring and the pulse, so
+the small sizes stay sharp. It sits on the dark Observatory plate (D52) in both Windows themes.
+The light version is for light backgrounds, such as the README. All of it was drawn from scratch
+for PulseMap. *The price:* the small drawings are kept in step with the large one by hand.
+
 **D180. How detection reads a flow's facts (track D, 2026-12-17).**
 Provisional (advisor), on D196's per-flow facts; to be tuned on real captures (D148(9)).
 *Decision:* (1) A flow's opener is the side that alone sent a SYN without ACK; with no SYN either
