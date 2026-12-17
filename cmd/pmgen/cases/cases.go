@@ -69,7 +69,24 @@ type Capture struct {
 
 // families maps a family to its builder.
 var families = map[string]func(b *builder){
-	"scan": scanFamily,
+	"scan":     scanFamily,
+	"conn":     connFamily,
+	"outlier":  outlierFamily,
+	"pattern":  patternFamily,
+	"header":   headerFamily,
+	"watch":    watchFamily,
+	"icmp-msg": icmpFamily,
+	"health":   healthFamily,
+	"spike":    spikeFamily,
+	"mac":      macFamily,
+
+	"context.gap":               gapFamily,
+	"context.one-way":           oneWayFamily,
+	"context.one-way.near":      oneWayNearFamily,
+	"context.out-of-order":      outOfOrderFamily(50, true),
+	"context.out-of-order.near": outOfOrderFamily(1, false),
+	"context.repeats":           repeatsFamily,
+	"context.repeats.near":      repeatsNearFamily,
 }
 
 // Families lists the families in name order.
@@ -114,7 +131,8 @@ func (c *Capture) Write(w PacketWriter) error {
 type builder struct {
 	c    *Capture
 	seed uint64
-	ids  map[netip.Addr]uint16 // each IPv4 source's next identification
+	ids  map[netip.Addr]uint16   // each IPv4 source's next identification
+	post func([]Packet) []Packet // a transform of the sorted packets (the context kinds)
 }
 
 func newBuilder(seed uint64) *builder {
@@ -139,6 +157,10 @@ func (b *builder) finish() *Capture {
 			p[i].At -= t0
 		}
 	}
+	if b.post != nil {
+		p = b.post(p)
+	}
+	b.c.Packets = p
 	return b.c
 }
 
@@ -239,6 +261,62 @@ func checksum(h []byte) uint16 {
 	return ^uint16(s)
 }
 
+// raw sends an IP packet of protocol proto with n zero bytes.
+func (b *builder) raw(at time.Duration, src, dst netip.Addr, proto byte, n int) {
+	b.ip(at, src, dst, proto, make([]byte, n), ipOpts{})
+}
+
+// arp sends an Ethernet/IPv4 ARP message (op 1 request, 2 reply) from MAC m for spa about tpa,
+// in a VLAN if vlan > 0.
+func (b *builder) arp(at time.Duration, vlan uint16, op uint16, m [6]byte, spa, tpa netip.Addr) {
+	dst := [6]byte{0xff, 0xff, 0xff, 0xff, 0xff, 0xff}
+	f := ethernet(m, dst, 0x0806, vlan)
+	body := make([]byte, 28)
+	binary.BigEndian.PutUint16(body[0:2], 1)
+	binary.BigEndian.PutUint16(body[2:4], 0x0800)
+	body[4], body[5] = 6, 4
+	binary.BigEndian.PutUint16(body[6:8], op)
+	copy(body[8:14], m[:])
+	s, t := spa.As4(), tpa.As4()
+	copy(body[14:18], s[:])
+	copy(body[24:28], t[:])
+	b.add(at, append(f, body...))
+}
+
+// nd sends a neighbour solicitation (135, with a source link-layer option) or advertisement
+// (136, with a target one, flags the R, S, O byte) carrying MAC m, hop limit 255.
+func (b *builder) nd(at time.Duration, typ byte, src, dst, target netip.Addr, flags byte, m [6]byte) {
+	body := make([]byte, 24, 32)
+	body[0], body[4] = typ, flags
+	t := target.As16()
+	copy(body[8:24], t[:])
+	opt := byte(1)
+	if typ == 136 {
+		opt = 2
+	}
+	body = append(append(body, opt, 1), m[:]...)
+	b.ip(at, src, dst, 58, body, ipOpts{ttl: 255})
+}
+
+// routerAdv sends an ICMPv6 router advertisement from src to all nodes.
+func (b *builder) routerAdv(at time.Duration, src netip.Addr) {
+	body := make([]byte, 16)
+	body[0], body[4] = 134, 64
+	binary.BigEndian.PutUint16(body[6:8], 1800)
+	b.ip(at, src, netip.MustParseAddr("ff02::1"), 58, body, ipOpts{ttl: 255})
+}
+
+// fragment sends one IPv4 fragment of a UDP datagram: at offset off bytes (a multiple of 8),
+// n bytes of it, more if more follow. The first carries the UDP header.
+func (b *builder) fragment(at time.Duration, src, dst netip.Addr, off, n int, more bool) {
+	body := make([]byte, n)
+	if off == 0 && n >= 8 {
+		binary.BigEndian.PutUint16(body[0:2], 5000)
+		binary.BigEndian.PutUint16(body[2:4], 5001)
+	}
+	b.ip(at, src, dst, 17, body, ipOpts{fragOff: uint16(off / 8), more: more})
+}
+
 // TCP flags.
 const (
 	fin = 0x01
@@ -314,6 +392,8 @@ type conn struct {
 	cseq, sseq uint32
 	ttlC, ttlS byte
 	rtt        time.Duration
+	gap        time.Duration // between data segments; 0: 100 µs
+	ackEvery   int           // data segments a receiver's ACK covers; 0: 2
 }
 
 func (b *builder) conn(r *rand.Rand, c, s netip.Addr, cp, sp uint16) *conn {
@@ -358,10 +438,10 @@ func (k *conn) exchange(at time.Duration, req, rep int) time.Duration {
 func (k *conn) data(at time.Duration, fromClient bool, n int) time.Duration {
 	for i := 1; n > 0; i++ {
 		m := min(n, 1448)
-		at += 100 * time.Microsecond
+		at += max(k.gap, 100*time.Microsecond)
 		k.seg(at, fromClient, psh|ack, m)
 		n -= m
-		if n == 0 || i%2 == 0 { // an ACK every second segment, and after the last
+		if n == 0 || i%max(k.ackEvery, 2) == 0 { // an ACK every second segment (or ackEvery), and after the last
 			k.seg(at+k.rtt/2, !fromClient, ack, 0)
 		}
 	}

@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -200,8 +201,126 @@ func TestManifests(t *testing.T) {
 				}
 			}
 		}
-		if len(c.Findings) == 0 || len(c.NotFindings) == 0 {
-			t.Errorf("%s: no cases", fam)
+		if len(c.Findings)+len(c.NotFindings) == 0 || (len(c.NotFindings) == 0 && !strings.HasPrefix(fam, "context.")) {
+			t.Errorf("%s: no cases, or no near miss", fam)
 		}
 	}
+}
+
+// TestFamilyShapes: the other families' actors as the engine indexes them.
+func TestFamilyShapes(t *testing.T) {
+	a := netip.MustParseAddr
+	b2i := func(v bool) int {
+		if v {
+			return 1
+		}
+		return 0
+	}
+	sum := func(fs []sided, f func(s sided) int) (n int) {
+		for _, s := range fs {
+			n += f(s)
+		}
+		return n
+	}
+	t.Run("conn", func(t *testing.T) {
+		c, _ := Generate("conn", 1)
+		cp := open(t, c)
+		flood := flowsOf(cp, a("10.0.0.20"), netip.Addr{})
+		if n := sum(flood, func(s sided) int { return b2i(s.out.Seen&engine.SeenSYNACK != 0) }); len(flood) != 2000 || n != 600 {
+			t.Errorf("SYN flood: %d flows, %d answered", len(flood), n)
+		}
+		half := flowsOf(cp, a("10.99.6.1"), a("10.0.0.22"))
+		if n := sum(half, func(s sided) int {
+			return b2i(s.back.Seen&engine.SeenSYNACK != 0 && s.out.Seen&engine.SeenACKOnly == 0)
+		}); len(half) != 40 || n != 40 {
+			t.Errorf("half-open: %d flows, %d left after SYN-ACK", len(half), n)
+		}
+		resets := flowsOf(cp, a("10.0.0.25"), netip.Addr{})
+		if n := sum(resets, func(s sided) int { return int(s.out.RSTs) }); n != 40 {
+			t.Errorf("resets: %d", n)
+		}
+	})
+	t.Run("health", func(t *testing.T) {
+		c, _ := Generate("health", 1)
+		cp := open(t, c)
+		for _, tc := range []struct {
+			src, dst              string
+			resent, zero, dupACKs int
+		}{
+			{"10.0.1.18", "10.0.0.39", 200, 0, 0},
+			{"10.0.1.20", "10.0.0.41", 20, 0, 0},
+			{"10.0.1.21", "10.0.0.44", 0, 50, 0},
+			{"10.0.1.23", "10.0.0.44", 0, 2, 0},
+			{"10.0.1.26", "10.0.0.42", 10, 0, 100}, // each loss's segment, sent again
+			{"10.0.1.27", "10.0.0.43", 1, 0, 3},
+		} {
+			fs := flowsOf(cp, a(tc.src), a(tc.dst))
+			h := func(f func(engine.Health) uint16) int {
+				return sum(fs, func(s sided) int { return int(f(s.health[0]) + f(s.health[1])) })
+			}
+			r, z, d := h(func(x engine.Health) uint16 { return x.Resent }), h(func(x engine.Health) uint16 { return x.ZeroWindow }), h(func(x engine.Health) uint16 { return x.DupACK })
+			if len(fs) != 1 || r != tc.resent || z != tc.zero || d != tc.dupACKs {
+				t.Errorf("%s → %s: %d flows, resent %d, zero windows %d, duplicate ACKs %d", tc.src, tc.dst, len(fs), r, z, d)
+			}
+		}
+	})
+	t.Run("header", func(t *testing.T) {
+		c, _ := Generate("header", 1)
+		cp := open(t, c)
+		frags := flowsOf(cp, a("10.99.12.1"), a("10.0.0.37"))
+		if n := sum(frags, func(s sided) int { return b2i(s.out.Seen&engine.SeenLaterFragment != 0) }); n == 0 {
+			t.Error("no later fragments")
+		}
+		ttl := flowsOf(cp, a("10.0.0.38"), a("10.0.1.18"))
+		if len(ttl) != 1 || ttl[0].out.TTLMin != 64 || ttl[0].out.RSTTTLMin != 120 || ttl[0].out.RSTs != 3 {
+			t.Errorf("TTL: %+v", ttl)
+		}
+	})
+	t.Run("mac", func(t *testing.T) {
+		c, _ := Generate("mac", 1)
+		cp := open(t, c)
+		mt := cp.MACs()
+		entry := func(addr string, vlan uint16) *engine.MACEntry {
+			for i := range mt.Entries {
+				if e := &mt.Entries[i]; e.Addr == a(addr) && e.VLAN == vlan {
+					return e
+				}
+			}
+			return nil
+		}
+		for _, tc := range []struct {
+			addr     string
+			vlan     uint16
+			bindings int
+		}{{"10.0.1.20", 0, 2}, {"fd00:0:0:1::20", 0, 2}, {"10.0.1.21", 10, 1}, {"10.0.1.21", 20, 1}, {"10.0.0.1", 0, 2}} {
+			if e := entry(tc.addr, tc.vlan); e == nil || len(e.Bindings) != tc.bindings {
+				t.Errorf("%s VLAN %d: %+v", tc.addr, tc.vlan, e)
+			}
+		}
+		if e := entry("10.0.1.42", 0); e == nil || e.Bindings[0].Gratuitous != 500 {
+			t.Errorf("gratuitous: %+v", e)
+		}
+		for _, s := range mt.Senders {
+			if s.MAC == engine.MAC(macAt(0x80)) && s.Targets != 253 {
+				t.Errorf("sweep: %d targets", s.Targets)
+			}
+		}
+	})
+	t.Run("context", func(t *testing.T) {
+		for _, tc := range []struct {
+			fam  string
+			ok   func(st engine.Stats) bool
+			what string
+		}{
+			{"context.out-of-order", func(st engine.Stats) bool { return st.Backwards*100 >= st.IP*3 }, "backwards ≥ 3 %"},
+			{"context.out-of-order.near", func(st engine.Stats) bool { return st.Backwards > 0 && st.Backwards*1000 <= st.IP*2 }, "backwards ≤ 0.2 %"},
+			{"context.repeats", func(st engine.Stats) bool { return st.Repeats*100 >= st.IP*20 }, "repeats ≥ 20 % of IP"},
+			{"context.repeats.near", func(st engine.Stats) bool { return st.Repeats == 0 }, "no repeats"},
+		} {
+			c, _ := Generate(tc.fam, 1)
+			if st := open(t, c).Stats(); !tc.ok(st) {
+				t.Errorf("%s: want %s: backwards %d, repeats %d of %d", tc.fam, tc.what, st.Backwards, st.Repeats, st.IP)
+			}
+		}
+	})
 }
