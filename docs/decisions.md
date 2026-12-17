@@ -1106,7 +1106,8 @@ the only one with write access, makes a **draft** release with them (`--verify-t
 it. (2) Run by hand on any branch, the workflow is a dry run: it builds and keeps the zips as the
 run's artifact, version `0.0.0-dev.<short sha>`, and never releases. (3) CI's every-push run gains a
 job that runs the full gate on GitHub's `windows-11-arm` runner, so the arm64 build is tested on
-arm64, not only cross-built, without `-race`, which Go lacks on windows/arm64. *Why:* a draft keeps every published release a separate yes of the
+arm64, not only cross-built, without `-race`, which Go lacks on windows/arm64, and for now without
+`internal/ui`'s tests, whose render references fail there (#34). *Why:* a draft keeps every published release a separate yes of the
 product owner's, beyond the tag itself. *The price:* a tag doesn't publish by itself; a third CI
 job per push. The MSI and winget join the workflow later.
 

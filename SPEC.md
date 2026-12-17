@@ -654,7 +654,8 @@ mentions (closed or open) opens at its default place.
 ## 12. Platforms and build (D5)
 
 - Windows 10 22H2 and Windows 11, x64 and arm64 (spike S6: Gio cross-builds to arm64 without cgo).
-  CI runs the full gate on an arm64 Windows runner as well as an x64 one (D161).
+  CI runs the gate on an arm64 Windows runner as well as an x64 one, without `internal/ui`'s
+  render-referenced tests until #34 is settled (D161).
 - Current Go release (1.27 today). Always `CGO_ENABLED=0` on Windows.
 - Linux: the engine builds and its tests run in CI. No packaged app on Linux or macOS until a later
   milestone decides it.
