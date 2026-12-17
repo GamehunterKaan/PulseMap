@@ -273,7 +273,7 @@ func deleteMeta(dir string) func() {
 func metaBound(recordsSize int64) int64 {
 	eps, convs, flows, chunks := tableLimits(recordsSize / recordSize)
 	blocks := recordsSize/recordSize/blockLen + chunks
-	return metaFixed + eps*17 + convs*8 + flows*flowMetaSize + chunks*chunkMetaSize + blocks*int64(blockMetaSize)
+	return metaFixed + eps*17 + convs*8 + flows*flowMetaSize + chunks*chunkMetaSize + blocks*int64(blockMetaSize) + macTableBound
 }
 
 // remove deletes the entry folder dir unless it is in use. It renames the folder first, which

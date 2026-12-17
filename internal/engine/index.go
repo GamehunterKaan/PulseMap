@@ -80,6 +80,7 @@ type index struct {
 	flowTotals [][2]Bucket // per flow and direction (0: sent by the flow's A)
 	flowTimes  []FlowTime  // per flow: its first and last packet so far (D124)
 	facts      []FlowFacts // per flow, set when indexing ends (D196)
+	macs       *MACTable   // set when indexing ends (D196)
 	finished   bool
 	err        error
 
@@ -128,13 +129,19 @@ func (x *index) run(ctx context.Context, fr frameReader) {
 		facts    pages[FlowFacts]
 		states   pages[flowState] // freed when indexing ends
 		lastTS   int64
+		macs     macBuild
 	)
 	publish := func(final bool, err error) {
 		var flat []FlowFacts
+		var mt *MACTable
 		if final { // the state goes first, so the copy's peak is the facts alone
 			states = pages[flowState]{}
 			flat = facts.flat()
 			facts = pages[FlowFacts]{}
+			if !started && macs.any { // no IP packet: times count from the first message (M4)
+				start = time.Unix(0, macs.first)
+			}
+			mt = macs.table(start.UnixNano(), epIDs)
 		}
 		x.mu.Lock()
 		defer x.mu.Unlock()
@@ -162,7 +169,7 @@ func (x *index) run(ctx context.Context, fr frameReader) {
 		}
 		recs, newEps, newConvs, newFlows = recs[:0], newEps[:0], newConvs[:0], newFlows[:0]
 		if final {
-			x.finished, x.err, x.facts = true, err, flat
+			x.finished, x.err, x.facts, x.macs = true, err, flat, mt
 		}
 		x.changes.Add(1)
 	}
@@ -208,6 +215,9 @@ func (x *index) run(ctx context.Context, fr frameReader) {
 				finish(errTooManyFrames)
 				return
 			}
+			if !macs.t.LinkLayer && ethernetLike(f.link) {
+				macs.t.LinkLayer = true
+			}
 			decodeTo(&d, f.link, f.data)
 			switch {
 			case d.bad != MalformedNone:
@@ -215,11 +225,17 @@ func (x *index) run(ctx context.Context, fr frameReader) {
 				continue
 			case d.nonIP:
 				stats.NonIP++
+				if d.macMsg != msgNone && f.hasTS && f.ts >= 0 {
+					macs.observe(&d, frameNo, f.ts)
+				}
 				continue
 			}
 			if !f.hasTS || f.ts < 0 {
 				stats.Malformed[MalformedTimestamp]++
 				continue
+			}
+			if d.macMsg != msgNone {
+				macs.observe(&d, frameNo, f.ts)
 			}
 			// Which table entries this packet needs; past a table's cap it is untracked (D34).
 			src, srcOK := epIDs[d.src]
@@ -356,7 +372,7 @@ func (x *index) release() error {
 	x.closed.Store(true)
 	x.mu.Lock()
 	defer x.mu.Unlock()
-	x.chunks, x.tail, x.endpoints, x.convs, x.flows, x.flowTotals, x.flowTimes, x.facts = nil, nil, nil, nil, nil, nil, nil, nil
+	x.chunks, x.tail, x.endpoints, x.convs, x.flows, x.flowTotals, x.flowTimes, x.facts, x.macs = nil, nil, nil, nil, nil, nil, nil, nil, nil
 	x.span = Window{}
 	x.changes.Add(1)
 	if x.file == nil {

@@ -180,6 +180,9 @@ func FuzzDecode(f *testing.F) {
 	f.Add(linkEthernet, eth(0x86dd, ipv6(44, append([]byte{6, 0, 0, 0, 0, 0, 0, 0}, ports(1, 2, 20)...))))
 	f.Add(linkNull, []byte{2, 0, 0, 0, 0x45})
 	f.Add(linkLinuxSLL2, make([]byte, 24))
+	f.Add(linkEthernet, tagged(eth(0x0806, arpBody(1, 5, 1, 1)), 3))
+	f.Add(linkEthernet, eth(0x86dd, ndMsg(136, 0x20, 2, 2, 2, 8)))
+	f.Add(linkRaw, ndMsg(135, 0, 1, 2, 1, 7))
 	f.Fuzz(func(t *testing.T, link int, data []byte) {
 		d := decode(link, data)
 		ip := d.src.IsValid()
@@ -193,6 +196,15 @@ func FuzzDecode(f *testing.F) {
 			(d.proto != ProtoTCP && (d.tcpFlags != 0 || d.tcpHdr != 0 || d.seq != 0)) ||
 			(d.proto == ProtoTCP && !d.laterFrag && ip && d.tcpHdr < 20) {
 			t.Fatalf("decode = %+v: header fields disagree", d)
+		}
+		// A MAC message is ARP in a non-IP frame or neighbour discovery in an ICMPv6 packet.
+		arpMsg := d.macMsg == msgARPRequest || d.macMsg == msgARPReply
+		ndMsg := d.macMsg == msgSolicit || d.macMsg == msgAdvert
+		if d.vlan > 0x0fff || d.macMsg > msgAdvert || (arpMsg && !d.nonIP) ||
+			(ndMsg && (d.proto != ProtoICMP || !d.src.Is6() || d.ttl != 255 || d.frag)) ||
+			(d.macMsg == msgNone && (d.macAddr.IsValid() || d.macTarget.IsValid() || d.mac != [6]byte{} || d.gratuitous)) ||
+			(d.gratuitous && !d.macAddr.IsValid()) || (d.macMsg != msgNone && !d.macTarget.IsValid()) {
+			t.Fatalf("decode = %+v: MAC fields disagree", d)
 		}
 	})
 }

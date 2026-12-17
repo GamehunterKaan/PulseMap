@@ -282,6 +282,7 @@ func (c *Capture) CachedFindings() (FindingSet, bool) {
 	x.mu.RLock()
 	closed := x.closed.Load() // release empties the tables under the write lock, after setting it
 	eps, convs, flows, frames := len(x.endpoints), len(x.convs), len(x.flows), x.stats.Frames
+	me, ms := x.macRows()
 	x.mu.RUnlock()
 	if closed {
 		return FindingSet{}, false
@@ -291,7 +292,7 @@ func (c *Capture) CachedFindings() (FindingSet, bool) {
 		var b []byte
 		if b, err = os.ReadFile(path); err == nil {
 			if s, err = decodeFindings(b, e.key, flows); err == nil {
-				err = checkFindings(&s, eps, convs, flows, frames)
+				err = checkFindings(&s, eps, convs, flows, frames, me, ms)
 			}
 		}
 	}

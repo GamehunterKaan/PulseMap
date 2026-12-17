@@ -15,7 +15,7 @@ import (
 
 const (
 	metaMagic   = "PMIX"
-	metaVersion = 6 // 4: per-flow first and last packet (D124); 5: per-flow facts and the Stats fields of D196; 6: the header byte in the records (D196)
+	metaVersion = 7 // 4: per-flow first and last packet (D124); 5: per-flow facts and the Stats fields of D196; 6: the header byte in the records (D196); 7: the MAC table
 	// blockMetaSize is one block's entry: its first and last offsets, per-protocol totals and CRC.
 	blockMetaSize = 16 + 16*int(ProtoICMP+1) + 4
 	flowMetaSize  = 17 + 32 + 16 + 28 // a flow's fields, its totals per direction, its first and last packet, its facts
@@ -84,6 +84,7 @@ func writeMeta(x *index, key [32]byte) []byte {
 			b = binary.LittleEndian.AppendUint16(b, h.DupACK)
 		}
 	}
+	b = appendMACs(b, x.macs)
 	u32(uint32(len(x.chunks)))
 	for _, c := range x.chunks {
 		i64(c.pos)
@@ -227,6 +228,9 @@ func readMeta(b []byte, key [32]byte, fileSize int64) (*index, error) {
 		}
 	}
 	if left != 0 || s.IP > fileSize/recordSize {
+		return nil, errBadMeta
+	}
+	if x.macs = readMACs(r, x.endpoints, x.total); x.macs == nil || x.macs.Untracked > s.Frames {
 		return nil, errBadMeta
 	}
 	x.chunks = make([]chunk, r.count(chunkMetaSize, int(maxChunks)))

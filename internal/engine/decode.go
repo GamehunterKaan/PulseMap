@@ -79,7 +79,24 @@ type decoded struct {
 	icmpType  uint8
 	icmpCode  uint8
 	hasICMP   bool // icmpType and icmpCode were read (not a later fragment, at least 2 bytes)
+	// For the MAC table (D148(7), D191(7)): an ARP message, or a neighbour solicitation or
+	// advertisement, read from its body only, never from the link layer's addresses (M1).
+	vlan       uint16     // the outer VLAN ID, 0 for none (M5)
+	macMsg     uint8      // msgNone, msgARPRequest, msgARPReply, msgSolicit, msgAdvert
+	mac        [6]byte    // the sender's MAC: ARP's sender, NS's source or NA's target link-layer option
+	macAddr    netip.Addr // the address bound to mac; invalid for none (an ARP probe, an NS from ::)
+	macTarget  netip.Addr // the address asked for (ARP's target, NS's target) or announced (NA's)
+	gratuitous bool       // ARP with sender address = target address; an NA without the solicited flag
 }
+
+// MAC messages.
+const (
+	msgNone = iota
+	msgARPRequest
+	msgARPReply
+	msgSolicit // an IPv6 neighbour solicitation
+	msgAdvert  // an IPv6 neighbour advertisement
+)
 
 // decode reads addresses, protocol and ports from one frame of the given link type.
 // It never panics and never allocates; every length comes from data and is checked.
@@ -90,7 +107,7 @@ func decode(link int, data []byte) (d decoded) {
 
 // decodeTo is decode into o, which it overwrites whole: the indexer reuses one decoded.
 func decodeTo(o *decoded, link int, data []byte) {
-	var ethType uint16
+	var ethType, vlan uint16
 	switch link {
 	case linkEthernet:
 		if len(data) < 14 {
@@ -103,6 +120,9 @@ func decodeTo(o *decoded, link int, data []byte) {
 			if len(data) < 4 {
 				*o = decoded{bad: MalformedTruncatedLink}
 				return
+			}
+			if i == 0 {
+				vlan = binary.BigEndian.Uint16(data[0:2]) & 0x0fff
 			}
 			ethType = binary.BigEndian.Uint16(data[2:4])
 			data = data[4:]
@@ -159,12 +179,77 @@ func decodeTo(o *decoded, link int, data []byte) {
 	switch ethType {
 	case 0x0800:
 		decodeIPv4(o, data)
-		return
 	case 0x86dd:
 		decodeIPv6(o, data)
+	case 0x0806:
+		*o = decoded{nonIP: true}
+		arp(o, data)
+	default:
+		*o = decoded{nonIP: true}
+	}
+	if o.bad == MalformedNone {
+		o.vlan = vlan
+	}
+}
+
+// arp reads an Ethernet/IPv4 ARP request or reply. Anything else, or a body cut short, gives no
+// message; the frame stays non-IP (M7).
+func arp(d *decoded, b []byte) {
+	if len(b) < 28 || binary.BigEndian.Uint16(b[0:2]) != 1 || binary.BigEndian.Uint16(b[2:4]) != 0x0800 || b[4] != 6 || b[5] != 4 {
 		return
 	}
-	*o = decoded{nonIP: true}
+	switch binary.BigEndian.Uint16(b[6:8]) {
+	case 1:
+		d.macMsg = msgARPRequest
+	case 2:
+		d.macMsg = msgARPReply
+	default:
+		return
+	}
+	d.mac = [6]byte(b[8:14])
+	spa, tpa := netip.AddrFrom4([4]byte(b[14:18])), netip.AddrFrom4([4]byte(b[24:28]))
+	if !spa.IsUnspecified() {
+		d.macAddr = spa
+		d.gratuitous = spa == tpa
+	}
+	d.macTarget = tpa
+}
+
+// neighbour reads a neighbour solicitation or advertisement (RFC 4861) from the ICMPv6 body b:
+// hop limit 255, code 0, not fragmented, and the link-layer option that names the sender's MAC
+// (source for a solicitation, target for an advertisement). Without it, or with a body or option
+// cut short, there is no message; the packet stays an ordinary ICMPv6 packet.
+func neighbour(d *decoded, b []byte) {
+	if d.ttl != 255 || d.frag || len(b) < 24 || b[1] != 0 {
+		return
+	}
+	msg, want := uint8(msgSolicit), byte(1)
+	switch b[0] {
+	case 135:
+	case 136:
+		msg, want = msgAdvert, 2
+	default:
+		return
+	}
+	for o := b[24:]; len(o) >= 2; {
+		n := int(o[1]) * 8
+		if n == 0 || n > len(o) {
+			return
+		}
+		if o[0] == want && n == 8 {
+			d.macMsg, d.mac = msg, [6]byte(o[2:8])
+			d.macTarget = netip.AddrFrom16([16]byte(b[8:24]))
+			if msg == msgSolicit {
+				if !d.src.IsUnspecified() {
+					d.macAddr = d.src
+				}
+			} else {
+				d.macAddr, d.gratuitous = d.macTarget, b[4]&0x40 == 0
+			}
+			return
+		}
+		o = o[n:]
+	}
 }
 
 func decodeIPv4(o *decoded, b []byte) {
@@ -297,6 +382,9 @@ func transport(d *decoded, proto byte, b []byte, laterFragment bool) {
 		d.proto = ProtoICMP
 		if !laterFragment && len(b) >= 2 {
 			d.icmpType, d.icmpCode, d.hasICMP = b[0], b[1], true
+			if proto == 58 {
+				neighbour(d, b[:min(len(b), max(d.ipLen, 0))])
+			}
 		}
 		return
 	default:

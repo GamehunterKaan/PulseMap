@@ -222,7 +222,8 @@ func (c *Capture) SetFindings(s FindingSet) error {
 		return ErrClosed
 	}
 	x.mu.RLock()
-	err := checkFindings(&s, len(x.endpoints), len(x.convs), len(x.flows), x.stats.Frames)
+	me, ms := x.macRows()
+	err := checkFindings(&s, len(x.endpoints), len(x.convs), len(x.flows), x.stats.Frames, me, ms)
 	x.mu.RUnlock()
 	if err != nil {
 		return err
@@ -248,6 +249,14 @@ func badFinding(i int, format string, args ...any) error {
 }
 
 // sortedIDs reports whether ids are strictly ascending and below n.
+// macRows is the MAC table's rows: entries and senders. Under mu.
+func (x *index) macRows() (entries, senders int) {
+	if x.macs == nil {
+		return 0, 0
+	}
+	return len(x.macs.Entries), len(x.macs.Senders)
+}
+
 func sortedIDs[T ~uint32](ids []T, n int) bool {
 	for i, id := range ids {
 		if int(id) >= n || (i > 0 && id <= ids[i-1]) {
@@ -258,7 +267,7 @@ func sortedIDs[T ~uint32](ids []T, n int) bool {
 }
 
 // checkFindings checks every bound of D196 §3 against tables of these sizes.
-func checkFindings(s *FindingSet, eps, convs, flows int, frames int64) error {
+func checkFindings(s *FindingSet, eps, convs, flows int, frames int64, macEntries, macSenders int) error {
 	nk := len(kindNames)
 	words := (flows + 63) / 64
 	if len(s.Findings) > maxFindings {
@@ -349,9 +358,11 @@ func checkFindings(s *FindingSet, eps, convs, flows int, frames int64) error {
 				return badFinding(i, "frames unsorted or past the capture")
 			}
 		}
-		// No MAC table yet: no row can be named.
-		if !sortedIDs(f.MACEntries, 0) || !sortedIDs(f.MACSenders, 0) {
-			return badFinding(i, "MAC rows outside the table")
+		if f.Kind.Family() != "mac" && len(f.Frames)+len(f.MACEntries)+len(f.MACSenders) > 0 {
+			return badFinding(i, "frames or MAC rows on %s", f.Kind)
+		}
+		if !sortedIDs(f.MACEntries, macEntries) || !sortedIDs(f.MACSenders, macSenders) {
+			return badFinding(i, "MAC rows unsorted or outside the table")
 		}
 		if flowIDs += len(f.Flows); flowIDs > maxSetIDs {
 			return badFinding(i, "more than %d flow IDs in all", maxSetIDs)

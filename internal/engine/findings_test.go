@@ -157,6 +157,10 @@ func TestSetFindingsRefuses(t *testing.T) {
 	if err := c.SetFindings(ctx); err != nil {
 		t.Fatalf("a context finding: %v", err)
 	}
+	mac := kind(t, "mac.change")
+	toMAC := func(s *FindingSet) { // the finding becomes a MAC finding, which may carry frames and rows
+		s.Findings[0].Kind, s.KindFlows[mac], s.KindFlows[port] = mac, s.KindFlows[port], nil
+	}
 	cases := map[string]func(s *FindingSet){
 		"no kind":            func(s *FindingSet) { s.Findings[0].Kind = 0 },
 		"kind past table":    func(s *FindingSet) { s.Findings[0].Kind = FindingKind(len(kindNames)) },
@@ -185,12 +189,14 @@ func TestSetFindingsRefuses(t *testing.T) {
 		"too many numbers":     func(s *FindingSet) { s.Findings[0].Numbers = make([]Number, maxNumbers+1) },
 		"rule on a scan":       func(s *FindingSet) { s.Findings[0].Rule = 1 },
 		"proto on a scan":      func(s *FindingSet) { s.Findings[0].Proto = ProtoTCP },
-		"frames unsorted":      func(s *FindingSet) { s.Findings[0].Frames = []uint64{4, 2} },
-		"frame 0":              func(s *FindingSet) { s.Findings[0].Frames = []uint64{0} },
-		"frame past capture":   func(s *FindingSet) { s.Findings[0].Frames = []uint64{8} },
-		"too many frames":      func(s *FindingSet) { s.Findings[0].Frames = make([]uint64, maxFindingRows+1) },
-		"MAC row, no table":    func(s *FindingSet) { s.Findings[0].MACEntries = []uint32{0} },
-		"MAC sender, no table": func(s *FindingSet) { s.Findings[0].MACSenders = []uint32{0} },
+		"frames on a scan":     func(s *FindingSet) { s.Findings[0].Frames = []uint64{1} },
+		"MAC row on a scan":    func(s *FindingSet) { s.Findings[0].MACEntries = []uint32{0} },
+		"frames unsorted":      func(s *FindingSet) { toMAC(s); s.Findings[0].Frames = []uint64{4, 2} },
+		"frame 0":              func(s *FindingSet) { toMAC(s); s.Findings[0].Frames = []uint64{0} },
+		"frame past capture":   func(s *FindingSet) { toMAC(s); s.Findings[0].Frames = []uint64{8} },
+		"too many frames":      func(s *FindingSet) { toMAC(s); s.Findings[0].Frames = make([]uint64, maxFindingRows+1) },
+		"MAC row, no table":    func(s *FindingSet) { toMAC(s); s.Findings[0].MACEntries = []uint32{0} },
+		"MAC sender, no table": func(s *FindingSet) { toMAC(s); s.Findings[0].MACSenders = []uint32{0} },
 		"context with flows":   func(s *FindingSet) { s.Findings[0].Kind = gap },
 		"context kind set":     func(s *FindingSet) { s.KindFlows[gap] = s.KindFlows[port] },
 		"duplicate identity":   func(s *FindingSet) { s.Findings = append(s.Findings, s.Findings[0]) },
@@ -208,13 +214,14 @@ func TestSetFindingsRefuses(t *testing.T) {
 	if list, _, _ := c.Findings(); len(list) != 1 || list[0].Kind != gap {
 		t.Errorf("after refusals: %v", list)
 	}
-	// The kinds that may carry a rule and a protocol.
+	// The kinds that may carry a rule, a protocol and frames.
 	w := set(t, watch, 1)
 	w.Findings[0].Rule = maxWatchRules - 1
 	sp := set(t, spike)
 	sp.Findings[0].Subject, sp.Findings[0].Proto = Selection{}, ProtoUDP
-	sp.Findings[0].Frames = []uint64{1, 7}
-	for _, s := range []FindingSet{w, sp} {
+	fr := set(t, mac)
+	fr.Findings[0].Subject, fr.Findings[0].Frames = Selection{Endpoints: []EndpointID{0}}, []uint64{1, 7}
+	for _, s := range []FindingSet{w, sp, fr} {
 		if err := c.SetFindings(s); err != nil {
 			t.Errorf("%v: %v", s.Findings[0].Kind, err)
 		}
@@ -240,7 +247,7 @@ func TestSetFindingsTotalBounds(t *testing.T) {
 		s.Findings = append(s.Findings, Finding{Kind: FindingKind(1 + i%(len(kindNames)-1)), Grade: GradeLow,
 			Subject: Selection{Endpoints: []EndpointID{EndpointID(i)}}, Spans: []Window{{0, 1}}})
 	}
-	if err := checkFindings(&s, maxFindings+1, 0, 0, 0); err == nil || !strings.Contains(err.Error(), "10001 findings") {
+	if err := checkFindings(&s, maxFindings+1, 0, 0, 0, 0, 0); err == nil || !strings.Contains(err.Error(), "10001 findings") {
 		t.Errorf("10,001 findings: %v", err)
 	}
 	perKind := FindingSet{}
@@ -248,11 +255,11 @@ func TestSetFindingsTotalBounds(t *testing.T) {
 		perKind.Findings = append(perKind.Findings, Finding{Kind: 1, Grade: GradeLow,
 			Subject: Selection{Endpoints: []EndpointID{EndpointID(i)}}, Spans: []Window{{0, 1}}})
 	}
-	if err := checkFindings(&perKind, maxFindingsPerKind+1, 0, 0, 0); err == nil || !strings.Contains(err.Error(), "more than 1000 findings of") {
+	if err := checkFindings(&perKind, maxFindingsPerKind+1, 0, 0, 0, 0, 0); err == nil || !strings.Contains(err.Error(), "more than 1000 findings of") {
 		t.Errorf("1,001 of a kind: %v", err)
 	}
 	perKind.Findings = perKind.Findings[:maxFindingsPerKind]
-	if err := checkFindings(&perKind, maxFindingsPerKind, 0, 0, 0); err != nil {
+	if err := checkFindings(&perKind, maxFindingsPerKind, 0, 0, 0, 0, 0); err != nil {
 		t.Errorf("1,000 of a kind: %v", err)
 	}
 	flows := 300 * maxFindingIDs
@@ -270,11 +277,11 @@ func TestSetFindingsTotalBounds(t *testing.T) {
 		}
 		s.Findings = append(s.Findings, f)
 	}
-	if err := checkFindings(&s, 0, 0, flows, 0); err == nil || !strings.Contains(err.Error(), "flow IDs in all") {
+	if err := checkFindings(&s, 0, 0, flows, 0, 0, 0); err == nil || !strings.Contains(err.Error(), "flow IDs in all") {
 		t.Errorf("257 × 4,096 flow IDs: %v", err)
 	}
 	s.Findings = s.Findings[:256]
-	if err := checkFindings(&s, 0, 0, flows, 0); err != nil {
+	if err := checkFindings(&s, 0, 0, flows, 0, 0, 0); err != nil {
 		t.Errorf("256 × 4,096 flow IDs: %v", err)
 	}
 }

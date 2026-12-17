@@ -35,7 +35,7 @@ func richSet(t testing.TB, flows int, key byte) FindingSet {
 func TestFindingsFileFormat(t *testing.T) {
 	key := [32]byte{9}
 	s := richSet(t, 100, 1)
-	if err := checkFindings(&s, 10, 10, 100, 10); err != nil {
+	if err := checkFindings(&s, 10, 10, 100, 10, 0, 0); err != nil {
 		t.Fatalf("the test's set is refused: %v", err)
 	}
 	b := encodeFindings(&s, key)
@@ -259,6 +259,6 @@ func FuzzDecodeFindings(f *testing.F) {
 		if !bytes.Equal(encodeFindings(&s, key), b) {
 			t.Fatal("decoded, but encodes to other bytes")
 		}
-		checkFindings(&s, 10, 10, 70, 10)
+		checkFindings(&s, 10, 10, 70, 10, 2, 2)
 	})
 }
