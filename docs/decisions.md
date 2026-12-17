@@ -1272,3 +1272,16 @@ into Program Files and on the system PATH; people without admin rights use the z
 unknown publisher while the MSI is unsigned, and the scope can't change after 1.0.0 (Windows
 Installer doesn't upgrade across install contexts).
 
+**D170. The Findings pane's own calls (track C, the session, 2026-12-17).**
+*Decision:* (1) A saved layout from before Findings gets it above Details (60/40) when Details is
+open alone in its stack, otherwise as a new right column at a quarter of the width; nothing else
+in the layout moves. (2) The Graph rings both ends of a conversation or flow subject; a folded
+node takes its strongest member's grade; context findings ring and mark nothing. (3) The
+toolbar wraps rather than clipping or hiding controls: at 1280 px it takes three lines and about
+5 rows show; at 01's 1920×1116 the toolbar takes two and 8 rows show, as D198 priced. (4) Every
+control is a command; the search field is Ctrl+Shift+F (Ctrl+F stays the filter bar's). (5) The
+Timeline marks are worked out once per list, range and width, one mark per pixel column: in a
+spike (spikes/m3c, i7-13620H on AC power, headless CPU frame on net-medium at 1920×1116) 10,000
+findings cost 5.9 ms a frame drawn every frame and 2.9 ms cached, against 2.2 ms for 40. It
+measured the CPU side only, not the GPU's. *The price:* (3) fewer rows in a narrow window;
+(5) marks closer than a pixel merge.

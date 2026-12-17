@@ -140,6 +140,9 @@ session the same afternoon.
   frame the timer sat: #22's "worst frame 19.6 ms" was two such jumps, and the frames really took
   at most 5.4 ms. Call `QueryPerformanceCounter` (`spikes/fold/zz_qpc_test.go.txt`) for anything
   under a few tens of milliseconds, and print both clocks once to see which one you have.
+- **Gio blends in linear light, so a light tint over a dark background reads stronger than its
+  alpha.** The Timeline's #ffb547 at 0x22 over (11, 18, 32) gives (103, 73, 40), about three
+  times what sRGB arithmetic predicts; it is one draw, not three. Pick tints by eye in both themes.
 - **Log the GPU adapter and power state with every frame time.** Gio makes its D3D11 device with
   no adapter, so it renders on DXGI's adapter 0, the one driving the display: on this laptop the
   Intel UHD, not the RTX 5070, for headless tests and the real window alike. The same Graph frame

@@ -339,7 +339,9 @@ dir       = "src" | "dst"
   Details in a column on its right (a quarter of the width), with Findings above it in that column
   (60/40, D198), the Timeline alone along the bottom (a quarter of the height); saved layouts are kept and "Reset layout" gives it. A reopened pane
   joins a stack holding one of its default stack-mates, or else a new stack on the side its
-  default stack has, with that stack's share.
+  default stack has, with that stack's share. Findings has no stack-mates: it goes above Details
+  (60/40) when Details is open in a stack of its own, or else into a new column on the right, a
+  quarter of the width (D170).
 - **v1 panes** (D14):
   - **Graph**: endpoints and conversations, with pulses following the playhead.
   - **Matrix**: endpoint × endpoint activity.
@@ -385,7 +387,13 @@ dir       = "src" | "dst"
   colour, 1.5, 2.5 or 3.5 dp wide by strength; the Timeline marks every finding on the overview
   strip (a line over its spans, a tick at its start, taller the stronger) and with a small
   triangle at its start over the activity, and tints the selected finding's spans. Context
-  findings are marked nowhere.
+  findings are marked nowhere. Every control is also a command (D42): "Search findings"
+  (Ctrl+Shift+F; Escape leaves the field), "Findings strength…", "Finding kinds…" and the two
+  toggles. Where the toolbar is too narrow its controls wrap to a further line. While a rerun
+  runs the footer says "updating…"; after a rerun that failed or was stopped, with the previous
+  list still shown, it says "the last run failed" or "was stopped". The selected finding follows
+  a rerun to its place in the new list (same kind, subject, protocol, rule and MAC rows), whether
+  or not the pane is open.
 - **Times** (D121(1)): the bar and the Timeline's axis show offsets since the first packet
   (m:ss.mmm, h:mm:ss past an hour); Details and hover text show the offset and the clock time in
   local time with its UTC offset ("0:12.345 · 14:02:23.801 +03:00"; a date where a moment stands

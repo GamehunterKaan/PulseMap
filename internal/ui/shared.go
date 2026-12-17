@@ -33,12 +33,13 @@ type shared struct {
 
 	sel selection
 
-	// The finding the Findings pane selected (D148(5)), in the list served when it was picked;
-	// the Timeline tints its span. It stays selected while the selection is the one picking it
-	// made (selGen).
+	// The finding the Findings pane selected (D148(5)); the Timeline tints its span. It stays
+	// selected while the selection is the one picking it made (selGen), and moves to its place
+	// in a new list (in: the list f was last matched in).
 	finding struct {
 		f      *engine.Finding
 		selGen uint64
+		in     []engine.Finding
 	}
 
 	// The latest finished count (nil before the first), and the one running.
@@ -224,8 +225,19 @@ func (s *shared) clearSelection() {
 // selectedFinding is the finding picked in the Findings pane while the selection is still its
 // subject, or nil.
 func (s *shared) selectedFinding() *engine.Finding {
-	if s.finding.selGen != s.sel.gen {
+	if s.finding.selGen != s.sel.gen || s.finding.f == nil || s.capture == nil {
 		return nil
+	}
+	list, _, _ := s.view().Findings()
+	if !sameList(s.finding.in, list) {
+		f := s.finding.f
+		s.finding.f, s.finding.in = nil, list
+		for i := range list {
+			if sameFinding(&list[i], f) {
+				s.finding.f = &list[i]
+				break
+			}
+		}
 	}
 	return s.finding.f
 }
@@ -244,7 +256,7 @@ func (s *shared) selectFinding(f *engine.Finding) {
 	default:
 		s.clearSelection()
 	}
-	s.finding.f, s.finding.selGen = f, s.sel.gen
+	s.finding.f, s.finding.selGen, s.finding.in = f, s.sel.gen, nil
 }
 
 func ids32[T ~uint32](ids []T) []uint32 {

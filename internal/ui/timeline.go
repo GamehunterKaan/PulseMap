@@ -54,6 +54,9 @@ type Timeline struct {
 	hist, all []engine.Bucket // the window's activity and the whole capture's
 	histKey   histKey
 	allKey    histKey
+
+	stripM, winM findingMarks      // where findings are marked on the strip and over the activity
+	rs           []image.Rectangle // scratch for the marks
 }
 
 type histKey struct {
@@ -293,7 +296,7 @@ func (t *Timeline) overviewStrip(gtx layout.Context, th *Theme) {
 		t.all, t.allKey = view.Activity(span, n), key
 	}
 	drawBars(gtx, t.all, size, withAlpha(th.Bars, 160), withAlpha(th.Bars, 160), -1)
-	t.stripMarks(gtx, th, size, toX)
+	t.stripMarks(gtx, th, size, span)
 
 	// The window as a bar over it, with its edges as handles; the playhead as a thin line.
 	win := t.s.window()

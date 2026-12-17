@@ -377,3 +377,107 @@ func TestFindingRings(t *testing.T) {
 		t.Fatalf("rings %v", byNode)
 	}
 }
+
+// The Kinds button opens the checklist; ticking a kind hides it and the checklist stays open.
+func TestFindingsKindsClick(t *testing.T) {
+	h, p := findingsHarness(t, DarkPalette, image.Pt(1280, 800))
+	at := findingsRect(t, h).Min.Add(p.kindsAt).Add(image.Pt(12, -13))
+	h.click(f32.Pt(float32(at.X), float32(at.Y)), 0)
+	if !h.v.menu.open {
+		t.Fatal("the Kinds button opened no menu")
+	}
+	h.chooseEntry("✓ " + detect.KindTitle(kindOf(t, "scan.port")))
+	if !h.v.menu.open || !p.hidden[kindOf(t, "scan.port")] {
+		t.Fatalf("menu open %v, hidden %v", h.v.menu.open, p.hidden)
+	}
+	h.press(key.NameEscape, 0)
+	if h.v.menu.open || slices.Contains(shownTitles(p), detect.KindTitle(kindOf(t, "scan.port"))) {
+		t.Fatalf("menu open %v, shown %v", h.v.menu.open, shownTitles(p))
+	}
+}
+
+// Every Findings control is also a command (D42): search, strength, kinds and both toggles.
+func TestFindingsCommands(t *testing.T) {
+	h, p := findingsHarness(t, DarkPalette, image.Pt(1280, 800))
+	h.run("Search findings") // gives the search field the caret
+	h.frame()
+	gtx := h.gtx()
+	gtx.Source = h.r.Source()
+	if !p.typing(gtx) {
+		t.Fatal("no caret in the search field")
+	}
+	h.press(key.NameEscape, 0)
+	if p.typing(gtx) {
+		t.Fatal("Escape left the caret in the search field")
+	}
+	h.run("Findings strength…")
+	h.chooseEntry("    high")
+	if p.minGrade != engine.GradeHigh || len(p.shown) != 2 {
+		t.Fatalf("min grade %v, %d shown", p.minGrade, len(p.shown))
+	}
+	h.run("Finding kinds…")
+	if !h.v.menu.open {
+		t.Fatal("no kinds menu")
+	}
+	h.press(key.NameEscape, 0)
+	h.run("Findings in window only (on or off)")
+	h.run("Findings matching filter only (on or off)")
+	if !p.inWindow.Value || !p.matching.Value {
+		t.Fatalf("in window %v, matching %v", p.inWindow.Value, p.matching.Value)
+	}
+}
+
+// A rerun's new list keeps the selected finding, re-matched by identity, with the pane closed:
+// the Timeline's tint follows it.
+func TestFindingsRerunKeepsSelection(t *testing.T) {
+	h, p := findingsHarness(t, DarkPalette, image.Pt(1280, 800))
+	h.click(findingAt(t, h, p, 1), 0)
+	was := *h.v.selectedFinding()
+	h.v.dock.Close(PaneFindings)
+	h.frame()
+	again := slices.Clone(standInFindings(t, h.v.capture))
+	slices.Reverse(again)
+	standIn(t, h.v.capture, again)
+	h.frame()
+	f := h.v.selectedFinding()
+	if f == nil || !sameFinding(f, &was) {
+		t.Fatalf("selected %v after the rerun, want %v", f, was)
+	}
+	list, _, _ := h.v.view().Findings()
+	if !slices.ContainsFunc(list, func(x engine.Finding) bool { return sameFinding(&x, &was) }) ||
+		f != &list[slices.IndexFunc(list, func(x engine.Finding) bool { return sameFinding(&x, &was) })] {
+		t.Fatal("the selected finding is not in the new list")
+	}
+}
+
+// Real detection and real wording on a capture with findings, through the pane's off-frame
+// wording: every finding gets a row with its words.
+func TestFindingsRealDetection(t *testing.T) {
+	v := NewView(NewTheme(DarkPalette))
+	t.Cleanup(v.Close)
+	if err := v.Open("../../testdata/net-small.pcapng"); err != nil {
+		t.Fatal(err)
+	}
+	h := &harness{t: t, v: v, size: image.Pt(1280, 800)}
+	p := v.panes[PaneFindings].(*Findings)
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		h.frame()
+		list, _, st := v.capture.Findings()
+		if st.Phase == engine.FindingsDone && p.rows != nil && sameList(p.rows.list, list) {
+			break
+		}
+		if st.Phase == engine.FindingsFailed || time.Now().After(deadline) {
+			t.Fatalf("phase %v (%v), rows %v", st.Phase, st.Err, p.rows != nil)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if len(p.rows.rows) == 0 || len(p.shown) != len(p.rows.rows) {
+		t.Fatalf("%d rows, %d shown", len(p.rows.rows), len(p.shown))
+	}
+	for _, r := range p.rows.rows {
+		if r.title == "" || r.subject == "" || r.summary == "" {
+			t.Errorf("unworded row %+v", r)
+		}
+	}
+}

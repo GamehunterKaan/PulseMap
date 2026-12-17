@@ -82,6 +82,7 @@ type Findings struct {
 	toolH                  int         // the toolbar's height, as last drawn: its controls wrap
 	bold, small            cellText
 	copy                   *string // a finding's text for the clipboard, written on the next frame
+	focusSearch            bool    // give the search field the caret on the next frame
 
 	rows      *findingRows      // the served list in words
 	making    bool              // words are being made
@@ -216,8 +217,7 @@ func (p *Findings) describe(c *engine.Capture, list []engine.Finding) {
 	}()
 }
 
-// receive takes words that have arrived; ones for a list since replaced are dropped. The
-// selected finding moves to its place in a new list, if it is still there.
+// receive takes words that have arrived; ones for a list since replaced are dropped.
 func (p *Findings) receive(list []engine.Finding) {
 	select {
 	case r := <-p.made:
@@ -226,15 +226,6 @@ func (p *Findings) receive(list []engine.Finding) {
 			return
 		}
 		p.rows = r
-		if f := p.s.finding.f; f != nil && !slices.ContainsFunc(r.rows, func(x findingRow) bool { return x.f == f }) {
-			p.s.finding.f = nil
-			for i := range r.list {
-				if sameFinding(&r.list[i], f) {
-					p.s.finding.f = &r.list[i]
-					break
-				}
-			}
-		}
 	default:
 	}
 }
@@ -479,6 +470,19 @@ func (p *Findings) toolbar(gtx layout.Context, th *Theme) {
 	if p.kindsBtn.Clicked(gtx) {
 		p.kindsMenu()
 	}
+	if p.focusSearch {
+		gtx.Execute(key.FocusCmd{Tag: &p.search})
+		p.focusSearch = false
+	}
+	for {
+		ev, ok := gtx.Event(key.Filter{Focus: &p.search, Name: key.NameEscape})
+		if !ok {
+			break
+		}
+		if e, ok := ev.(key.Event); ok && e.State == key.Press {
+			gtx.Execute(key.FocusCmd{}) // leave the field: the pane has the keys again
+		}
+	}
 	for {
 		ev, ok := p.search.Update(gtx)
 		if !ok {
@@ -642,8 +646,13 @@ func (p *Findings) footer(gtx layout.Context, th *Theme, st engine.FindingsState
 	if omitted > 0 {
 		note += fmt.Sprintf(" · %d more not kept", omitted)
 	}
-	if st.Phase == engine.FindingsExpected || st.Phase == engine.FindingsRunning {
+	switch st.Phase {
+	case engine.FindingsExpected, engine.FindingsRunning:
 		note += " · updating…" // a rerun: the list shown is the previous one (D197(1))
+	case engine.FindingsFailed:
+		note += " · the last run failed"
+	case engine.FindingsStopped:
+		note += " · the last run was stopped"
 	}
 	label(gtx, th, note, dp(8), y+dp(2), 12, th.TextMuted, false)
 
@@ -738,9 +747,18 @@ func (p *Findings) commands() []command {
 		{title: "Copy finding (Findings)", keys: []key.Filter{{Name: "C", Required: ctrl}}, ok: has, focused: true,
 			run: func() { s := p.row(p.t.cursor).text(); p.copy = &s }},
 	}
+	listed := func() bool { return p.rows != nil && len(p.rows.list) > 0 }
 	for i, s := range findingSorts {
-		cmds = append(cmds, command{title: "Sort findings by " + s, ok: func() bool { return p.rows != nil }, run: func() { p.sortBy = i }})
+		cmds = append(cmds, command{title: "Sort findings by " + s, ok: listed, run: func() { p.sortBy = i }})
 	}
+	cmds = append(cmds,
+		command{title: "Search findings", keys: []key.Filter{{Name: "F", Required: ctrl | key.ModShift}}, ok: listed,
+			run: func() { p.focusSearch = true }},
+		command{title: "Findings strength…", ok: listed, run: p.strengthMenu},
+		command{title: "Finding kinds…", ok: listed, run: p.kindsMenu},
+		command{title: "Findings in window only (on or off)", ok: listed, run: func() { p.inWindow.Value = !p.inWindow.Value }},
+		command{title: "Findings matching filter only (on or off)", ok: listed, run: func() { p.matching.Value = !p.matching.Value }},
+	)
 	return cmds
 }
 

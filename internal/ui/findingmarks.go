@@ -111,27 +111,85 @@ func circleBack(p *clip.Path, c f32.Point, r float32) {
 	p.Close()
 }
 
-// stripMarks marks every finding on the overview strip, size wide and high, mapping time with
-// toX: a line along the bottom over each span and a tick at its start, taller the stronger.
-func (t *Timeline) stripMarks(gtx layout.Context, th *Theme, size image.Point, toX func(time.Duration) float32) {
-	list, _, _ := t.s.view().Findings()
-	dp := func(v float32) int { return gtx.Dp(unit.Dp(v)) }
-	var spans, ticks []image.Rectangle
+// findingMarks is where the Timeline marks findings, in pixel columns, for one list, time range
+// and width: up to 10,000 findings become at most one mark a column, worked out when one of
+// those changes rather than every frame.
+type findingMarks struct {
+	list  []engine.Finding
+	over  engine.Window
+	width int
+	cover []bool         // by column: inside some finding's span
+	start []engine.Grade // by column: the strongest finding starting there; 0: none
+}
+
+// update works the columns out again if list, over or width differ from the last time.
+func (m *findingMarks) update(list []engine.Finding, over engine.Window, width int) {
+	if sameList(m.list, list) && m.over == over && m.width == width {
+		return
+	}
+	m.list, m.over, m.width = list, over, width
+	m.cover = grow(m.cover[:0], width)[:width]
+	m.start = grow(m.start[:0], width)[:width]
+	clear(m.cover)
+	clear(m.start)
+	d := over.End - over.Start
+	if d <= 0 || width <= 0 {
+		return
+	}
+	col := func(t time.Duration) int { return int(float64(t-over.Start) / float64(d) * float64(width)) }
 	for i := range list {
 		f := &list[i]
 		if f.Kind.Context() {
 			continue
 		}
 		for j, s := range f.Spans {
-			x0, x1 := int(toX(s.Start)), int(toX(s.End))
-			spans = append(spans, image.Rect(x0, size.Y-dp(2), max(x1, x0+1), size.Y))
-			if j == 0 {
-				ticks = append(ticks, image.Rect(x0, size.Y-dp(3+3*float32(f.Grade)), x0+dp(2), size.Y))
+			if s.End < over.Start || s.Start > over.End {
+				continue
+			}
+			x0, x1 := max(col(s.Start), 0), min(col(s.End), width-1)
+			for x := x0; x <= x1; x++ {
+				m.cover[x] = true
+			}
+			if j == 0 && s.Start >= over.Start {
+				x := min(col(s.Start), width-1)
+				m.start[x] = max(m.start[x], f.Grade)
 			}
 		}
 	}
-	rects(gtx.Ops, spans, withAlpha(th.Finding, 0xa0))
-	rects(gtx.Ops, ticks, th.Finding)
+}
+
+// runs is the covered columns as rectangles from y0 to y1.
+func (m *findingMarks) runs(y0, y1 int, out []image.Rectangle) []image.Rectangle {
+	for x := 0; x < m.width; {
+		if !m.cover[x] {
+			x++
+			continue
+		}
+		x0 := x
+		for x < m.width && m.cover[x] {
+			x++
+		}
+		out = append(out, image.Rect(x0, y0, x, y1))
+	}
+	return out
+}
+
+// stripMarks marks every finding on the overview strip, size wide and high, over the capture's
+// span: a line along the bottom over each span and a tick at its start, taller the stronger.
+func (t *Timeline) stripMarks(gtx layout.Context, th *Theme, size image.Point, span engine.Window) {
+	list, _, _ := t.s.view().Findings()
+	m := &t.stripM
+	m.update(list, span, size.X)
+	dp := func(v float32) int { return gtx.Dp(unit.Dp(v)) }
+	t.rs = m.runs(size.Y-dp(2), size.Y, t.rs[:0])
+	rects(gtx.Ops, t.rs, withAlpha(th.Finding, 0xa0))
+	t.rs = t.rs[:0]
+	for x, g := range m.start {
+		if g > 0 {
+			t.rs = append(t.rs, image.Rect(x, size.Y-dp(3+3*float32(g)), x+dp(2), size.Y))
+		}
+	}
+	rects(gtx.Ops, t.rs, th.Finding)
 }
 
 // activityMarks tints the selected finding's spans over the activity and puts a small triangle
@@ -143,31 +201,28 @@ func (t *Timeline) activityMarks(gtx layout.Context, th *Theme, size image.Point
 	}
 	toX := func(d time.Duration) float32 { return float32(d-win.Start) / float32(width) * float32(size.X) }
 	if f := t.s.selectedFinding(); f != nil {
-		var tint []image.Rectangle
+		t.rs = t.rs[:0]
 		for _, s := range f.Spans {
 			if s.End < win.Start || s.Start > win.End {
 				continue
 			}
 			x0, x1 := int(max(toX(s.Start), 0)), int(min(toX(s.End), float32(size.X)))
-			tint = append(tint, image.Rect(x0, 0, max(x1, x0+1), size.Y))
+			t.rs = append(t.rs, image.Rect(x0, 0, max(x1, x0+1), size.Y))
 		}
-		rects(gtx.Ops, tint, withAlpha(th.Playhead, 0x22))
+		rects(gtx.Ops, t.rs, withAlpha(th.Playhead, 0x22))
 	}
 	list, _, _ := t.s.view().Findings()
+	m := &t.winM
+	m.update(list, win, size.X)
 	r := float32(gtx.Dp(4))
 	var p clip.Path
 	p.Begin(gtx.Ops)
 	any := false
-	for i := range list {
-		f := &list[i]
-		if f.Kind.Context() || len(f.Spans) == 0 {
+	for xi, g := range m.start {
+		if g == 0 {
 			continue
 		}
-		s := f.Spans[0].Start
-		if s < win.Start || s > win.End {
-			continue
-		}
-		x := toX(s)
+		x := float32(xi)
 		p.MoveTo(f32.Pt(x-r, 0))
 		p.LineTo(f32.Pt(x+r, 0))
 		p.LineTo(f32.Pt(x, r*1.2))
