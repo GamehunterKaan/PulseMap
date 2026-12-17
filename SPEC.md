@@ -675,6 +675,10 @@ dir       = "src" | "dst"
   - The wheel scrolls 3 rows a notch; the scroll bar's thumb drags, a click on its track pages.
     The first row shown is kept as an index, so the last row lands exactly at any length. The
     footer counts the flows in the window.
+  - The table scrolls sideways when its columns are wider than the pane (D206): Shift+wheel and a
+    horizontal scroll bar; the header scrolls with the cells. In M3 the TCP-health columns
+    (resent, zero window, duplicate ACKs, both ways summed, over the whole capture) come right
+    after B→A, before first seen and duration (#40).
   - Cell text is drawn from glyphs shaped once per character and kept (no kerning), one path per
     cell: shaping each new string made paging cost 6–16 ms of CPU (S21).
 - **Rendering:** draw each style as one batched path per frame. Spike S2: per-shape drawing ran at

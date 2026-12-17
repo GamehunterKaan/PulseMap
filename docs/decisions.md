@@ -1519,3 +1519,12 @@ resent needs the other side's answer, sweeps counted per minute; (3) D152(5) sta
 temp folder is unusable too, the index stays in memory and the bar says so; (4) the generated
 icon sheet (#37) is accepted and goes on master. *The price:* as each entry states; #40's Flows
 columns stay open.
+
+**D206. The Flows table scrolls sideways (the product owner, 2026-12-17).** #40: the columns end
+at 1,116 dp and the default Flows pane at 1280 px is about 960 px wide, so first seen and duration
+can't be reached today, and the three TCP-health columns (D148(2), D191(3)) would add about 240 dp.
+*Decision:* the table scrolls sideways (Shift+wheel, a horizontal scroll bar, the header moving
+with the cells); the health columns go right after B→A, so they show without scrolling at the
+default size. Narrowing A and B alone can't fit (they would be about 55 dp, an IPv4 address and
+port needs about 150), and choosing columns is left for later. *The price:* first seen and
+duration need a sideways scroll at the default size; one more scroll bar to draw and test.
