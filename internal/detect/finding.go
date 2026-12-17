@@ -1,0 +1,176 @@
+package detect
+
+import (
+	"cmp"
+	"slices"
+	"time"
+
+	"github.com/GamehunterKaan/PulseMap/internal/engine"
+)
+
+// grade is a finding's strength (D148(1)).
+type grade uint8
+
+const (
+	low grade = iota + 1
+	medium
+	high
+)
+
+// gradeBy grades a value against the threshold it passed: four times it is high, twice it is
+// medium, anything less is low.
+func gradeBy(v, threshold float64) grade {
+	switch {
+	case v >= 4*threshold:
+		return high
+	case v >= 2*threshold:
+		return medium
+	}
+	return low
+}
+
+// nkey names one number of a finding's evidence. The cache stores them, so a key's meaning and
+// unit never change without a new Version.
+type nkey uint16
+
+const (
+	_           nkey = iota
+	nPorts           // distinct ports
+	nHosts           // distinct hosts
+	nPeers           // distinct peers
+	nFlows           // flows
+	nPackets         // packets
+	nBytes           // bytes
+	nBytesBack       // bytes in the other direction
+	nWindow          // the time a count was reached in, ns
+	nDuration        // ns
+	nUnanswered      // share, parts per million
+	nShare           // share, parts per million
+	nMedian          // the capture's median of the same count
+	nRatio           // a ratio, thousandths
+	nInterval        // ns
+	nJitter          // share of the interval, parts per million
+	nPeak            // packets in the busiest bucket
+	nTypical         // packets in a usual bucket, thousandths
+	nBucket          // bucket width, ns
+	nPort            // a port number
+	nProto           // an IP protocol number
+	nSources         // distinct sources
+	nSpansMore       // spans left out past maxSpans
+	nFallback        // 1: a fixed threshold was used, the sample being too small for a relative one
+	nTotalPorts      // distinct ports over the whole capture
+	nTotalHosts      // distinct hosts over the whole capture
+)
+
+type num struct {
+	key nkey
+	v   int64
+}
+
+func ppm(part, whole int64) int64 {
+	if whole <= 0 {
+		return 0
+	}
+	return part * 1_000_000 / whole
+}
+
+// finding is one finding as a detector builds it, before the engine's bounds are applied.
+type finding struct {
+	kind    string
+	grade   grade
+	subject engine.Selection // one kind set (D89(1))
+	proto   engine.Proto     // spike.protocol only
+	members []engine.FlowID  // every flow it is made of, sorted, uncut
+	spans   []engine.Window
+	nums    []num
+	weight  int64 // ranks findings of one kind and grade: the busiest first
+}
+
+// Bounds of the findings list (D25, M3-contract §3).
+const (
+	maxPerKind  = 1000
+	maxFindings = 10000
+	maxSpans    = 16
+	maxNums     = 16
+	maxIDs      = 4096 // per finding: subject IDs, and flows kept in Flows
+)
+
+// mergeSpans sorts and merges ws; past maxSpans it keeps the longest and says how many it left.
+func mergeSpans(ws []engine.Window) (out []engine.Window, more int) {
+	ws = slices.Clone(ws)
+	slices.SortFunc(ws, func(a, b engine.Window) int { return cmp.Compare(a.Start, b.Start) })
+	for _, w := range ws {
+		if n := len(out); n > 0 && w.Start <= out[n-1].End {
+			out[n-1].End = max(out[n-1].End, w.End)
+			continue
+		}
+		out = append(out, w)
+	}
+	if len(out) <= maxSpans {
+		return out, 0
+	}
+	more = len(out) - maxSpans
+	slices.SortStableFunc(out, func(a, b engine.Window) int {
+		return cmp.Compare(b.End-b.Start, a.End-a.Start)
+	})
+	out = out[:maxSpans]
+	slices.SortFunc(out, func(a, b engine.Window) int { return cmp.Compare(a.Start, b.Start) })
+	return out, more
+}
+
+// span is the window from first to last, at least 1 ns long so it is never empty.
+func span(first, last time.Duration) engine.Window {
+	return engine.Window{Start: first, End: max(last, first) + 1}
+}
+
+// subjectKey orders findings of one kind deterministically.
+func subjectKey(s engine.Selection) uint32 {
+	switch {
+	case len(s.Endpoints) > 0:
+		return uint32(s.Endpoints[0])
+	case len(s.Conversations) > 0:
+		return uint32(s.Conversations[0])
+	case len(s.Flows) > 0:
+		return uint32(s.Flows[0])
+	}
+	return 0
+}
+
+// finish applies the per-kind and total caps and puts the list in its order: by the detectors'
+// order, then grade, weight and subject. omitted counts what each kind lost to the caps.
+func finish(fs []finding) (kept []finding, omitted map[string]int) {
+	omitted = map[string]int{}
+	rank := func(a, b finding) int {
+		return cmp.Or(
+			cmp.Compare(b.grade, a.grade),
+			cmp.Compare(b.weight, a.weight),
+			cmp.Compare(subjectKey(a.subject), subjectKey(b.subject)),
+			cmp.Compare(a.proto, b.proto),
+		)
+	}
+	order := func(a, b finding) int {
+		return cmp.Or(cmp.Compare(byName[a.kind], byName[b.kind]), rank(a, b))
+	}
+	slices.SortStableFunc(fs, order)
+	for i := 0; i < len(fs); {
+		j := i
+		for j < len(fs) && fs[j].kind == fs[i].kind {
+			j++
+		}
+		n := min(j-i, maxPerKind)
+		kept = append(kept, fs[i:i+n]...)
+		if j-i > n {
+			omitted[fs[i].kind] += j - i - n
+		}
+		i = j
+	}
+	if len(kept) > maxFindings {
+		slices.SortStableFunc(kept, rank)
+		for _, f := range kept[maxFindings:] {
+			omitted[f.kind]++
+		}
+		kept = kept[:maxFindings]
+		slices.SortStableFunc(kept, order)
+	}
+	return kept, omitted
+}

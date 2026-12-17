@@ -1,0 +1,121 @@
+package detect
+
+import (
+	"net/netip"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/GamehunterKaan/PulseMap/internal/engine"
+)
+
+// builder makes an input by hand, as the engine's tables would hold it.
+type builder struct {
+	in    *input
+	eps   map[netip.Addr]engine.EndpointID
+	convs map[[2]engine.EndpointID]engine.ConversationID
+}
+
+func newBuilder() *builder {
+	return &builder{in: &input{}, eps: map[netip.Addr]engine.EndpointID{}, convs: map[[2]engine.EndpointID]engine.ConversationID{}}
+}
+
+func (b *builder) ep(addr string) engine.EndpointID {
+	a := netip.MustParseAddr(addr)
+	if id, ok := b.eps[a]; ok {
+		return id
+	}
+	id := engine.EndpointID(len(b.in.endpoints))
+	b.in.endpoints = append(b.in.endpoints, engine.Endpoint{ID: id, Addr: a})
+	b.eps[a] = id
+	return id
+}
+
+func (b *builder) conv(x, y engine.EndpointID) engine.ConversationID {
+	k := [2]engine.EndpointID{min(x, y), max(x, y)}
+	if id, ok := b.convs[k]; ok {
+		return id
+	}
+	id := engine.ConversationID(len(b.in.convs))
+	b.in.convs = append(b.in.convs, engine.Conversation{ID: id, A: k[0], B: k[1]})
+	b.convs[k] = id
+	return id
+}
+
+var protoNum = map[engine.Proto]uint8{engine.ProtoTCP: 6, engine.ProtoUDP: 17, engine.ProtoICMP: 1}
+
+// flow adds a flow from a:ap to bb:bp first seen at `at`, with pa packets from a and pb back, of
+// 100 bytes each, its packets 1 ms apart.
+func (b *builder) flow(p engine.Proto, a string, ap uint16, bb string, bp uint16, at time.Duration, pa, pb int64) engine.FlowID {
+	ea, eb := b.ep(a), b.ep(bb)
+	id := engine.FlowID(len(b.in.flows))
+	b.in.flows = append(b.in.flows, engine.Flow{ID: id, Conv: b.conv(ea, eb), IPProto: protoNum[p], Proto: p, A: ea, B: eb, APort: ap, BPort: bp})
+	b.in.totals = append(b.in.totals, [2]engine.Bucket{{Packets: pa, Bytes: 100 * pa}, {Packets: pb, Bytes: 100 * pb}})
+	b.in.times = append(b.in.times, flowTime{at, at + time.Duration(pa+pb-1)*time.Millisecond})
+	b.in.span.End = max(b.in.span.End, at+time.Duration(pa+pb)*time.Millisecond)
+	return id
+}
+
+func (b *builder) done() *input { return b.in }
+
+// detectAll runs every detector with the default settings.
+func detectAll(t *testing.T, in *input) []finding {
+	t.Helper()
+	fs, _ := detect(in, resolve(Config{}))
+	return fs
+}
+
+// ofKind returns the findings of kind whose subject names any of eps (by address) or, for
+// conversations, has one of eps at either end.
+func ofKind(in *input, fs []finding, kind string, addrs ...string) []finding {
+	var out []finding
+	for _, f := range fs {
+		if f.kind != kind {
+			continue
+		}
+		if len(addrs) == 0 {
+			out = append(out, f)
+			continue
+		}
+		var names []string
+		for _, e := range f.subject.Endpoints {
+			names = append(names, in.endpoints[e].Addr.String())
+		}
+		for _, c := range f.subject.Conversations {
+			names = append(names, in.endpoints[in.convs[c].A].Addr.String(), in.endpoints[in.convs[c].B].Addr.String())
+		}
+		for _, fl := range f.subject.Flows {
+			names = append(names, in.endpoints[in.flows[fl].A].Addr.String(), in.endpoints[in.flows[fl].B].Addr.String())
+		}
+		for _, a := range addrs {
+			if slices.Contains(names, a) {
+				out = append(out, f)
+				break
+			}
+		}
+	}
+	return out
+}
+
+func numOf(f finding, k nkey) (int64, bool) {
+	for _, n := range f.nums {
+		if n.key == k {
+			return n.v, true
+		}
+	}
+	return 0, false
+}
+
+// background adds ordinary traffic: 40 clients each talking to two servers, answered.
+func background(b *builder, d time.Duration) {
+	for c := range 40 {
+		cl := netip.AddrFrom4([4]byte{10, 0, 1, byte(10 + c)}).String()
+		for i, srv := range []string{"10.0.0.2", "10.0.0.3"} {
+			for k := range 5 {
+				at := time.Duration(c*7+k*31+i*3) * d / 300
+				b.flow(engine.ProtoTCP, cl, uint16(50000+c*10+k), srv, 443, at, 10, 12)
+			}
+		}
+		b.flow(engine.ProtoUDP, cl, uint16(40000+c), "10.0.0.2", 53, time.Duration(c)*d/50, 2, 2)
+	}
+}
