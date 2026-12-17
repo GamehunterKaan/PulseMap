@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -33,6 +35,7 @@ func TestMain(m *testing.M) {
 
 // fakeApp starts the log and the crash monitor as main does, then ends as kind says.
 func fakeApp(kind string) {
+	log.SetFlags(0) // as Gio's init does in the windowed build without a stderr
 	watchCrashes(startLog())
 	switch kind {
 	case "panic": // on a goroutine the app didn't start from main, which recover can't reach
@@ -80,7 +83,7 @@ func TestCrashIsLoggedAndShown(t *testing.T) {
 			}
 			b, _ := os.ReadFile(logs[0])
 			text := string(b)
-			if !strings.Contains(text, "pulsemap dev, ") {
+			if !regexp.MustCompile(`^\d{4}/\d\d/\d\d \d\d:\d\d:\d\d pulsemap dev, `).MatchString(text) {
 				t.Errorf("no startup line in the log:\n%s", text)
 			}
 			dialog, derr := os.ReadFile(logs[0] + ".dialog")

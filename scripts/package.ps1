@@ -1,4 +1,4 @@
-# Builds the release's zipped exes and their checksums (SPEC §11, D10, D161).
+# Builds the release's zipped exes, windowed (D197(3)), and their checksums (SPEC §11, D10, D161).
 # Usage: pwsh scripts/package.ps1 -Version 1.0.0 [-Out dist]
 # Writes <Out>/PulseMap-<Version>-windows-<arch>.zip (pulsemap.exe, LICENSE, README.md) for amd64
 # and arm64, and <Out>/SHA256SUMS.txt.
@@ -20,7 +20,7 @@ try {
         $dir = Join-Path $Out $name
         New-Item -ItemType Directory $dir | Out-Null
         $env:GOARCH = $arch
-        go build -trimpath -ldflags "-s -w -X main.version=$Version" -o (Join-Path $dir 'pulsemap.exe') ./cmd/pulsemap
+        go build -trimpath -ldflags "-s -w -H=windowsgui -X main.version=$Version" -o (Join-Path $dir 'pulsemap.exe') ./cmd/pulsemap
         if ($LASTEXITCODE) { throw "package: build windows/$arch failed" }
         Copy-Item LICENSE, README.md $dir
         Compress-Archive -Path "$dir/*" -DestinationPath (Join-Path $Out "$name.zip")

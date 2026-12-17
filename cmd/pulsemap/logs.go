@@ -82,6 +82,7 @@ func startLog() string {
 		log.Printf("pulsemap: no log file, logging to stderr only: %v", err)
 	} else {
 		path = f.Name()
+		log.SetFlags(log.LstdFlags) // Gio's init drops the time when the windowed build has no stderr
 		log.SetOutput(io.MultiWriter(&cappedWriter{w: f, left: logFileCap}, os.Stderr))
 	}
 	log.Printf("pulsemap %s, %s/%s, %s, pid %d", version, runtime.GOOS, runtime.GOARCH, runtime.Version(), os.Getpid())

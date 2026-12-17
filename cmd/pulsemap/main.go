@@ -55,6 +55,7 @@ func main() {
 		monitor(os.Stdin, logPath)
 		return
 	}
+	attachConsole()
 	o, err := parseArgs(os.Args[1:])
 	if err != nil {
 		if err != flag.ErrHelp {

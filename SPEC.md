@@ -621,8 +621,8 @@ mentions (closed or open) opens at its default place.
 
 - **Releases** (D10, D161): GitHub Releases, built by `.github/workflows/release.yml` on a `v*`
   tag: the gate, then `scripts/package.ps1` zips `pulsemap.exe`, `LICENSE` and `README.md` for
-  amd64 and arm64 as `PulseMap-<version>-windows-<arch>.zip`, the version stamped into the exe
-  (`-X main.version`, logged at launch), with `SHA256SUMS.txt`, into a draft release the product
+  amd64 and arm64 as `PulseMap-<version>-windows-<arch>.zip`, windowed (`-H=windowsgui`, D197(3)),
+  the version stamped into the exe (`-X main.version`, logged at launch), with `SHA256SUMS.txt`, into a draft release the product
   owner publishes; a tag with a `-` (`v1.0.0-rc.1`) makes a prerelease. Run by hand, the workflow
   is a dry run that keeps the zips as the run's artifact and publishes nothing. MSI; winget;
   `go install`. Unsigned until code signing is decided (Q-3).

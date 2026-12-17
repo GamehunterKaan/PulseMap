@@ -105,6 +105,14 @@ session the same afternoon.
   only and the crash output starts at `goroutine 1 [running]:` (Go 1.27.3, `runtime.fatal`). The
   stack still names the cause (`sync.fatal`, `maps.fatal`); test for that, not the first line.
 
+- **Gio's `app` package takes over the standard logger in a windowed build with no stderr.** Its
+  `init` (gioui.org v0.10.3, `app/log_windows.go`) clears `log`'s date and time flags and sends
+  output to `OutputDebugString` when `syscall.Stderr == 0`, which is every `-H=windowsgui` start
+  from Explorer. Anything that redirects the log later must set the flags itself (D160's
+  `startLog` does).
+- **`go test -race` isn't supported on windows/arm64** ("-race is not supported on
+  windows/arm64"), though the arm64 runner has a C compiler. The gate skips `-race` there.
+
 ### PowerShell (the gate)
 - **`$x = if (...) { @('a') } else { @('b') }` gives a string, not an array**: PowerShell unrolls
   a one-element array, and splatting the string (`go vet @x`) passes it one character at a time.

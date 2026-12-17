@@ -27,10 +27,11 @@ Invoke-Step 'gofmt' {
 Invoke-Step 'go vet' { go vet @pkgs }
 
 # -race needs cgo and a C compiler (lessons: "Go tooling"); CI runners have one, this machine may not.
-if (Get-Command gcc -ErrorAction SilentlyContinue) {
+# Go has no race detector on windows/arm64: that runner tests without it, the x64 one with it.
+if ((Get-Command gcc -ErrorAction SilentlyContinue) -and -not ($IsWindows -and (go env GOARCH) -eq 'arm64')) {
     Invoke-Step 'go test -race' { $env:CGO_ENABLED = '1'; go test -race -count=1 @pkgs; $env:CGO_ENABLED = '0' }
 } else {
-    Write-Host '   (no gcc: running tests without -race; CI runs them with -race)' -ForegroundColor Yellow
+    Write-Host '   (no gcc, or windows/arm64: running tests without -race; CI on x64 runs them with -race)' -ForegroundColor Yellow
     Invoke-Step 'go test' { go test -count=1 @pkgs }
 }
 $env:CGO_ENABLED = '0'
