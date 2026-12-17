@@ -55,6 +55,13 @@ func patternFamily(b *builder) {
 		b.want(Expect{Kind: "beacon.connection", Subject: eps(client(5), netip.MustParseAddr("203.0.113.50")), From: dur(29 * s), To: dur(571 * s)})
 		beacon(client(7), netip.MustParseAddr("203.0.113.51"), 18*s)
 		b.wantNot(Expect{Kind: "beacon.connection", Subject: eps(client(7), netip.MustParseAddr("203.0.113.51")), Why: "60 s ± 18 s: 30 % jitter"})
+		// SSDP searches to the multicast group on the positive's schedule, each from its own port.
+		ssdp := netip.MustParseAddr("239.255.255.250")
+		for i := range 10 {
+			at := 35*s + time.Duration(i)*60*s + time.Duration(r.Int64N(int64(2*s))) - s
+			b.udp(at, client(16), ssdp, uint16(41300+i), 1900, 120)
+		}
+		b.wantNot(Expect{Kind: "beacon.connection", Subject: eps(client(16), ssdp), Why: "multicast is no beacon (D208(1))"})
 	}
 
 	// pattern.long-lived near misses: the whole capture, but under an hour (D184), and half of it.

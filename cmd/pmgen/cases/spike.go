@@ -25,7 +25,7 @@ func (b *builder) burstTCP(a, c netip.Addr, port uint16, t0, d time.Duration, n 
 }
 
 // spikeFamily: a capture spike, a protocol spike, an endpoint, conversation and broadcast spike,
-// each with a near miss, in five minutes of background at about 120 packets a second.
+// each with a near miss (the endpoint's twice: under its floor, and inside a conversation's spike), in five minutes of background at about 120 packets a second.
 func spikeFamily(b *builder) {
 	const length = 5 * time.Minute
 	b.background(length, 60, 9)
@@ -94,6 +94,15 @@ func spikeFamily(b *builder) {
 	b.want(Expect{Kind: "spike.conversation", Subject: eps(host4(99, 9, 2), host4(0, 0, 32)), From: dur(160 * s), To: dur(162 * s)})
 	convSpike(host4(99, 9, 3), host4(0, 0, 33), 40, 260*s, 26)
 	b.wantNot(Expect{Kind: "spike.conversation", Subject: eps(host4(99, 9, 3), host4(0, 0, 33)), Why: "5 × its usual second"})
+	// A conversation spiking alone: its two ends spike only through it, so they are no endpoint
+	// spikes of their own.
+	lone, other := host4(99, 9, 6), host4(0, 0, 34)
+	b.burstTCP(lone, other, 7610, 0, length, 1) // few, so TCP's usual second keeps the 100 s wave over 10 ×
+	b.burstTCP(lone, other, 7611, 280*s, 2*s, 300)
+	b.want(Expect{Kind: "spike.conversation", Subject: eps(lone, other), From: dur(280 * s), To: dur(282 * s)})
+	for _, e := range []netip.Addr{lone, other} {
+		b.wantNot(Expect{Kind: "spike.endpoint", Subject: eps(e), Why: "folded into the conversation's spike (D208(3))"})
+	}
 
 	// spike.broadcast: 1,000 a second to 255.255.255.255 for 3 s (an address with few active
 	// seconds needs 10 × the packet floor), which UDP shows too; mDNS steady at 3 a second is the
