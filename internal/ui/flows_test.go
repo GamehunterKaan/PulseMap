@@ -2,8 +2,10 @@ package ui
 
 import (
 	"cmp"
+	"encoding/binary"
 	"fmt"
 	"image"
+	"math"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -502,5 +504,80 @@ func TestFlowsHealthColumns(t *testing.T) {
 	}
 	if tcp == 0 || !note {
 		t.Fatalf("%d TCP rows; footer says why: %v", tcp, note)
+	}
+}
+
+// zeroWindows writes a capture of one TCP flow whose A sends 65,535 zero-window ACKs, each with
+// its own IP ID (so none is a repeat): its zero-window count saturates.
+func zeroWindows(t *testing.T) string {
+	var b []byte
+	le, be := binary.LittleEndian, binary.BigEndian
+	b = le.AppendUint32(b, 0xa1b2c3d4)
+	b = le.AppendUint16(le.AppendUint16(b, 2), 4)
+	b = le.AppendUint32(le.AppendUint32(append(b, make([]byte, 8)...), 65535), 1)
+	for i := range math.MaxUint16 {
+		d := []byte{2, 0, 0, 0, 0, 2, 2, 0, 0, 0, 0, 1, 0x08, 0x00}
+		d = append(d, 0x45, 0, 0, 40)
+		d = be.AppendUint16(d, uint16(i))
+		d = append(d, 0, 0, 64, 6, 0, 0, 10, 0, 0, 1, 10, 0, 0, 2)
+		d = be.AppendUint16(be.AppendUint16(d, 50000), 443)
+		d = be.AppendUint32(be.AppendUint32(d, 1000), 2000)
+		d = append(d, 5<<4, 0x10, 0, 0, 0, 0, 0, 0) // ACK, window 0
+		at := time.Duration(i) * time.Millisecond
+		b = le.AppendUint32(le.AppendUint32(b, uint32(1_700_000_000+at/time.Second)), uint32(at%time.Second/time.Microsecond))
+		b = append(le.AppendUint32(le.AppendUint32(b, uint32(len(d))), uint32(len(d))), d...)
+	}
+	path := filepath.Join(t.TempDir(), "zero-windows.pcap")
+	if err := os.WriteFile(path, b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+// The health columns in the default layout at 1280 px (D206): scrolled until all three show
+// whole, every text checked; a saturated count shows "+"; pictures with PULSEMAP_CHECK_PNG.
+func TestFlowsHealthAt1280(t *testing.T) {
+	for _, c := range []struct{ name, path string }{
+		{"health", caseFile(t, "health")},
+		{"out-of-order", caseFile(t, "context.out-of-order")},
+		{"zero-windows", zeroWindows(t)},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			h := newHarness(t, DarkPalette, c.path, image.Pt(1280, 800), 1)
+			h.v.dock = newDock()
+			h.v.dock.Show(PaneFlows)
+			h.frame()
+			h.frame()
+			p := h.v.panes[PaneFlows].(*Flows)
+			fr := flowsRect(t, h)
+			var texts []shownText
+			textLog = &texts
+			t.Cleanup(func() { textLog = nil })
+			whole := func(s string) bool {
+				for _, x := range texts {
+					if x.whole == s && x.s == s {
+						return true
+					}
+				}
+				return false
+			}
+			mid := f32.Pt(float32(fr.Min.X+fr.Dx()/2), float32(fr.Min.Y+fr.Dy()/2))
+			for n := 0; ; n++ {
+				texts = texts[:0]
+				h.frame()
+				if whole("Resent or out of order") && whole("Zero windows") && whole("Duplicate ACKs") {
+					break
+				}
+				if n > 50 || p.t.left >= p.t.colsW-p.t.viewW {
+					t.Fatalf("the health columns never all showed: scrolled %d of %d", p.t.left, p.t.colsW-p.t.viewW)
+				}
+				h.r.Queue(pointer.Event{Kind: pointer.Scroll, Source: pointer.Mouse, Position: mid, Modifiers: key.ModShift, Scroll: f32.Pt(120, 0)})
+			}
+			checkTexts(t, c.name, texts)
+			if c.name == "zero-windows" && (len(p.shown.order) != 1 || p.cell(0, flowZeroWin) != "65535+") {
+				t.Fatalf("%d rows; zero windows %q, want 65535+", len(p.shown.order), p.cell(0, flowZeroWin))
+			}
+			walkPictures(t, h, "flows-1280")("health-" + c.name)
+		})
 	}
 }
