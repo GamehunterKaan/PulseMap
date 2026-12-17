@@ -284,11 +284,15 @@ func TestTTLAndHealth(t *testing.T) {
 	health("10.0.1.21", engine.Health{ZeroWindow: 2})
 	health("10.0.1.22", engine.Health{DupACK: 100})
 	health("10.0.1.23", engine.Health{DupACK: 3})
+	flood := flow("10.0.1.24") // SYNs sent again to no one: a failed connection's, not health's
+	b.in.facts[flood].Health[0] = engine.Health{Resent: 1999}
+	b.in.facts[flood].Dir = [2]engine.DirFacts{{Seen: engine.SeenSYN}, {}}
+	b.in.totals[flood] = [2]engine.Bucket{{Packets: 2000, Bytes: 120_000}, {}}
 	in := b.done()
 	in.stats.IP = 100_000
 	fs := detectAll(t, in)
 	check(t, in, fs, "header.ttl", map[string]bool{"10.0.0.38": true, "10.0.0.39": false, "10.0.0.40": false, "10.0.0.41": true, "10.0.0.42": false, "10.0.0.43": false})
-	check(t, in, fs, "health.resent", map[string]bool{"10.0.1.18": true, "10.0.1.19": false})
+	check(t, in, fs, "health.resent", map[string]bool{"10.0.1.18": true, "10.0.1.19": false, "10.0.1.24": false})
 	check(t, in, fs, "health.zero-window", map[string]bool{"10.0.1.20": true, "10.0.1.21": false})
 	check(t, in, fs, "health.dup-ack", map[string]bool{"10.0.1.22": true, "10.0.1.23": false})
 

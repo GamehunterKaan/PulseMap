@@ -401,8 +401,11 @@ func (r *run) health() {
 				spans: []engine.Window{span(in.times[i].First, in.times[i].Last)}, weight: int64(best),
 				nums: []num{{nCount, int64(best)}, {nPackets, pk}, {nShare, ppm(int64(best), pk)}, {nSide, int64(side)}}})
 		}
+		// Resent needs the other way to have answered (a SYN-ACK, an ACK or data): SYNs sent
+		// again to no one are a failed connection's or a flood's, not the network's (D185(4)).
 		one("health.resent", resent, func(d int) (uint16, bool) {
-			return h[d].Resent, float64(h[d].Resent) >= resentShare*float64(in.totals[i][d].Packets)
+			answered := in.facts[i].Dir[1-d].Seen&(engine.SeenSYNACK|engine.SeenACKOnly|engine.SeenData) != 0
+			return h[d].Resent, answered && float64(h[d].Resent) >= resentShare*float64(in.totals[i][d].Packets)
 		})
 		one("health.zero-window", zero, func(d int) (uint16, bool) { return h[d].ZeroWindow, true })
 		one("health.dup-ack", dup, func(d int) (uint16, bool) { return h[d].DupACK, true })

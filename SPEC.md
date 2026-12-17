@@ -162,7 +162,8 @@ ways that matched (at least the rule's `MinPackets`), graded as the rule says, `
 `Config.Watch`; a rule `CheckWatch` refuses is left out and logged. ICMP message, fragment and
 redirect findings span their messages: the window (or the capture) cut to the first and last
 packets of the flows that carried them; a sweep names its sender's own addresses as MAC entry
-rows. Not yet landed: UDP probes refused by ICMP port unreachable.
+rows; `health.resent` counts a way only if the other way answered (a SYN-ACK, an ACK or data), so
+SYNs sent again to no one stay `conn.failed`'s or a flood's. Not yet landed: UDP probes refused by ICMP port unreachable.
 
 ## 3. Captures and decoding
 

@@ -1301,7 +1301,7 @@ health kinds on a lossy backbone (MAWI: 4,400 flows with duplicate ACKs, 5,099 r
 pollers (642 on MAWI), and long-lived flows on a 6-hour campus trace (38,031 on CTU-13 scenario
 42, graded low).
 
-**D185. Watch rules, message spans, a sweep's addresses (track D, 2026-12-17).**
+**D185. Watch rules, message spans, a sweep's addresses, resent needs an answer (track D, 2026-12-17).**
 Provisional (Advisor, for the product owner's return). *Decision:* (1) **A watch rule's finding**
 is one per rule and conversation it matches, the conversation its subject, the matched flows its
 flows, its numbers the packets sent the ways the rule matched (`MatchFlows` gives each direction),
@@ -1312,7 +1312,11 @@ summary gives the packets and flows; the pane names the rule from its index. (2)
 also names its sender's own addresses as MAC entry rows (up to 16), so one without IP traffic is
 named by address. (3) **ICMP message, fragment and redirect findings span their messages**: the
 counting window (or, for fragments and redirects, the capture) cut to the first and last packets
-of the flows that carried them, and a windowed finding's `nWindow` is that span. `Version` 5.
+of the flows that carried them, and a windowed finding's `nWindow` is that span. (4)
+**`health.resent` needs an answer**: a way's resent segments count only if the other way sent a
+SYN-ACK, an ACK or data. Since the engine counts a SYN sent again with the same ISN as resent
+(4f8bfd9), an unanswered SYN flood from one port read as 100 % resent (IoT-23: 4 → 12, now 2;
+Neris 75 → 86, now 80); those are `conn.failed`'s and `conn.syn-flood`'s. `Version` 6.
 *The price:* (1) a rule matching thousands of conversations gives thousands of findings, of which
 1,000 are kept (D25), and a rule whose filter matches only part of a flow's packets counts the
 whole direction (filters are per flow, D191(6)); (3) a flow that also carried other ICMP widens
