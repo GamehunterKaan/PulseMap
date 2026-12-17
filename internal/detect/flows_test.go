@@ -1,0 +1,133 @@
+package detect
+
+import (
+	"fmt"
+	"testing"
+	"time"
+
+	"github.com/GamehunterKaan/PulseMap/internal/engine"
+)
+
+func TestFlowTableDetectors(t *testing.T) {
+	b := newBuilder()
+	background(b, 720*time.Second)
+	s := time.Second
+
+	for i := range 200 { // conn.repeated
+		b.flow(engine.ProtoTCP, "10.99.7.1", uint16(30000+i), "10.0.0.27", 22, 10*s+time.Duration(i)*s/2, 5, 5)
+	}
+	for i := range 30 { // near miss
+		b.flow(engine.ProtoTCP, "10.99.7.2", uint16(30000+i), "10.0.0.27", 22, 10*s+time.Duration(i)*s, 5, 5)
+	}
+	for i := range 150 { // outlier.fan-out
+		b.flow(engine.ProtoTCP, "10.99.8.1", 31000, fmt.Sprintf("10.0.3.%d", i+1), 443, 20*s, 3, 3)
+	}
+	for i := range 25 { // near miss
+		b.flow(engine.ProtoTCP, "10.99.8.2", 31000, fmt.Sprintf("10.0.4.%d", i+1), 443, 20*s, 3, 3)
+	}
+	for i := range 150 { // outlier.fan-in
+		b.flow(engine.ProtoTCP, fmt.Sprintf("10.0.5.%d", i+1), 32000, "10.0.0.30", 8443, 30*s, 3, 3)
+	}
+	for i := range 25 { // near miss
+		b.flow(engine.ProtoTCP, fmt.Sprintf("10.0.6.%d", i+1), 32000, "10.0.0.31", 8443, 30*s, 3, 3)
+	}
+	jitter := []int{0, 15, -12, 18, -17, 9, -14, 16, -5, 11}
+	for i := range 10 { // beacon.connection, every 60 s ± 1 s; the near miss ± 18 s
+		b.flow(engine.ProtoTCP, "10.0.1.7", uint16(33000+i), "203.0.113.50", 443, time.Duration(60*i+i%2)*s, 4, 4)
+		b.flow(engine.ProtoTCP, "10.0.1.70", uint16(33000+i), "203.0.113.51", 443, time.Duration(60*i+jitter[i]+20)*s, 4, 4)
+	}
+	ll := b.flow(engine.ProtoTCP, "10.0.1.8", 34000, "10.0.0.35", 22, 0, 100, 100)    // pattern.long-lived
+	half := b.flow(engine.ProtoTCP, "10.0.1.80", 34000, "10.0.0.35", 22, 0, 100, 100) // near miss
+	b.times(half, 1*s, 360*s)
+	for i := range 50 { // pattern.amplification: replies only, 25 kB from each of 50 sources
+		f := b.flow(engine.ProtoUDP, fmt.Sprintf("198.18.1.%d", i+1), 123, "10.0.1.9", 40000, 40*s, 20, 0)
+		b.bytes(f, 25_000, 0)
+	}
+	nm := b.flow(engine.ProtoUDP, "10.0.1.10", 41000, "10.0.0.2", 53, 40*s, 100, 100) // near miss: 3 × the bytes back
+	b.bytes(nm, 6_000, 18_000)
+	dv := b.flow(engine.ProtoUDP, "10.0.1.11", 42000, "10.0.0.2", 53, 50*s, 5000, 5000) // pattern.dns-volume
+	b.bytes(dv, 5000*250, 5000*300)
+	b.flow(engine.ProtoUDP, "10.0.1.12", 42000, "10.0.0.2", 53, 50*s, 300, 300)               // near miss
+	up := b.flow(engine.ProtoTCP, "10.0.1.13", 43000, "203.0.113.60", 443, 60*s, 40000, 5000) // pattern.asymmetric
+	b.bytes(up, 50_000_000, 200_000)
+	even := b.flow(engine.ProtoTCP, "10.0.1.130", 43000, "203.0.113.61", 443, 60*s, 2000, 1000) // near miss
+	b.bytes(even, 1_500_000, 500_000)
+	b.flow(engine.ProtoTCP, "127.0.0.1", 44000, "10.0.0.36", 80, 70*s, 3, 0) // header.odd-address
+	b.flow(engine.ProtoUDP, "224.0.0.5", 44000, "10.0.0.37", 80, 70*s, 3, 0)
+	b.flow(engine.ProtoUDP, "10.0.1.14", 44000, "10.0.1.14", 80, 70*s, 3, 0)
+	b.flow(engine.ProtoUDP, "0.0.0.0", 68, "255.255.255.255", 67, 70*s, 1, 0)             // near miss: DHCP discover
+	b.ipProto(b.flow(engine.ProtoUDP, "10.0.1.15", 0, "198.18.2.7", 0, 80*s, 10, 10), 47) // header.ip-proto
+	b.ipProto(b.flow(engine.ProtoUDP, "10.0.1.16", 0, "224.0.0.22", 0, 80*s, 2, 0), 2)    // near miss: IGMP
+	b.times(ll, 1*s, b.in.span.End-s)                                                     // the whole capture, whatever the background's length
+	in := b.done()
+	fs := detectAll(t, in)
+
+	check(t, in, fs, "conn.repeated", map[string]bool{"10.99.7.1": true, "10.99.7.2": false})
+	check(t, in, fs, "outlier.fan-out", map[string]bool{"10.99.8.1": true, "10.99.8.2": false})
+	check(t, in, fs, "outlier.fan-in", map[string]bool{"10.0.0.30": true, "10.0.0.31": false})
+	check(t, in, fs, "beacon.connection", map[string]bool{"10.0.1.7": true, "10.0.1.70": false})
+	check(t, in, fs, "pattern.long-lived", map[string]bool{"10.0.1.8": true, "10.0.1.80": false})
+	check(t, in, fs, "pattern.amplification", map[string]bool{"10.0.1.9": true, "10.0.1.10": false})
+	check(t, in, fs, "pattern.dns-volume", map[string]bool{"10.0.1.11": true, "10.0.1.12": false})
+	check(t, in, fs, "pattern.asymmetric", map[string]bool{"10.0.1.13": true, "10.0.1.130": false})
+	check(t, in, fs, "header.odd-address", map[string]bool{"127.0.0.1": true, "224.0.0.5": true, "10.0.1.14": true,
+		"0.0.0.0": false, "255.255.255.255": false})
+	check(t, in, fs, "header.ip-proto", map[string]bool{"10.0.1.15": true, "10.0.1.16": false})
+	if n := len(ofKind(in, fs, "pattern.dhcp-servers")) + len(ofKind(in, fs, "context.one-way")) + len(ofKind(in, fs, "context.table-full")); n != 0 {
+		t.Errorf("%d capture-wide findings on a capture that has none", n)
+	}
+
+	if f := ofKind(in, fs, "beacon.connection", "10.0.1.7"); len(f) == 1 {
+		if v, _ := numOf(f[0], nInterval); time.Duration(v) != 60*s && time.Duration(v) != 61*s && time.Duration(v) != 59*s {
+			t.Errorf("beacon interval %v, want about 60 s", time.Duration(v))
+		}
+	}
+	if f := ofKind(in, fs, "pattern.amplification", "10.0.1.9"); len(f) == 1 {
+		if v, _ := numOf(f[0], nSources); v != 50 {
+			t.Errorf("amplification from %d sources, want 50", v)
+		}
+	}
+	for _, f := range ofKind(in, fs, "outlier.fan-in") {
+		if f.grade != low {
+			t.Errorf("fan-in graded %d, want low", f.grade)
+		}
+	}
+}
+
+func TestCaptureWideDetectors(t *testing.T) {
+	b := newBuilder() // two DHCP servers; one direction only, with a scan in it
+	b.flow(engine.ProtoUDP, "10.0.0.1", 67, "255.255.255.255", 68, 0, 2, 0)
+	b.flow(engine.ProtoUDP, "10.0.1.99", 67, "255.255.255.255", 68, time.Second, 2, 0)
+	for i := range 30 {
+		b.flow(engine.ProtoTCP, fmt.Sprintf("10.0.1.%d", i+1), 50000, "10.0.0.2", 443, time.Duration(i)*time.Second, 5, 0)
+	}
+	probePorts(b, engine.ProtoTCP, "10.99.1.1", "10.0.0.10", 100, 0, 50*time.Millisecond, 0)
+	b.in.stats.Untracked, b.in.stats.Frames = 5, 1000
+	in := b.done()
+	fs := detectAll(t, in)
+	for _, k := range []string{"pattern.dhcp-servers", "context.one-way", "context.table-full"} {
+		if len(ofKind(in, fs, k)) != 1 {
+			t.Errorf("%s: %d findings, want 1", k, len(ofKind(in, fs, k)))
+		}
+	}
+	scan := ofKind(in, fs, "scan.port", "10.99.1.1")
+	if len(scan) != 1 {
+		t.Fatalf("scan.port: %d findings", len(scan))
+	}
+	if v, _ := numOf(scan[0], nOneWay); scan[0].grade != medium || v != 1 {
+		t.Errorf("scan in a one-way capture: grade %d, one-way mark %d; want medium, 1", scan[0].grade, v)
+	}
+
+	b = newBuilder() // near misses: one DHCP server, both directions, nothing untracked
+	b.flow(engine.ProtoUDP, "10.0.0.1", 67, "255.255.255.255", 68, 0, 2, 0)
+	for i := range 30 {
+		b.flow(engine.ProtoTCP, fmt.Sprintf("10.0.1.%d", i+1), 50000, "10.0.0.2", 443, time.Duration(i)*time.Second, 5, 5)
+	}
+	in = b.done()
+	fs = detectAll(t, in)
+	for _, k := range []string{"pattern.dhcp-servers", "context.one-way", "context.table-full"} {
+		if len(ofKind(in, fs, k)) != 0 {
+			t.Errorf("%s found on its near miss", k)
+		}
+	}
+}

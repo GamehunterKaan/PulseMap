@@ -119,3 +119,26 @@ func background(b *builder, d time.Duration) {
 		b.flow(engine.ProtoUDP, cl, uint16(40000+c), "10.0.0.2", 53, time.Duration(c)*d/50, 2, 2)
 	}
 }
+
+func (b *builder) times(f engine.FlowID, first, last time.Duration) {
+	b.in.times[f] = flowTime{first, last}
+	b.in.span.End = max(b.in.span.End, last+1)
+}
+
+func (b *builder) bytes(f engine.FlowID, a, back int64) {
+	b.in.totals[f][0].Bytes, b.in.totals[f][1].Bytes = a, back
+}
+
+func (b *builder) ipProto(f engine.FlowID, n uint8) {
+	b.in.flows[f].IPProto, b.in.flows[f].Proto = n, engine.ProtoOther
+}
+
+// check asserts that each address has (or hasn't) a finding of kind.
+func check(t *testing.T, in *input, fs []finding, kind string, want map[string]bool) {
+	t.Helper()
+	for addr, w := range want {
+		if got := ofKind(in, fs, kind, addr); (len(got) > 0) != w {
+			t.Errorf("%s for %s: %d findings, want any: %v", kind, addr, len(got), w)
+		}
+	}
+}

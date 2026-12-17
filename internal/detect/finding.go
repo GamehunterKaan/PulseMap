@@ -60,6 +60,8 @@ const (
 	nFallback        // 1: a fixed threshold was used, the sample being too small for a relative one
 	nTotalPorts      // distinct ports over the whole capture
 	nTotalHosts      // distinct hosts over the whole capture
+	nReason          // why an address is odd: oddSelf, oddLoopback, …
+	nOneWay          // 1: graded a step down because the capture saw one direction only (T3)
 )
 
 type num struct {
