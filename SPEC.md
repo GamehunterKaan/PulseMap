@@ -169,7 +169,8 @@ caught, logged and shown in a dialog with the log path (D18).
     the same file in memory.
 - **Bounded tables** (D34, D75): distinct endpoints, conversations and flows are capped at 1,048,576,
   1,572,864 and 3,145,728: spike S17 measured the heap while indexing at about 138, 87 and 213
-  bytes each, so the tables stay under about 0.9 GiB. A packet that needs a new entry past a cap
+  bytes each. With M3's per-flow facts the heap while indexing peaks at about 1.2 GiB at the
+  caps (M3-S1, D197; D75's 0.9 GiB had grown to 1.08 before M3). A packet that needs a new entry past a cap
   is counted in `Stats.Untracked`, not indexed and not drawn.
 - **Queries** (D65, D35 provisional): exact at any window size, except `Pulses` (below). Each
   block keeps its packet and
@@ -581,6 +582,10 @@ dir       = "src" | "dst"
   with a note (D123). A malformed time goes to stderr and the bar.
   `--filter <expr>`: apply a filter; a bad one opens with its error shown in the filter bar and on
   stderr, nothing filtered (D120).
+  The released exe is a windowed program (D197): started from a terminal it attaches to that
+  terminal's console and writes stderr there, after the prompt has returned, and its exit code is
+  seen only by a waiting start (`Start-Process -Wait`, `start /wait`); started from Explorer or a
+  shortcut it opens no console. The log keeps everything either way.
   Flags go before or after the capture; two captures, an unknown flag, or `--at`/`--filter`
   without a capture exit with code 2.
 - Later: `pulsemap stats <capture> --json` (headless statistics) and `-` for a pcap stream on stdin.

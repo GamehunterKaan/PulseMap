@@ -1199,3 +1199,15 @@ waits for findings (amends §2.1's Order rule); `Findings()` returns the list, p
 state in one call; export doesn't wait for detection; ARP and neighbour-discovery frame lists are
 capped at 1,048,576 frames. *The price:* the UI must allow `Done` to go back to false.
 
+**D197. Findings during a rerun, ARP export bounds, no console window, memory at the caps (the
+product owner, 2026-12-17).** Round M3-A7. *Decision:* (1) While detection reruns, a `finding`
+filter keeps the previous findings, with "updating" shown, until the new ones are ready.
+(2) Exporting an ARP finding's frames writes only those inside the window, as every export does.
+(3) The released exe is a windowed program (`-H=windowsgui`); started from a terminal it attaches
+to that terminal's console (`AttachConsole(ATTACH_PARENT_PROCESS)`) and writes stderr there; from
+Explorer or a shortcut it opens no console (SPEC §8). (4) The heap while indexing may peak at about
+1.2 GiB at the caps (M3-S1: master already 1.08 GiB; amends D75 and D191(4)); a leaner flow table
+is measured later (#32). *The price:* (1) a filter's result can briefly lag a threshold change;
+(3) terminal messages print after the prompt, and the exit code needs a waiting start; (4) about
+0.3 GiB more than D75 at the caps.
+
