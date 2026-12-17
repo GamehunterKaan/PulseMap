@@ -74,10 +74,93 @@ func TestDecode(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := decode(tt.link, tt.data); got != tt.want {
+			if got := core(decode(tt.link, tt.data)); got != tt.want {
 				t.Errorf("decode = %+v, want %+v", got, tt.want)
 			}
 		})
+	}
+}
+
+// core is d without the header fields TestDecodeHeaderFields checks.
+func core(d decoded) decoded {
+	return decoded{src: d.src, dst: d.dst, sport: d.sport, dport: d.dport, proto: d.proto, ipProto: d.ipProto, nonIP: d.nonIP, bad: d.bad}
+}
+
+// tcpSeg is a TCP header with these fields and n bytes of payload.
+func tcpSeg(seq, ack uint32, flags byte, win uint16, n int) []byte {
+	b := ports(1234, 443, 20+n)
+	binary.BigEndian.PutUint32(b[4:8], seq)
+	binary.BigEndian.PutUint32(b[8:12], ack)
+	b[13] = flags
+	binary.BigEndian.PutUint16(b[14:16], win)
+	return b
+}
+
+func TestDecodeHeaderFields(t *testing.T) {
+	type fields struct {
+		ttl                uint8
+		ipLen              int
+		frag, laterFrag    bool
+		tcpFlags           uint8
+		tcpHdr             int
+		seq, ack           uint32
+		win                uint16
+		icmpType, icmpCode uint8
+		hasICMP            bool
+	}
+	get := func(d decoded) fields {
+		return fields{d.ttl, d.ipLen, d.frag, d.laterFrag, d.tcpFlags, d.tcpHdr, d.seq, d.ack, d.win, d.icmpType, d.icmpCode, d.hasICMP}
+	}
+	ttl := func(b []byte, v byte) []byte { b[8] = v; return b }
+	tcp := ttl(ipv4(6, tcpSeg(1000, 2000, 0x18, 512, 10)), 57)
+	snapped := tcp[:20+20+4] // a snap length cut the payload: the IP header still says 30
+	first := ipv4(17, ports(1, 2, 8))
+	binary.BigEndian.PutUint16(first[6:8], 0x2000) // more fragments, offset 0
+	later := ipv4(6, []byte{1, 2})
+	binary.BigEndian.PutUint16(later[6:8], 100)
+	padded := append(ipv4(6, tcpSeg(1, 0, 0x02, 0, 0)), 0, 0, 0, 0, 0, 0) // Ethernet padding
+	v6tcp := ipv6(6, tcpSeg(7, 8, 0x10, 0, 0))
+	v6tcp[7] = 64
+	v6hop := ipv6(0, append([]byte{6, 0, 0, 0, 0, 0, 0, 0}, tcpSeg(7, 8, 0x10, 0, 3)...))
+	jumbo := ipv6(6, tcpSeg(7, 8, 0x10, 0, 5))
+	binary.BigEndian.PutUint16(jumbo[4:6], 0)
+	v6later := ipv6(44, append([]byte{6, 0, 0, 8, 0, 0, 0, 0}, 1, 2, 3))
+	tests := []struct {
+		name string
+		data []byte
+		want fields
+	}{
+		{"tcp", tcp, fields{ttl: 57, ipLen: 30, tcpFlags: 0x18, tcpHdr: 20, seq: 1000, ack: 2000, win: 512}},
+		{"tcp, payload cut by the snap length", snapped, fields{ttl: 57, ipLen: 30, tcpFlags: 0x18, tcpHdr: 20, seq: 1000, ack: 2000, win: 512}},
+		{"padded frame: length from the IP header", padded, fields{ipLen: 20, tcpFlags: 0x02, tcpHdr: 20, seq: 1}},
+		{"first fragment", first, fields{ipLen: 8, frag: true}},
+		{"later fragment", later, fields{ipLen: 2, frag: true, laterFrag: true}},
+		{"icmp echo", ipv4(1, []byte{8, 0, 0, 0}), fields{ipLen: 4, icmpType: 8, hasICMP: true}},
+		{"icmp port unreachable", ipv4(1, []byte{3, 3}), fields{ipLen: 2, icmpType: 3, icmpCode: 3, hasICMP: true}},
+		{"icmp, 1 byte: indexed, no type", ipv4(1, []byte{8}), fields{ipLen: 1}},
+		{"icmpv6", ipv6(58, []byte{135, 0, 0, 0}), fields{ipLen: 4, icmpType: 135, hasICMP: true}},
+		{"ipv6 tcp", v6tcp, fields{ttl: 64, ipLen: 20, tcpFlags: 0x10, tcpHdr: 20, seq: 7, ack: 8}},
+		{"ipv6 after hop-by-hop", v6hop, fields{ipLen: 23, tcpFlags: 0x10, tcpHdr: 20, seq: 7, ack: 8}},
+		{"ipv6 jumbogram: what was captured", jumbo, fields{ipLen: 25, tcpFlags: 0x10, tcpHdr: 20, seq: 7, ack: 8}},
+		{"ipv6 later fragment", v6later, fields{ipLen: 3, frag: true, laterFrag: true}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			d := decode(linkRaw, tt.data)
+			if d.bad != MalformedNone || !d.src.IsValid() {
+				t.Fatalf("not decoded: %+v", d)
+			}
+			if got := get(d); got != tt.want {
+				t.Errorf("fields %+v, want %+v", got, tt.want)
+			}
+		})
+	}
+	// decodeTo overwrites everything: a TCP frame's fields don't leak into the next frame.
+	var d decoded
+	decodeTo(&d, linkRaw, tcp)
+	decodeTo(&d, linkRaw, ipv4(17, ports(1, 2, 8)))
+	if d.tcpFlags != 0 || d.seq != 0 || d.ttl != 0 || d.tcpHdr != 0 {
+		t.Errorf("reused decoded kept TCP fields: %+v", d)
 	}
 }
 
@@ -100,6 +183,14 @@ func FuzzDecode(f *testing.F) {
 		ip := d.src.IsValid()
 		if (ip && (d.nonIP || d.bad != MalformedNone)) || (!ip && !d.nonIP && d.bad == MalformedNone) {
 			t.Fatalf("decode = %+v: not exactly one of IP, non-IP, malformed", d)
+		}
+		// The header fields agree with the protocol (D196).
+		if d.ipLen < 0 || (d.laterFrag && !d.frag) ||
+			(d.laterFrag && (d.sport != 0 || d.dport != 0 || d.tcpFlags != 0 || d.hasICMP)) ||
+			(d.hasICMP && d.proto != ProtoICMP) ||
+			(d.proto != ProtoTCP && (d.tcpFlags != 0 || d.tcpHdr != 0 || d.seq != 0)) ||
+			(d.proto == ProtoTCP && !d.laterFrag && ip && d.tcpHdr < 20) {
+			t.Fatalf("decode = %+v: header fields disagree", d)
 		}
 	})
 }

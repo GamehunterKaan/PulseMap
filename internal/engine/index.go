@@ -101,6 +101,7 @@ func (x *index) run(ctx context.Context, fr frameReader) {
 		newFlows []Flow
 		delta    = map[uint32]Bucket{} // this batch's traffic per flow and direction
 		stats    Stats
+		d        decoded // reused: decodeTo overwrites it whole
 	)
 	publish := func(final bool, err error) {
 		x.mu.Lock()
@@ -171,7 +172,7 @@ func (x *index) run(ctx context.Context, fr frameReader) {
 			}
 			stats.Frames++
 			frameNo++
-			d := decode(f.link, f.data)
+			decodeTo(&d, f.link, f.data)
 			switch {
 			case d.bad != MalformedNone:
 				stats.Malformed[d.bad]++
