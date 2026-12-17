@@ -23,6 +23,13 @@ var steps = []func(r *run){
 	(*run).asymmetric,
 	(*run).oddAddresses,
 	(*run).ipProtos,
+	(*run).conns,
+	(*run).oddFlags,
+	(*run).pings,
+	(*run).routerAdverts,
+	(*run).ttls,
+	(*run).health,
+	(*run).timeOrder,
 	(*run).tableFull,
 	(*run).records,
 	func(r *run) {
@@ -56,12 +63,12 @@ func detectCtx(ctx context.Context, in *input, s *settings, progress func(done, 
 	return fs, om, nil
 }
 
-// qualifyOneWay grades scans and failed or half-open connections down a step when the capture
+// qualifyOneWay grades scans, SYN floods and failed or half-open connections down a step when the capture
 // saw one direction only, since "unanswered" then means nothing (T3).
 func (r *run) qualifyOneWay() {
 	for i := range r.out {
 		f := &r.out[i]
-		if strings.HasPrefix(f.kind, "scan.") || f.kind == "conn.half-open" || f.kind == "conn.failed" {
+		if strings.HasPrefix(f.kind, "scan.") || f.kind == "conn.half-open" || f.kind == "conn.failed" || f.kind == "conn.syn-flood" {
 			f.grade = max(f.grade-1, low)
 			f.nums = append(f.nums, num{nOneWay, 1})
 		}

@@ -126,6 +126,37 @@ func (d describer) summary() string {
 		} else {
 			s = fmt.Sprintf("reached %d hosts over %s, %s unanswered or refused, never many at once", n(nTotalHosts), dur(n(nDuration)), pct(n(nUnanswered)))
 		}
+	case "scan.odd-flags":
+		s = fmt.Sprintf("sent %d probes with %s to %d hosts, answered by RST or nothing", n(nFlows), oddNames(n(nReason)), n(nHosts))
+	case "scan.ping":
+		s = fmt.Sprintf("sent echo requests to %d hosts in %s, %s unanswered", n(nHosts), dur(n(nWindow)), pct(n(nUnanswered)))
+	case "conn.syn-flood":
+		s = fmt.Sprintf("%d new connections a second at the peak to port %d for %s, %s never completed, from %d sources",
+			n(nPeak), n(nPort), dur(n(nDuration)), pct(n(nShare)), n(nSources))
+	case "conn.failed":
+		s = fmt.Sprintf("%d of %d connection attempts to port %d failed (%s unanswered, the rest refused), from %d sources",
+			n(nFlows), n(nCount), n(nPort), pct(n(nUnanswered)), n(nSources))
+	case "conn.half-open":
+		s = fmt.Sprintf("%d connections to port %d answered and then left by their opener, from %d sources", n(nFlows), n(nPort), n(nSources))
+	case "conn.resets":
+		s = fmt.Sprintf("%d of %d connections to port %d carry RST", n(nFlows), n(nCount), n(nPort))
+	case "icmp-msg.router-adv":
+		s = fmt.Sprintf("%d sources sent router advertisements", n(nSources))
+	case "header.ttl":
+		s = fmt.Sprintf("packets from %s arrived with TTLs from %d to %d", d.side(), n(nMin), n(nMax))
+		if d.has(nRSTMin) {
+			s += fmt.Sprintf("; its RSTs at %d–%d", n(nRSTMin), n(nRSTMax))
+		}
+	case "health.resent":
+		s = fmt.Sprintf("%s segments from %s resent or out of order, %s of its %d packets", atLeast(n(nCount)), d.side(), pct(n(nShare)), n(nPackets))
+	case "health.zero-window":
+		s = fmt.Sprintf("%s advertised a zero window %s times", d.side(), atLeast(n(nCount)))
+	case "health.dup-ack":
+		s = fmt.Sprintf("%s sent %s duplicate ACKs", d.side(), atLeast(n(nCount)))
+	case "context.out-of-order":
+		s = fmt.Sprintf("%d packets (%s) timestamped before the one before them: rates and TCP health may be off", n(nPackets), pct(n(nShare)))
+	case "context.repeats":
+		s = fmt.Sprintf("%d TCP packets (%s) repeat the one before them: the capture likely holds packets twice, so TCP health is not shown", n(nPackets), pct(n(nShare)))
 	case "conn.repeated":
 		s = fmt.Sprintf("%d similar connections to port %d within %s, about %s each", n(nFlows), n(nPort), dur(n(nDuration)), size(n(nBytes)))
 	case "outlier.fan-out":
@@ -170,6 +201,18 @@ func (d describer) summary() string {
 		s = fmt.Sprintf("%s of %d TCP flows have no packets back: the capture likely saw one direction", pct(n(nShare)), n(nFlows))
 	case "context.table-full":
 		s = fmt.Sprintf("%d packets past the table caps were counted but not indexed", n(nPackets))
+		var full []string
+		for _, t := range []struct {
+			bit  int64
+			name string
+		}{{engine.CappedEndpoints, "endpoints"}, {engine.CappedConversations, "conversations"}, {engine.CappedFlows, "flows"}} {
+			if n(nReason)&t.bit != 0 {
+				full = append(full, t.name)
+			}
+		}
+		if len(full) > 0 {
+			s = fmt.Sprintf("the %s table was full; ", strings.Join(full, " and ")) + s
+		}
 	default:
 		s = KindTitle(d.f.Kind)
 	}
@@ -180,6 +223,41 @@ func (d describer) summary() string {
 		s += "; graded down: the capture saw one direction only"
 	}
 	return s
+}
+
+// side names the address that sent the way a finding's nSide picks of its flow.
+func (d describer) side() string {
+	if len(d.f.Subject.Flows) == 0 || int(d.f.Subject.Flows[0]) >= len(d.flows) {
+		return "one side"
+	}
+	fl := d.flows[d.f.Subject.Flows[0]]
+	if d.n(nSide) == 1 {
+		return d.addr(fl.B)
+	}
+	return d.addr(fl.A)
+}
+
+// atLeast writes a saturated count (D196: health counts stop at 65,535) as a lower bound.
+func atLeast(v int64) string {
+	if v >= 65535 {
+		return "65,535 or more"
+	}
+	return fmt.Sprint(v)
+}
+
+// oddNames lists the odd flag sets of scan.odd-flags' nReason, Seen bits.
+func oddNames(bits int64) string {
+	var ns []string
+	for _, b := range []struct {
+		bit  int64
+		name string
+	}{{engine.SeenNull, "no flags"}, {engine.SeenFINNoACK, "FIN alone"}, {engine.SeenXmas, "FIN+PSH+URG"},
+		{engine.SeenSYNFIN, "SYN+FIN"}, {engine.SeenOddNoACK, "other flags without ACK"}, {engine.SeenACKOnly, "a lone ACK"}} {
+		if bits&b.bit != 0 {
+			ns = append(ns, b.name)
+		}
+	}
+	return strings.Join(ns, ", ")
 }
 
 func pct(v int64) string {

@@ -486,8 +486,14 @@ func (r *run) oneWay() bool {
 // tableFull says that a table reached its cap (context.table-full): packets after that were
 // counted, not indexed (D34).
 func (r *run) tableFull() {
-	if u := r.in.stats.Untracked; u > 0 {
-		r.add(finding{kind: "context.table-full", grade: low, spans: []engine.Window{r.in.span},
-			nums: []num{{nPackets, u}, {nShare, ppm(u, r.in.stats.Frames)}}})
+	st := r.in.stats
+	if st.Untracked == 0 {
+		return
 	}
+	w := r.in.span
+	if st.Capped != 0 {
+		w = span(max(st.CappedAt, w.Start), w.End)
+	}
+	r.add(finding{kind: "context.table-full", grade: low, spans: []engine.Window{w},
+		nums: []num{{nPackets, st.Untracked}, {nShare, ppm(st.Untracked, st.Frames)}, {nReason, int64(st.Capped)}}})
 }

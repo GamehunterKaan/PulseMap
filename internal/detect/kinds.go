@@ -114,7 +114,7 @@ var detectors = []Detector{
 	{"header.ip-proto", "Unusual IP protocols", "IP protocols other than TCP, UDP, ICMP and common infrastructure (IGMP, OSPF, PIM, VRRP).", true, nil},
 	{"header.fragments", "Fragments", "Many IP fragments from one source, or unusually small ones.", true, []Threshold{
 		count("fragments", "Fragments at least", "packets", 50, 1, 1<<30), count("size", "Or mean size below", "bytes", 100, 8, 1500)}},
-	{"header.ttl", "TTL changes", "A direction of a flow whose TTL varies widely, or RSTs arriving with a different TTL than the flow's.", true, []Threshold{
+	{"header.ttl", "TTL changes", "One way of a TCP connection arriving with widely varying TTLs, as when RSTs are injected by someone else.", true, []Threshold{
 		count("spread", "TTL spread at least", "hops", 10, 2, 255)}},
 
 	{"health.resent", "Resent or out of order", "TCP segments sent again or arriving out of order (one count; Wireshark splits it).", true, []Threshold{

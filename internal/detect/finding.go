@@ -64,6 +64,11 @@ const (
 	nReason          // why an address is odd: oddSelf, oddLoopback, …
 	nOneWay          // 1: graded a step down because the capture saw one direction only (T3)
 	nCount           // how many (gaps, …)
+	nSide            // which way: 0 sent by the flow's A, 1 by its B
+	nMin             // the least of a range (TTL)
+	nMax             // the most of a range (TTL)
+	nRSTMin          // the least TTL of the RSTs that way
+	nRSTMax          // the most TTL of the RSTs that way
 )
 
 type num struct {

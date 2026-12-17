@@ -1,6 +1,7 @@
 package detect
 
 import (
+	"fmt"
 	"testing"
 	"time"
 
@@ -93,4 +94,248 @@ func TestScanRefusedIsUnanswered(t *testing.T) {
 		t.Errorf("unanswered %d ppm, want 950000", v)
 	}
 	check(t, in, fs, "scan.port", map[string]bool{"10.99.1.3": false})
+}
+
+const (
+	syn    = engine.SeenSYN
+	synack = engine.SeenSYNACK
+	ack    = engine.SeenACKOnly
+	data   = engine.SeenData | engine.SeenACKOnly
+	rst    = engine.SeenRST
+)
+
+// tcp adds a TCP flow whose opener sent o and whose other side sent back, a packet per bit set.
+func (b *builder) tcp(src string, sport uint16, dst string, dport uint16, at time.Duration, o, back uint16) engine.FlowID {
+	pb := int64(0)
+	if back != 0 {
+		pb = int64(1 + popcount(back))
+	}
+	f := b.flow(engine.ProtoTCP, src, sport, dst, dport, at, int64(1+popcount(o)), pb)
+	b.seen(f, o, back)
+	return f
+}
+
+func popcount(x uint16) int {
+	n := 0
+	for ; x != 0; x &= x - 1 {
+		n++
+	}
+	return n
+}
+
+func host(net string, i int) string { return fmt.Sprintf("%s.%d.%d", net, i/250, 1+i%250) }
+
+func TestConnDetectors(t *testing.T) {
+	b := newBuilder()
+	background(b, 500*time.Second)
+	// conn.syn-flood: 2,000 spoofed sources at 500 a second for 4 s; 30 % get a SYN-ACK, never ACKed.
+	for i := range 2000 {
+		back := uint16(0)
+		if i%10 < 3 {
+			back = synack
+		}
+		b.tcp(host("198.18", i), 1024, "10.0.0.20", 80, 10*time.Second+time.Duration(i)*2*time.Millisecond, syn, back)
+	}
+	// Near miss: a load spike of 300 completed connections a second.
+	for i := range 1200 {
+		b.tcp(host("10.5", i), 50000, "10.0.0.21", 443, 30*time.Second+time.Duration(i)*time.Second/300, syn|data, synack|data)
+	}
+	// conn.half-open: 40 handshakes left after the SYN-ACK; near miss 5 among 50 completed.
+	for i := range 40 {
+		b.tcp("10.99.6.1", uint16(40000+i), "10.0.0.22", 22, 60*time.Second+time.Duration(i)*500*time.Millisecond, syn, synack)
+	}
+	for i := range 55 {
+		o := uint16(syn | data)
+		if i < 5 {
+			o = syn
+		}
+		b.tcp("10.99.6.2", uint16(40000+i), "10.0.0.122", 22, 60*time.Second+time.Duration(i)*500*time.Millisecond, o, synack|data)
+	}
+	// conn.failed: a service that is down; near miss 4 refused among 200.
+	for i := range 30 {
+		b.tcp(host("10.6", i), 50001, "10.0.0.23", 8080, 90*time.Second+time.Duration(i)*time.Second, syn, rst)
+	}
+	for i := range 204 {
+		if i < 4 {
+			b.tcp(host("10.7", i), 50001, "10.0.0.24", 8080, 90*time.Second+time.Duration(i)*time.Second, syn, rst)
+			continue
+		}
+		b.tcp(host("10.7", i), 50001, "10.0.0.24", 8080, 90*time.Second+time.Duration(i)*time.Second, syn|data, synack|data)
+	}
+	// conn.resets: 40 of 50 completed connections end in RST; near miss 5 of 50.
+	for i := range 50 {
+		back := uint16(synack | data)
+		if i < 40 {
+			back |= rst
+		}
+		b.tcp(host("10.8", i), 50002, "10.0.0.25", 443, 200*time.Second+time.Duration(i)*time.Second, syn|data, back)
+		back = synack | data
+		if i < 5 {
+			back |= rst
+		}
+		b.tcp(host("10.9", i), 50002, "10.0.0.26", 443, 200*time.Second+time.Duration(i)*time.Second, syn|data, back)
+	}
+	in := b.done()
+	fs := detectAll(t, in)
+	check(t, in, fs, "conn.syn-flood", map[string]bool{"10.0.0.20": true, "10.0.0.21": false})
+	check(t, in, fs, "conn.failed", map[string]bool{"10.0.0.20": false, "10.0.0.23": true, "10.0.0.24": false})
+	check(t, in, fs, "conn.half-open", map[string]bool{"10.0.0.20": false, "10.0.0.22": true, "10.0.0.122": false})
+	check(t, in, fs, "conn.resets", map[string]bool{"10.0.0.25": true, "10.0.0.26": false})
+	if f := ofKind(in, fs, "conn.syn-flood", "10.0.0.20"); len(f) == 1 {
+		for k, want := range map[nkey]int64{nPeak: 500, nDuration: int64(4 * time.Second), nShare: 1_000_000, nSources: 2000, nPort: 80} {
+			if v, _ := numOf(f[0], k); v != want {
+				t.Errorf("syn-flood number %d = %d, want %d", k, v, want)
+			}
+		}
+	}
+}
+
+func TestFlagAndPingScans(t *testing.T) {
+	b := newBuilder()
+	background(b, 500*time.Second)
+	for i, o := range []uint16{engine.SeenNull, engine.SeenFINNoACK, engine.SeenXmas} {
+		for k := range 10 {
+			b.tcp("10.99.4.1", 40000, "10.0.0.13", uint16(1+i*10+k), 10*time.Second+time.Duration(i*10+k)*100*time.Millisecond, o, rst)
+		}
+	}
+	// Near miss: connections open before the capture began, data both ways, no SYN.
+	for k := range 20 {
+		b.tcp("10.99.4.2", uint16(50000+k), "10.0.0.13", 9000, 0, data, data)
+	}
+	ping := func(src string, n, replies int) {
+		for i := range n {
+			f := b.flow(engine.ProtoICMP, src, 0, host("10.20", i), 0, 50*time.Second+time.Duration(i)*125*time.Millisecond, 1, 0)
+			if i < replies {
+				b.in.totals[f][1].Packets = 1
+				b.seen(f, engine.SeenEchoRequest, engine.SeenEchoReply)
+			} else {
+				b.seen(f, engine.SeenEchoRequest, 0)
+			}
+		}
+	}
+	ping("10.99.2.3", 64, 20)
+	ping("10.99.2.4", 20, 0)
+	in := b.done()
+	fs := detectAll(t, in)
+	check(t, in, fs, "scan.odd-flags", map[string]bool{"10.99.4.1": true, "10.99.4.2": false})
+	check(t, in, fs, "scan.ping", map[string]bool{"10.99.2.3": true, "10.99.2.4": false})
+	if f := ofKind(in, fs, "scan.ping", "10.99.2.3"); len(f) == 1 {
+		if v, _ := numOf(f[0], nHosts); v != 64 {
+			t.Errorf("ping sweep hosts %d, want 64", v)
+		}
+	}
+	if f := ofKind(in, fs, "scan.odd-flags", "10.99.4.1"); len(f) == 1 {
+		if v, _ := numOf(f[0], nReason); v != engine.SeenNull|engine.SeenFINNoACK|engine.SeenXmas {
+			t.Errorf("odd-flags reason %#x", v)
+		}
+	}
+}
+
+func TestRouterAdverts(t *testing.T) {
+	for _, c := range []struct {
+		srcs []string
+		want bool
+	}{{[]string{"fe80::1", "fe80::bad"}, true}, {[]string{"fe80::1"}, false}} {
+		b := newBuilder()
+		background(b, 500*time.Second)
+		for i, s := range c.srcs {
+			f := b.flow(engine.ProtoICMP, s, 0, "ff02::1", 0, time.Duration(i)*time.Second, 3, 0)
+			b.seen(f, engine.SeenRouterAdvert, 0)
+		}
+		in := b.done()
+		if got := len(ofKind(in, detectAll(t, in), "icmp-msg.router-adv", c.srcs[0])) > 0; got != c.want {
+			t.Errorf("%v advertising: found %v, want %v", c.srcs, got, c.want)
+		}
+	}
+}
+
+func TestTTLAndHealth(t *testing.T) {
+	b := newBuilder()
+	background(b, 500*time.Second)
+	flow := func(src string) engine.FlowID {
+		f := b.tcp(src, 50000, "10.0.1.200", 445, 10*time.Second, syn|data, synack|data)
+		b.in.totals[f] = [2]engine.Bucket{{Packets: 2000}, {Packets: 2000}}
+		return f
+	}
+	injected := flow("10.0.0.38")
+	b.in.facts[injected].Dir[1] = engine.DirFacts{Seen: synack | data | rst, TTLMin: 64, TTLMax: 120, RSTTTLMin: 120, RSTTTLMax: 120}
+	steady := flow("10.0.0.39")
+	b.in.facts[steady].Dir[1].TTLMin, b.in.facts[steady].Dir[1].TTLMax = 63, 64
+	silent := flow("10.0.0.40") // no packets back: its zero TTLs mean nothing
+	b.in.totals[silent][1] = engine.Bucket{}
+	b.in.facts[silent].Dir[0].TTLMin, b.in.facts[silent].Dir[0].TTLMax = 64, 64
+	b.in.facts[silent].Dir[1].TTLMax = 200
+
+	health := func(src string, h engine.Health) { b.in.facts[flow(src)].Health[0] = h }
+	health("10.0.1.18", engine.Health{Resent: 200}) // 10 %
+	health("10.0.1.19", engine.Health{Resent: 20})  // 1 %
+	health("10.0.1.20", engine.Health{ZeroWindow: 50})
+	health("10.0.1.21", engine.Health{ZeroWindow: 2})
+	health("10.0.1.22", engine.Health{DupACK: 100})
+	health("10.0.1.23", engine.Health{DupACK: 3})
+	in := b.done()
+	in.stats.IP = 100_000
+	fs := detectAll(t, in)
+	check(t, in, fs, "header.ttl", map[string]bool{"10.0.0.38": true, "10.0.0.39": false, "10.0.0.40": false})
+	check(t, in, fs, "health.resent", map[string]bool{"10.0.1.18": true, "10.0.1.19": false})
+	check(t, in, fs, "health.zero-window", map[string]bool{"10.0.1.20": true, "10.0.1.21": false})
+	check(t, in, fs, "health.dup-ack", map[string]bool{"10.0.1.22": true, "10.0.1.23": false})
+
+	in.stats.Repeats = 50_000 // every other packet captured twice: health is not shown
+	fs = detectAll(t, in)
+	check(t, in, fs, "health.resent", map[string]bool{"10.0.1.18": false})
+	if len(ofKind(in, fs, "context.repeats")) != 1 {
+		t.Error("no context.repeats with half the packets repeated")
+	}
+}
+
+func TestCaptureStats(t *testing.T) {
+	for _, c := range []struct {
+		name                string
+		backwards, repeats  int64
+		order, twice, trust bool
+	}{
+		{"5 % backwards", 5_000, 0, true, false, false},
+		{"0.1 % backwards", 100, 0, false, false, true},
+		{"every packet twice", 0, 50_000, false, true, false},
+		{"1 % repeats, real retransmissions", 0, 1_000, false, false, true},
+	} {
+		b := newBuilder()
+		background(b, 500*time.Second)
+		in := b.done()
+		var tcp int64
+		for i := range in.flows {
+			if in.flows[i].Proto == engine.ProtoTCP {
+				tcp += in.packets(engine.FlowID(i))
+			}
+		}
+		in.stats = engine.Stats{IP: 100_000, Backwards: c.backwards, Repeats: c.repeats * tcp / 100_000}
+		if c.repeats > 0 {
+			in.stats.IP = tcp
+		}
+		fs := detectAll(t, in)
+		if got := len(ofKind(in, fs, "context.out-of-order")) > 0; got != c.order {
+			t.Errorf("%s: out-of-order %v, want %v", c.name, got, c.order)
+		}
+		if got := len(ofKind(in, fs, "context.repeats")) > 0; got != c.twice {
+			t.Errorf("%s: repeats %v, want %v", c.name, got, c.twice)
+		}
+		if got := HealthReliable(in.stats); got != c.trust {
+			t.Errorf("%s: HealthReliable %v, want %v", c.name, got, c.trust)
+		}
+	}
+}
+
+func TestTableFullFromCap(t *testing.T) {
+	b := newBuilder()
+	background(b, 500*time.Second)
+	in := b.done()
+	in.stats.Frames, in.stats.Untracked, in.stats.Capped, in.stats.CappedAt = 10_000, 1_000, engine.CappedFlows, 300*time.Second
+	got := ofKind(in, detectAll(t, in), "context.table-full")
+	if len(got) != 1 || got[0].spans[0].Start != 300*time.Second {
+		t.Fatalf("table-full %+v, want one from 300 s", got)
+	}
+	if v, _ := numOf(got[0], nReason); v != engine.CappedFlows {
+		t.Errorf("tables full %d", v)
+	}
 }
