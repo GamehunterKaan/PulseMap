@@ -198,6 +198,12 @@ session the same afternoon.
 - **Python's `open()` reads and writes cp1252 here unless told `encoding='utf-8'`.** A script that
   added a row with an en dash wrote byte 0x96 into `docs/test-results.md`, invalid UTF-8, and a
   later script then failed to read `SPEC.md` at all. Pass `encoding='utf-8'` every time.
+- **Text passed to a script as a shell argument loses non-ASCII here**, and a failed step doesn't stop
+  the next. Ticking #45's boxes by passing its body to Python as an argument turned "–" into "�";
+  the next try failed to print, wrote an empty file, and `gh issue edit --body-file` then emptied the
+  issue (restored from its edit history, `userContentEdits` in the GraphQL API). Move text through
+  files read and written as UTF-8, and chain an edit with `&&` after a check that the file holds
+  what it should.
 - **Python's text mode writes CRLF on Windows**, and gofmt then fails every line of a Go file.
   When a script edits files, open them with `newline=''`.
 - **The shell is not elevated**, and Npcap on this machine lets ordinary users capture (spike S1):
