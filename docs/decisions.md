@@ -1871,7 +1871,9 @@ under `-race`. (3) The fuzz smoke runs every target at once, and only on arm64 (
 internal/update's targets run too); x64 and Linux pass `-NoFuzz`. (4) `-Part all`, the
 default, is still the whole gate in one command. *The price:* the picture tests no longer run
 under `-race`, and a fuzz target that fails only on x64 or Linux is found by the weekly fuzz
-rather than on the push. *Added (the product owner, the same day):* a push or pull request
+rather than on the push. *Measured:* 3d61faa's run took 3 m 18 s and 97d950a's 3 m 7 s, all jobs
+green, against 12 to 14 minutes before the split; the whole gate in one command takes 1 m 50 s
+here. *Added (the product owner, the same day):* a push or pull request
 that changes only `**/*.md`, `docs/**` or LICENSE starts no CI run (`paths-ignore`); no gate step
 or test reads them (only packaging, in release.yml, copies LICENSE and README.md).
 
