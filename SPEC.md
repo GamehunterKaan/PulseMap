@@ -987,28 +987,28 @@ zoom and scroll, so the window can be narrower than the capture; subnet folding 
   plus Copy; right-clicking an unselected item selects it first; Shift+F10 or the Menu key opens it
   from the keyboard; "Exclude from filter" appends `and not …` for the selection.
 
-### M3: Findings (D148, D149)
+### M3: Findings (D148, D149): done (D212)
 Anomaly detection as a triage aid: findings graded low, medium and high, each explained in numbers
 and one click from its packets; watch rules. Tracks A (engine), D (detection, `internal/detect`),
 C (the Findings window) and B (M4, in parallel).
-- [ ] The engine–detect contract agreed and recorded in §2.1 (A, D).
-- [ ] The index keeps per-flow fields, per-packet TCP flags, TCP-health counts and MACs; every
+- [x] The engine–detect contract agreed and recorded in §2.1 (A, D).
+- [x] The index keeps per-flow fields, per-packet TCP flags, TCP-health counts and MACs; every
   cached index is rebuilt once; the decoder's new fields are fuzzed (A).
-- [ ] Every detector of D148(2), each with a CI test on a generated capture holding a known
+- [x] Every detector of D148(2), each with a CI test on a generated capture holding a known
   positive and a known negative (A's generator, D's tests).
-- [ ] Detection runs when indexing ends, off the frame and cancellable; findings are cached under
+- [x] Detection runs when indexing ends, off the frame and cancellable; findings are cached under
   their own version and bounded against crafted captures (D).
-- [ ] The Findings pane with search, the strength menu, the kind checklist, sorting and both
+- [x] The Findings pane with search, the strength menu, the kind checklist, sorting and both
   toggles; selecting a finding selects its subject and moves the playhead; Graph rings, Timeline
   marks; both themes, keyboard, render references (C).
-- [ ] The `finding` filter keyword (A, D).
-- [ ] The detector settings pane, kept in `settings.json` (C).
-- [ ] Watch rules (C, D).
-- [ ] Spikes at the table caps: the detection pass, indexing with the new fields, the shared
+- [x] The `finding` filter keyword (A, D).
+- [x] The detector settings pane, kept in `settings.json` (C).
+- [x] Watch rules (C, D).
+- [x] Spikes at the table caps: the detection pass, indexing with the new fields, the shared
   record scan: time and memory within budget.
-- [ ] False alarms measured on the product owner's captures and on approved public sets, and the
+- [x] False alarms measured on the product owner's captures and on approved public sets, and the
   defaults tuned; results recorded.
-- [ ] Every acceptance box checked from `cmd/pulsemap` or by hand, not on a package's tests alone.
+- [x] Every acceptance box checked from `cmd/pulsemap` or by hand, not on a package's tests alone.
 
 ### M4: v1.0 release
 Logs and crash dialog, opt-in update check, MSI and winget, release workflow on a version tag,

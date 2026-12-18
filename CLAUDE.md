@@ -5,8 +5,8 @@ who talks to whom, when, how much, and what stands out. For network engineers, s
 and learners; a from-scratch remake of an earlier Python version. The Python version is preserved at the
 `python-final` tag (D50).
 
-**Status:** M0 done (D57); M1 done (D87); M2 done (D195); M3 is Findings (anomaly
-detection) and M4 the v1.0 release (D148, D149), 2026-12-17. Update this paragraph when the status
+**Status:** M0 done (D57); M1 done (D87); M2 done (D195); M3, Findings (anomaly
+detection), done (D212), 2026-12-18; M4 is the v1.0 release (D148, D149). Update this paragraph when the status
 changes.
 
 ## Read first
@@ -52,7 +52,7 @@ flow, pulse, timeline, playhead, window, pane, layout, selection, filter, index.
   the main session's.
 - **Decision log:** `docs/decisions.md`, entries `**D<n>. Title (who, date).**`. Numbers: D1–D27
   interview; D30–D39 M1 track A; D40–D49 M1 track B; D50–D89 main session; M2: D90–D99 track A,
-  D100–D109 track B, D110–D119 track C (D88); the main session D120–D129; track B also D130–D139; the main session D140–D149; M3: A D150–D159, B D160–D169, C D170–D179, D D180–D189 (D149); the main session continues from D212.
+  D100–D109 track B, D110–D119 track C (D88); the main session D120–D129; track B also D130–D139; the main session D140–D149; M3: A D150–D159, B D160–D169, C D170–D179, D D180–D189 (D149); the main session continues from D213.
 - **Spec:** `SPEC.md`.
 - **Lessons:** `docs/lessons.md`.
 - **Test plan and results:** `docs/test-plan.md`, `docs/test-results.md`.

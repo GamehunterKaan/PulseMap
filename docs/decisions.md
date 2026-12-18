@@ -1641,3 +1641,28 @@ D171 (the Flows health cells) and D172(3)–(9) (Detection settings' fields, scr
 warnings). M4's provisional entries (D160, D162, D163, D165, D167) wait for M4's close. *The
 price:* none beyond each entry's own.
 
+**D212. M3 is done (2026-12-18).** Every acceptance box in #25 holds. *What M3 covered:* the
+engine's per-flow facts, per-packet TCP flags, TCP-health counts, MAC and ARP tables, the findings
+cache and the `finding` filter keyword (#26, D150–D152, D196); detection in `internal/detect`, 46
+kinds in 12 families plus watch rules, each with a positive and a near miss on `pmgen` case
+captures held strictly by `TestCases` (21 families; #27, D180–D185, D192, D203, D208, D209); the
+Findings pane with search, strength, kinds, sorting and both toggles, Graph rings and Timeline
+marks, finding commands and menus (D191), Detection settings tabbed with Findings with thresholds
+and watch rules (D172, D207), the Flows health columns and sideways scroll (D171, D206), the
+update question and notice (D210), all from the keyboard in both themes (#28, D170, D198);
+uncached opens through a delete-on-close temp file (D152). *Where it was checked:* LOCAL and CI on
+every push (CI green on c640da0); `TestFindingsWalkthrough` and `TestFilterRefitsGraph` on Neris;
+PNGs of every new view in both themes reviewed by the main session (PulseMap-notes\m3-findings);
+the product owner's real-window minute on Neris (passes after #41, test-results 2026-12-18).
+*Spikes within budget:* M3-S1, M3-S3, E4 and the watch-rule run at the table caps (2ae24b6,
+c640da0: ten broad rules add 0.9 s at the flow cap, peak 952 MiB) and CTU-13 #42 (683 MiB peak,
+D152), all under D201's 1.3 GiB. *False alarms:* four public captures and the owner's LAN and VM
+captures (owner's LAN 161 → 115, VMs 1 → 0, Neris 213 → 204 keeping the bot; D184, D208, D209).
+*Reviews:* the provisional decisions (round M3-R1, D211: all confirmed; earlier D205, D207); the
+test-plan audit at close (every cited test on master and passing; four gaps run and logged:
+the Neris walkthrough, TestClearIndexCache ×100, watch rules at the caps, #31 made deterministic).
+*Caveats kept:* twice a commit reached master with its gate failing (1113185, 03bb51b), fixed
+within minutes; every track now pushes only through the unpiped gate chain. *Left out, with where
+it went:* the filter cheat sheet (#42), the Graph legend over nodes at middle sizes (#43), #6 and
+the M4 decisions (D160–D167) → M4.
+
