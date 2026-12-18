@@ -368,6 +368,15 @@ dir       = "src" | "dst"
   runs, then "0 packets match" in the warning colour if nothing does; the Timeline then says "No packets match <filter>"; a window holding none of the matches says "No
   matching packets in the window". A replaced or cleared filter's view is released, so its pass
   stops.
+- **Filter cheat sheet** (D213(3), #42): a "?" at the filter field's right end, F1 while the field
+  has the caret, and the "Filter cheat sheet" command open a popup under the field (under the
+  error message, if any), over the panes: "Filter language", an example of each keyword (`host`,
+  `src`/`dst`, `net`, `port`, `tcp port`, `portrange`, `tcp` `udp` `icmp`, `ip` `ip6`,
+  `finding`, `finding KIND`, `and`, `or`, `not`, parentheses) with what it matches, and "Addresses
+  only, no names. Repeat the keyword: port 80 or port 443." It opens with the caret in the field,
+  so a filter can be written while reading it. Escape closes it (the next Escape leaves the
+  field), as do F1, the "?" again, and the caret leaving the field; a press on it reaches nothing
+  below.
 - **Filter to selection** (D89(5)): the command writes the selection into the field and applies
   it, matching exactly its packets: endpoints as `host` terms, a subnet whose every endpoint is
   selected as one `net` term; a conversation as `host A and host B`; a flow as each end's address

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"image"
+	"image/color"
 	"strings"
 	"time"
 
@@ -40,6 +41,12 @@ type filterBar struct {
 	// Why "Filter to selection" couldn't write a filter, shown under the field for a while.
 	note      string
 	noteUntil time.Time // zero: from the next frame
+
+	// The cheat sheet (D213(3), #42): open under the field until Escape, F1, "?" or the caret leaves.
+	sheet     bool
+	sheetSeen bool     // the field has had the caret since the sheet opened
+	helpTag   struct{} // the "?" at the field's right end
+	sheetTag  struct{} // the sheet, so a press on it doesn't reach the panes below
 }
 
 const (
@@ -69,6 +76,10 @@ func (f *filterBar) pending(v *View) string {
 
 // focusField puts the caret in the field (Ctrl+F).
 func (f *filterBar) focusField() { f.focus = true }
+
+// showSheet opens the cheat sheet with the caret in the field, so a filter can be written while
+// reading it.
+func (f *filterBar) showSheet() { f.sheet, f.sheetSeen, f.focus = true, false, true }
 
 // setText replaces the field's text and parses it.
 func (f *filterBar) setText(s string) {
@@ -154,6 +165,7 @@ func (f *filterBar) Layout(gtx layout.Context, th *Theme, v *View) layout.Dimens
 			key.Filter{Focus: &f.editor, Name: key.NameUpArrow},
 			key.Filter{Focus: &f.editor, Name: key.NameDownArrow},
 			key.Filter{Focus: &f.editor, Name: key.NameEscape},
+			key.Filter{Focus: &f.editor, Name: key.NameF1},
 		)
 		if !ok {
 			break
@@ -178,7 +190,13 @@ func (f *filterBar) Layout(gtx layout.Context, th *Theme, v *View) layout.Dimens
 				f.setText(t)
 			}
 		case key.NameEscape:
-			gtx.Execute(key.FocusCmd{}) // leave the field: the panes have the keys again
+			if f.sheet {
+				f.sheet = false // the first Escape closes the cheat sheet, the next leaves the field
+			} else {
+				gtx.Execute(key.FocusCmd{}) // leave the field: the panes have the keys again
+			}
+		case key.NameF1:
+			f.sheet, f.sheetSeen = !f.sheet, true
 		}
 	}
 	for {
@@ -197,6 +215,30 @@ func (f *filterBar) Layout(gtx layout.Context, th *Theme, v *View) layout.Dimens
 	r := image.Rectangle{Max: image.Pt(w, h)}
 	fillRect(gtx.Ops, r, th.Background)
 	f.hasCaret = f.typing(gtx)
+	for {
+		ev, ok := gtx.Event(pointer.Filter{Target: &f.helpTag, Kinds: pointer.Press})
+		if !ok {
+			break
+		}
+		if e, ok := ev.(pointer.Event); ok && e.Buttons.Contain(pointer.ButtonPrimary) {
+			if f.sheet {
+				f.sheet = false
+			} else {
+				f.showSheet()
+			}
+		}
+	}
+	for { // a press on the sheet is its own, not the panes' below
+		if _, ok := gtx.Event(pointer.Filter{Target: &f.sheetTag, Kinds: pointer.Press}); !ok {
+			break
+		}
+	}
+	switch {
+	case f.sheet && f.hasCaret:
+		f.sheetSeen = true
+	case f.sheet && f.sheetSeen && !f.focus:
+		f.sheet = false // the caret has left the field
+	}
 	for {
 		ev, ok := gtx.Event(pointer.Filter{Target: &f.menuTag, Kinds: pointer.Press})
 		if !ok {
@@ -221,6 +263,22 @@ func (f *filterBar) Layout(gtx layout.Context, th *Theme, v *View) layout.Dimens
 	frame(gtx.Ops, r, bw, border)
 
 	pad := gtx.Dp(8)
+	// The "?" that opens the cheat sheet, at the field's right end.
+	q := gtx.Dp(22)
+	qr := image.Rect(w-q-bw, bw, w-bw, h-bw)
+	if f.sheet {
+		fillRect(gtx.Ops, qr, th.Selection)
+	}
+	ql := material.Label(th.M, unit.Sp(13), "?")
+	ql.Color = th.TextMuted
+	ql.Font.Weight = 700
+	qm := op.Record(gtx.Ops)
+	qd := ql.Layout(gtx)
+	qc := qm.Stop()
+	qo := op.Offset(qr.Min.Add(image.Pt((qr.Dx()-qd.Size.X)/2, (qr.Dy()-qd.Size.Y)/2))).Push(gtx.Ops)
+	qc.Add(gtx.Ops)
+	qo.Pop()
+	w -= q // what follows lays out left of the "?"
 	mark := 0
 	if f.err != nil {
 		// The "!" mark: the second cue besides the border's colour (D16).
@@ -264,6 +322,11 @@ func (f *filterBar) Layout(gtx layout.Context, th *Theme, v *View) layout.Dimens
 	event.Op(gtx.Ops, &f.menuTag)
 	pass.Pop()
 	area.Pop()
+	qa := clip.Rect(qr).Push(gtx.Ops) // over both, and not passed on: a press on "?" leaves the caret
+	pointer.CursorPointer.Add(gtx.Ops)
+	event.Op(gtx.Ops, &f.helpTag)
+	qa.Pop()
+	w += q
 
 	msg := ""
 	switch {
@@ -280,11 +343,18 @@ func (f *filterBar) Layout(gtx layout.Context, th *Theme, v *View) layout.Dimens
 			f.note = ""
 		}
 	}
+	y := h + gtx.Dp(6)
 	if msg != "" && !v.palette.open {
 		// The message, under the field and over the panes.
 		m := op.Record(gtx.Ops)
-		op.Offset(image.Pt(0, h+gtx.Dp(6))).Add(gtx.Ops)
-		message(gtx, th, w, msg)
+		op.Offset(image.Pt(0, y)).Add(gtx.Ops)
+		y += message(gtx, th, w, msg) + gtx.Dp(4)
+		op.Defer(gtx.Ops, m.Stop())
+	}
+	if f.sheet && !v.palette.open {
+		m := op.Record(gtx.Ops)
+		op.Offset(image.Pt(0, y)).Add(gtx.Ops)
+		f.drawSheet(gtx, th)
 		op.Defer(gtx.Ops, m.Stop())
 	}
 	return layout.Dimensions{Size: image.Pt(w, h)}
@@ -314,8 +384,8 @@ func textWidth(gtx layout.Context, th *Theme, s string) int {
 	return d.Size.X
 }
 
-// message draws a box at least w wide holding s in the warning colour.
-func message(gtx layout.Context, th *Theme, w int, s string) {
+// message draws a box at least w wide holding s in the warning colour; it returns its height.
+func message(gtx layout.Context, th *Theme, w int, s string) int {
 	rec := op.Record(gtx.Ops)
 	gtx.Constraints = layout.Constraints{Min: image.Pt(w, 0), Max: image.Pt(max(w, gtx.Dp(420)), gtx.Dp(200))}
 	d := layout.UniformInset(unit.Dp(8)).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
@@ -328,6 +398,80 @@ func message(gtx layout.Context, th *Theme, w int, s string) {
 	fillRect(gtx.Ops, r, th.Surface)
 	frame(gtx.Ops, r, gtx.Dp(1), th.Playhead)
 	call.Add(gtx.Ops)
+	return d.Size.Y
+}
+
+// cheatSheet is the filter language at a glance (D213(3), SPEC §5): an example of each keyword and
+// what it matches.
+var cheatSheet = [][2]string{
+	{"host 10.0.0.1", "packets to or from this address (IPv4 or IPv6)"},
+	{"src host 10.0.0.1", "from it; dst host: to it"},
+	{"net 10.0.0.0/8", "to or from an address in this network"},
+	{"port 443", "TCP or UDP port 443, either side"},
+	{"tcp port 80", "TCP only; udp port 53 likewise"},
+	{"portrange 6000-6010", "a port in this range"},
+	{"tcp   udp   icmp", "that protocol (icmp also ICMPv6)"},
+	{"ip   ip6", "IPv4 or IPv6 packets"},
+	{"finding", "the flows of any finding"},
+	{"finding scan.port", "of one kind, or a family: finding scan"},
+	{"and   &&", "both"},
+	{"or   ||", "either"},
+	{"not   !", "the opposite: not port 22"},
+	{"( )", "group: host 10.0.0.1 and (port 80 or port 443)"},
+}
+
+// drawSheet draws the cheat sheet at the origin, over the panes.
+func (f *filterBar) drawSheet(gtx layout.Context, th *Theme) {
+	pad, gap, rowH := gtx.Dp(12), gtx.Dp(16), gtx.Dp(22)
+	label := func(s string, sp float32, c color.NRGBA, bold bool) (op.CallOp, int) {
+		l := material.Label(th.M, unit.Sp(sp), s)
+		l.Color = c
+		l.MaxLines = 1
+		if bold {
+			l.Font.Weight = 600
+		}
+		m := op.Record(gtx.Ops)
+		lg := gtx
+		lg.Constraints = layout.Constraints{Max: image.Pt(1<<20, rowH)}
+		d := l.Layout(lg)
+		return m.Stop(), d.Size.X
+	}
+	type cell struct {
+		c op.CallOp
+		w int
+	}
+	var keys, says []cell
+	kw, sw := 0, 0
+	for _, row := range cheatSheet {
+		kc, k := label(row[0], 13, th.Text, true)
+		sc, s := label(row[1], 13, th.TextMuted, false)
+		keys, says = append(keys, cell{kc, k}), append(says, cell{sc, s})
+		kw, sw = max(kw, k), max(sw, s)
+	}
+	title, tw := label("Filter language", 13, th.Text, true)
+	foot, fw := label("Addresses only, no names. Repeat the keyword: port 80 or port 443.", 12, th.TextMuted, false)
+	w := max(pad+kw+gap+sw+pad, pad+tw+pad, pad+fw+pad)
+	h := pad + rowH*(len(cheatSheet)+2) + gtx.Dp(6) + pad
+	r := image.Rectangle{Max: image.Pt(w, h)}
+	fillRect(gtx.Ops, r, th.Surface)
+	frame(gtx.Ops, r, gtx.Dp(1), th.Divider)
+	at := func(c op.CallOp, x, y int) {
+		o := op.Offset(image.Pt(x, y)).Push(gtx.Ops)
+		c.Add(gtx.Ops)
+		o.Pop()
+	}
+	y := pad
+	at(title, pad, y)
+	y += rowH + gtx.Dp(6)
+	for i := range keys {
+		at(keys[i].c, pad, y)
+		at(says[i].c, pad+kw+gap, y)
+		y += rowH
+	}
+	at(foot, pad, y)
+	a := clip.Rect(r).Push(gtx.Ops)
+	event.Op(gtx.Ops, &f.sheetTag)
+	a.Pop()
 }
 
 // filterToSelection writes the selection as the filter and applies it (D89(5)), or says under the

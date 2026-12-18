@@ -49,6 +49,7 @@ func (v *View) buildCommands() []command {
 		{title: "Cancel indexing", run: v.cancelIndexing, ok: v.indexing},
 		{title: "Cancel opening", run: v.cancelOpening, ok: func() bool { return v.opening != "" }},
 		{title: "Filter…", keys: []key.Filter{{Name: "F", Required: ctrl}}, run: v.filterBar.focusField, ok: hasCapture},
+		{title: "Filter cheat sheet", run: v.filterBar.showSheet},
 		{title: "Clear filter", run: v.clearFilter, ok: func() bool { return v.filter != nil }},
 		{title: "Filter to selection", run: v.filterToSelection, ok: func() bool { return v.capture != nil && v.sel.count() > 0 }, onSelection: true},
 		{title: "Exclude from filter", run: v.excludeFromFilter, ok: func() bool { return v.capture != nil && v.sel.count() > 0 }, onSelection: true},
