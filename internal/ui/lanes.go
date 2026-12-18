@@ -207,16 +207,21 @@ func (p *Lanes) layout(gtx layout.Context, th *Theme) {
 		return
 	}
 
-	// Labels first: the plot takes the width they leave.
-	if p.data != nil && p.labelOf != p.data {
-		p.labelW, p.labelOf = 0, p.data
-		for _, l := range p.data.lanes {
-			p.labelW = max(p.labelW, measure(gtx, th, p.name(l.Conv)).X)
+	// Labels first: the plot takes the width they leave. Placed again below once lanes counted in
+	// this frame land, so their first frame has their names (#48).
+	var x0, x1, n int
+	place := func() {
+		if p.data != nil && p.labelOf != p.data {
+			p.labelW, p.labelOf = 0, p.data
+			for _, l := range p.data.lanes {
+				p.labelW = max(p.labelW, measure(gtx, th, p.name(l.Conv)).X)
+			}
 		}
+		p.names = min(p.labelW, most)
+		x0, x1 = pad+p.names+gtx.Dp(12), size.X-pad-gtx.Dp(6)
+		n = max((x1-x0)/gtx.Dp(laneBucketDp), 1)
 	}
-	p.names = min(p.labelW, most)
-	x0, x1 := pad+p.names+gtx.Dp(12), size.X-pad-gtx.Dp(6)
-	n := max((x1-x0)/gtx.Dp(laneBucketDp), 1)
+	place()
 	if n != p.wantN {
 		p.wantN, p.wantAt = n, gtx.Now
 	}
@@ -230,6 +235,12 @@ func (p *Lanes) layout(gtx layout.Context, th *Theme) {
 		p.receive()
 	} else if p.job == nil && p.data != nil && p.data.n != n {
 		gtx.Execute(op.InvalidateCmd{At: p.wantAt.Add(lanesSettle)}) // the width is still moving: stretch the old lanes
+	}
+	if p.labelOf != p.data {
+		place()
+		if p.data != nil && p.data.n != n {
+			gtx.Execute(op.InvalidateCmd{}) // counted for a plot before the names: count again for this one
+		}
 	}
 	d := p.data
 	if d != nil && (d.window != tot.window || d.filter != tot.filter) && p.job != nil {

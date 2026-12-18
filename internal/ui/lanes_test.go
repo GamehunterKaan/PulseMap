@@ -81,6 +81,22 @@ func checkLanes(t *testing.T, h *harness, p *Lanes) {
 }
 
 // Lanes shows the busiest conversations, A→B above and B→A below, over the window (D126(4)).
+// TestLanesNamesFirstFrame: the first frame that draws the lanes draws their names too. A paused
+// window draws no second frame until an event, so names measured a frame late stay missing
+// (#48).
+func TestLanesNamesFirstFrame(t *testing.T) {
+	h := newHarness(t, DarkPalette, "../../testdata/small.pcap", image.Pt(1000, 640), 0.5)
+	h.v.dock.Show(PaneLanes)
+	p := h.v.panes[PaneLanes].(*Lanes)
+	h.frame()
+	if p.data == nil || p.small {
+		t.Fatal("no lanes drawn")
+	}
+	if p.names == 0 || p.plot.Min.X <= p.names {
+		t.Fatalf("names column %d px, plot from %d", p.names, p.plot.Min.X)
+	}
+}
+
 func TestLanesCounts(t *testing.T) {
 	h, p := openLanes(t, DarkPalette, image.Pt(1000, 900))
 	checkLanes(t, h, p)
