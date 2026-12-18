@@ -183,6 +183,9 @@ session the same afternoon.
 - **`@(@('a', 'b'))` is `@('a', 'b')`, not an array holding one pair**: PowerShell flattens it, so
   a loop over "pairs" got single strings and `wix build -o $b[1]` got "." (track B's MSI). Write
   `@(, @('a', 'b'))` for a one-element array of arrays, and `+= , @(...)` to add a pair.
+- **`[string]` of a function's empty output is `$null`, not `''`**: a function that outputs nothing
+  gives `$got` AutomationNull, `[string]$got` stays `$null`, and `$null -ne ''` is true, so
+  test-msi failed with "handler is '', want ''" (track B, D250). Compare `"$got"` instead.
 
 ### Windows Installer (the MSI)
 

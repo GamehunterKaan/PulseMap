@@ -136,7 +136,8 @@ function Test-OpenWith {
 function Test-Handlers([string]$When, [hashtable]$Want) {
     foreach ($ext in $exts) {
         $got = Get-RegValue "Software\Classes\$ext"
-        if ([string]$got -ne [string]$Want[$ext]) { throw "test-msi: $When, $ext's handler is '$got', want '$($Want[$ext])'" }
+        # "$x": a missing key gives no output, which [string] leaves $null.
+        if ("$got" -ne "$($Want[$ext])") { throw "test-msi: $When, $ext's handler is '$got', want '$($Want[$ext])'" }
     }
 }
 # No handler: no default value, and the key itself gone where it holds nothing else.
