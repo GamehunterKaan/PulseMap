@@ -99,6 +99,76 @@ function Test-Installed([string]$Version) {
     if ($p.ExitCode -ne 2) { throw "test-msi: pulsemap.exe --nope exited $($p.ExitCode), want 2" }
 }
 
+# Open with PulseMap (D219): HKLM's keys as the MSI writes them, read in the 64-bit view.
+$hklm = [Microsoft.Win32.RegistryKey]::OpenBaseKey('LocalMachine', 'Registry64')
+$exts = '.pcap', '.pcapng'
+$standIn = 'PulseMapTest.StandIn'
+function Get-RegValue([string]$Key, [string]$Name = '') {
+    $k = $hklm.OpenSubKey($Key)
+    if ($k) { try { $k.GetValue($Name) } finally { $k.Dispose() } }
+}
+function Test-RegValueNames([string]$Key, [string]$Name) {
+    $k = $hklm.OpenSubKey($Key)
+    if ($k) { try { $k.GetValueNames() -contains $Name } finally { $k.Dispose() } } else { $false }
+}
+
+function Test-OpenWith {
+    $cmd = "`"$exe`" `"%1`""
+    $want = @{
+        'Software\Classes\PulseMap.Capture\shell\open\command'           = $cmd
+        'Software\Classes\PulseMap.Capture\DefaultIcon'                  = "`"$exe`",0"
+        'Software\Classes\Applications\pulsemap.exe\shell\open\command'  = $cmd
+    }
+    foreach ($key in $want.Keys) {
+        if ((Get-RegValue $key) -ne $want[$key]) { throw "test-msi: HKLM\$key is '$(Get-RegValue $key)', want '$($want[$key])'" }
+    }
+    foreach ($ext in $exts) {
+        if (-not (Test-RegValueNames "Software\Classes\$ext\OpenWithProgids" 'PulseMap.Capture')) { throw "test-msi: $ext's OpenWithProgids lacks PulseMap.Capture" }
+        if (-not (Test-RegValueNames 'Software\Classes\Applications\pulsemap.exe\SupportedTypes' $ext)) { throw "test-msi: SupportedTypes lacks $ext" }
+        if ((Get-RegValue 'Software\PulseMap\Capabilities\FileAssociations' $ext) -ne 'PulseMap.Capture') { throw "test-msi: Capabilities\FileAssociations\$ext isn't PulseMap.Capture" }
+    }
+    if ((Get-RegValue 'Software\RegisteredApplications' 'PulseMap') -ne 'Software\PulseMap\Capabilities') { throw 'test-msi: RegisteredApplications\PulseMap is missing or wrong' }
+    Test-StandIn
+}
+
+# The extensions' own handler is never written: the stand-in set before installing stays.
+function Test-StandIn {
+    foreach ($ext in $exts) {
+        if ((Get-RegValue "Software\Classes\$ext") -ne $standIn) { throw "test-msi: $ext's handler is '$(Get-RegValue "Software\Classes\$ext")', not the stand-in $standIn" }
+    }
+}
+
+function Test-OpenWithGone {
+    foreach ($key in 'Software\Classes\PulseMap.Capture', 'Software\Classes\Applications\pulsemap.exe', 'Software\PulseMap\Capabilities') {
+        if ($k = $hklm.OpenSubKey($key)) { $k.Dispose(); throw "test-msi: HKLM\$key is still there after uninstall" }
+    }
+    foreach ($ext in $exts) {
+        if (Test-RegValueNames "Software\Classes\$ext\OpenWithProgids" 'PulseMap.Capture') { throw "test-msi: $ext's OpenWithProgids still names PulseMap.Capture" }
+    }
+    if (Test-RegValueNames 'Software\RegisteredApplications' 'PulseMap') { throw 'test-msi: RegisteredApplications\PulseMap is still there' }
+    Test-StandIn
+}
+
+# A capture in a folder with spaces opens through the ProgID's command, run as the shell runs it:
+# its window then names the capture.
+function Test-OpenCapture {
+    $folder = Join-Path ([IO.Path]::GetTempPath()) 'Pulse Map test'
+    New-Item -ItemType Directory -Force $folder | Out-Null
+    $capture = Join-Path $folder 'a capture.pcap'
+    Copy-Item (Join-Path $PSScriptRoot '..\testdata\small.pcap') $capture
+    $cmd = Get-RegValue 'Software\Classes\PulseMap.Capture\shell\open\command'
+    if ($cmd -notmatch '^"([^"]+)" (.+)$') { throw "test-msi: can't read the command '$cmd'" }
+    $p = Start-Process $Matches[1] -ArgumentList $Matches[2].Replace('%1', $capture) -PassThru
+    $title = "a capture.pcap $([char]0x2014) PulseMap"
+    for ($t = 0; $t -lt 30 -and $p.MainWindowTitle -ne $title; $t++) {
+        if ($p.HasExited) { throw "test-msi: opening '$capture' exited $($p.ExitCode)" }
+        Start-Sleep -Milliseconds 500
+        $p.Refresh()
+    }
+    if ($p.MainWindowTitle -ne $title) { throw "test-msi: opening '$capture' shows '$($p.MainWindowTitle)', not '$title'" }
+    Write-Host "test-msi: '$capture' opens through the ProgID's command"
+}
+
 # D18: what the app writes in the profile survives every step.
 $markers = @((Join-Path $env:APPDATA 'PulseMap\test-msi-marker.txt'), (Join-Path $env:LOCALAPPDATA 'PulseMap\logs\test-msi-marker.txt'))
 foreach ($m in $markers) { New-Item -ItemType Directory -Force (Split-Path $m) | Out-Null; Set-Content $m 'kept (D18)' }
@@ -108,10 +178,20 @@ if (Get-Entries) { throw 'test-msi: PulseMap is already installed here' }
 $os = Get-CimInstance Win32_OperatingSystem
 Write-Host "test-msi: on $($os.Caption) $($os.Version), $env:PROCESSOR_ARCHITECTURE"
 
+# A stand-in handler for both extensions, as Wireshark's would be; put back as it was at the end.
+$saved = @{}
+foreach ($ext in $exts) {
+    $k = $hklm.CreateSubKey("Software\Classes\$ext")
+    $saved[$ext] = @{ Existed = $k.GetValueNames() -contains ''; Value = $k.GetValue('') }
+    $k.SetValue('', $standIn)
+    $k.Dispose()
+}
+
 try {
     $null = Invoke-Msiexec i $Msi
     Test-Installed $v
-    Write-Host "test-msi: $v installed, on PATH, in Add/Remove Programs, the exe runs"
+    Test-OpenWith
+    Write-Host "test-msi: $v installed, on PATH, in Add/Remove Programs, under Open with, the exe runs"
 
     # With PulseMap open, the upgrade completes without a reboot and leaves the open copy running:
     # Restart Manager finds nothing to close, as the old product's exe is moved aside (deleted at
@@ -135,6 +215,8 @@ try {
         throw "test-msi: before the upgrade PulseMap ran $oldVersion, after it $newVersion"
     }
     Write-Host "test-msi: the open copy runs on as $oldVersion; started again it is $newVersion"
+    Test-OpenWith
+    Test-OpenCapture
     Write-Host "test-msi: upgraded to $vNext, one entry"
 
     $null = Invoke-Msiexec i $Msi -MustFail
@@ -148,8 +230,14 @@ try {
     Write-Outcome 'uninstall' $code
     if ($code -ne 0) { throw "test-msi: the uninstall with PulseMap open exited $code, wanting a reboot" }
     if ($pending = Get-PendingRenames) { throw "test-msi: the uninstall left renames for the next restart: $pending" }
+    Test-OpenWithGone
 } finally {
     Get-App | Stop-Process -Force -ErrorAction SilentlyContinue
+    foreach ($ext in $exts) {
+        $k = $hklm.CreateSubKey("Software\Classes\$ext")
+        if ($saved[$ext].Existed) { $k.SetValue('', $saved[$ext].Value) } else { $k.DeleteValue('', $false) }
+        $k.Dispose()
+    }
 }
 if (Test-Path $dir) { throw "test-msi: $dir is still there after uninstall: $(Get-ChildItem $dir -Name)" }
 if (Get-ChildItem (Join-Path $env:ProgramData 'Microsoft\Windows\Start Menu\Programs') -Filter 'PulseMap*' -ErrorAction SilentlyContinue) { throw 'test-msi: a PulseMap shortcut is still in the Start menu' }

@@ -28,6 +28,34 @@
         <Component Id="Licence">
           <File Source="$(Root)\LICENSE" Name="LICENSE.txt" KeyPath="yes" />
         </Component>
+        <!-- Open with PulseMap for .pcap and .pcapng (D219): a ProgID, the extensions' OpenWithProgids,
+             the application's SupportedTypes, Capabilities and RegisteredApplications "PulseMap"
+             (the name the "Make PulseMap the default" command opens). Never the extensions' own
+             default value: whatever opens captures now keeps doing so; only the user picks a default. -->
+        <Component Id="OpenWith">
+          <RegistryKey Root="HKLM" Key="Software\Classes\PulseMap.Capture" ForceDeleteOnUninstall="yes">
+            <RegistryValue Type="string" Value="Packet capture" />
+            <RegistryValue Key="DefaultIcon" Type="string" Value="&quot;[#PulseMapExe]&quot;,0" />
+            <RegistryValue Key="shell\open\command" Type="string" Value="&quot;[#PulseMapExe]&quot; &quot;%1&quot;" />
+          </RegistryKey>
+          <RegistryValue Root="HKLM" Key="Software\Classes\.pcap\OpenWithProgids" Name="PulseMap.Capture" Type="string" Value="" />
+          <RegistryValue Root="HKLM" Key="Software\Classes\.pcapng\OpenWithProgids" Name="PulseMap.Capture" Type="string" Value="" />
+          <RegistryKey Root="HKLM" Key="Software\Classes\Applications\pulsemap.exe" ForceDeleteOnUninstall="yes">
+            <RegistryValue Name="FriendlyAppName" Type="string" Value="PulseMap" />
+            <RegistryValue Key="SupportedTypes" Name=".pcap" Type="string" Value="" />
+            <RegistryValue Key="SupportedTypes" Name=".pcapng" Type="string" Value="" />
+            <RegistryValue Key="shell\open\command" Type="string" Value="&quot;[#PulseMapExe]&quot; &quot;%1&quot;" />
+          </RegistryKey>
+          <RegistryKey Root="HKLM" Key="Software\PulseMap\Capabilities" ForceDeleteOnUninstall="yes">
+            <RegistryValue Name="ApplicationName" Type="string" Value="PulseMap" />
+            <RegistryValue Name="ApplicationDescription" Type="string" Value="See how traffic moves in a packet capture" />
+            <RegistryValue Name="ApplicationIcon" Type="string" Value="&quot;[#PulseMapExe]&quot;,0" />
+            <RegistryValue Key="FileAssociations" Name=".pcap" Type="string" Value="PulseMap.Capture" />
+            <RegistryValue Key="FileAssociations" Name=".pcapng" Type="string" Value="PulseMap.Capture" />
+          </RegistryKey>
+          <RegistryValue Root="HKLM" Key="Software\RegisteredApplications" Name="PulseMap" Type="string"
+                         Value="Software\PulseMap\Capabilities" KeyPath="yes" />
+        </Component>
       </Directory>
     </StandardDirectory>
 
