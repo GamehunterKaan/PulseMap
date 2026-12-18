@@ -30,8 +30,8 @@
         </Component>
         <!-- Open with PulseMap for .pcap and .pcapng (D219): a ProgID, the extensions' OpenWithProgids,
              the application's SupportedTypes, Capabilities and RegisteredApplications "PulseMap"
-             (the name the "Make PulseMap the default" command opens). Never the extensions' own
-             default value: whatever opens captures now keeps doing so; only the user picks a default. -->
+             (the name the "Make PulseMap the default" command opens). The extensions' own handler
+             is the custom actions' below (D250). -->
         <Component Id="OpenWith">
           <RegistryKey Root="HKLM" Key="Software\Classes\PulseMap.Capture" ForceDeleteOnUninstall="yes">
             <RegistryValue Type="string" Value="Packet capture" />
@@ -58,6 +58,47 @@
         </Component>
       </Directory>
     </StandardDirectory>
+
+    <!-- The extensions' own handler (D250): taken only where neither HKLM's nor HKCU's classes give
+         one (or it is already ours, as on an upgrade), and on uninstall released only while it is
+         still ours, so a handler another program set later stays. Custom actions running System32's
+         reg.exe, not Registry rows, because Windows Installer removes the values it installed
+         whatever they hold by then. AppSearch reads the handlers again on uninstall. Secure, so a
+         UAC install passes what the unelevated client found to the elevated server. -->
+    <Property Id="PCAP_HKLM" Secure="yes"><RegistrySearch Root="HKLM" Key="Software\Classes\.pcap" Type="raw" Bitness="always64" /></Property>
+    <Property Id="PCAP_HKCU" Secure="yes"><RegistrySearch Root="HKCU" Key="Software\Classes\.pcap" Type="raw" /></Property>
+    <Property Id="PCAPNG_HKLM" Secure="yes"><RegistrySearch Root="HKLM" Key="Software\Classes\.pcapng" Type="raw" Bitness="always64" /></Property>
+    <Property Id="PCAPNG_HKCU" Secure="yes"><RegistrySearch Root="HKCU" Key="Software\Classes\.pcapng" Type="raw" /></Property>
+    <CustomAction Id="TakePcap" Directory="System64Folder" Execute="deferred" Impersonate="no" Return="check"
+                  ExeCommand="&quot;[System64Folder]reg.exe&quot; add HKLM\Software\Classes\.pcap /ve /t REG_SZ /d PulseMap.Capture /f /reg:64" />
+    <CustomAction Id="TakePcapRollback" Directory="System64Folder" Execute="rollback" Impersonate="no" Return="ignore"
+                  ExeCommand="&quot;[System64Folder]reg.exe&quot; delete HKLM\Software\Classes\.pcap /ve /f /reg:64" />
+    <CustomAction Id="ReleasePcap" Directory="System64Folder" Execute="deferred" Impersonate="no" Return="ignore"
+                  ExeCommand="&quot;[System64Folder]reg.exe&quot; delete HKLM\Software\Classes\.pcap /ve /f /reg:64" />
+    <CustomAction Id="ReleasePcapRollback" Directory="System64Folder" Execute="rollback" Impersonate="no" Return="ignore"
+                  ExeCommand="&quot;[System64Folder]reg.exe&quot; add HKLM\Software\Classes\.pcap /ve /t REG_SZ /d PulseMap.Capture /f /reg:64" />
+    <CustomAction Id="TakePcapng" Directory="System64Folder" Execute="deferred" Impersonate="no" Return="check"
+                  ExeCommand="&quot;[System64Folder]reg.exe&quot; add HKLM\Software\Classes\.pcapng /ve /t REG_SZ /d PulseMap.Capture /f /reg:64" />
+    <CustomAction Id="TakePcapngRollback" Directory="System64Folder" Execute="rollback" Impersonate="no" Return="ignore"
+                  ExeCommand="&quot;[System64Folder]reg.exe&quot; delete HKLM\Software\Classes\.pcapng /ve /f /reg:64" />
+    <CustomAction Id="ReleasePcapng" Directory="System64Folder" Execute="deferred" Impersonate="no" Return="ignore"
+                  ExeCommand="&quot;[System64Folder]reg.exe&quot; delete HKLM\Software\Classes\.pcapng /ve /f /reg:64" />
+    <CustomAction Id="ReleasePcapngRollback" Directory="System64Folder" Execute="rollback" Impersonate="no" Return="ignore"
+                  ExeCommand="&quot;[System64Folder]reg.exe&quot; add HKLM\Software\Classes\.pcapng /ve /t REG_SZ /d PulseMap.Capture /f /reg:64" />
+    <InstallExecuteSequence>
+      <Custom Action="TakePcapRollback" Before="TakePcap"
+              Condition="NOT REMOVE~=&quot;ALL&quot; AND (NOT PCAP_HKLM OR PCAP_HKLM=&quot;PulseMap.Capture&quot;) AND NOT PCAP_HKCU" />
+      <Custom Action="TakePcap" Before="InstallFinalize"
+              Condition="NOT REMOVE~=&quot;ALL&quot; AND (NOT PCAP_HKLM OR PCAP_HKLM=&quot;PulseMap.Capture&quot;) AND NOT PCAP_HKCU" />
+      <Custom Action="ReleasePcapRollback" Before="ReleasePcap" Condition="REMOVE~=&quot;ALL&quot; AND PCAP_HKLM=&quot;PulseMap.Capture&quot;" />
+      <Custom Action="ReleasePcap" Before="RemoveRegistryValues" Condition="REMOVE~=&quot;ALL&quot; AND PCAP_HKLM=&quot;PulseMap.Capture&quot;" />
+      <Custom Action="TakePcapngRollback" Before="TakePcapng"
+              Condition="NOT REMOVE~=&quot;ALL&quot; AND (NOT PCAPNG_HKLM OR PCAPNG_HKLM=&quot;PulseMap.Capture&quot;) AND NOT PCAPNG_HKCU" />
+      <Custom Action="TakePcapng" Before="InstallFinalize"
+              Condition="NOT REMOVE~=&quot;ALL&quot; AND (NOT PCAPNG_HKLM OR PCAPNG_HKLM=&quot;PulseMap.Capture&quot;) AND NOT PCAPNG_HKCU" />
+      <Custom Action="ReleasePcapngRollback" Before="ReleasePcapng" Condition="REMOVE~=&quot;ALL&quot; AND PCAPNG_HKLM=&quot;PulseMap.Capture&quot;" />
+      <Custom Action="ReleasePcapng" Before="RemoveRegistryValues" Condition="REMOVE~=&quot;ALL&quot; AND PCAPNG_HKLM=&quot;PulseMap.Capture&quot;" />
+    </InstallExecuteSequence>
 
     <StandardDirectory Id="ProgramMenuFolder">
       <Component Id="StartMenu">

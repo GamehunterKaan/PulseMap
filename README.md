@@ -40,9 +40,9 @@ PulseMap runs on Windows 10 22H2 and Windows 11, x64 and arm64. Releases are on 
 - **MSI** (`PulseMap-<version>-windows-amd64.msi` for x64, `-arm64.msi` for arm64): installs for
   all users into Program Files\PulseMap, adds it to the system PATH so `pulsemap` works in a new
   terminal, puts PulseMap in the Start menu, and adds it to right-click → Open with for `.pcap`
-  and `.pcapng` files. It doesn't take those files from the program that opens them now: to make
-  PulseMap the default, use "Make PulseMap the default for captures", which opens Windows'
-  Default apps page. Installing a newer MSI upgrades the old one. It needs an administrator's
+  and `.pcapng` files. Where no program opens those files yet, PulseMap does; it doesn't take them
+  from one that does (such as Wireshark). To make PulseMap the default there, use "Make PulseMap
+  the default for captures", which opens Windows' Default apps page. Installing a newer MSI upgrades the old one. It needs an administrator's
   approval.
 - **Zip** (`PulseMap-<version>-windows-amd64.zip` or `-arm64.zip`): `pulsemap.exe`, to run from
   anywhere without installing or admin rights.
