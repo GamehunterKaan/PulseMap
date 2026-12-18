@@ -447,8 +447,8 @@ func noteOf(vs *valueSetting) string {
 	return note
 }
 
-// A warning is never shortened (a kind's help may be): a broken rule's error, a threshold's note
-// and the rules' two notes wrap onto as many lines as they need, at the default narrow place
+// A warning is never shortened (a kind's help may be): the intro (#48), a broken rule's error, a
+// threshold's note and the rules' two notes wrap onto as many lines as they need, at the default narrow place
 // and narrower.
 func TestSettingsWarningsWhole(t *testing.T) {
 	msg := (&ruleSetting{err: &engine.FilterError{Msg: "expression ends too early"}}).message
@@ -469,14 +469,20 @@ func TestSettingsWarningsWhole(t *testing.T) {
 			texts = texts[:0]
 			p.first = at
 			h.frame()
-			var warn []string
+			var warn, intro []string
 			for _, x := range texts {
+				if strings.Contains(settingsIntro, x.s) && len(x.s) > 3 { // a line of it, not a unit
+					intro = append(intro, x.s)
+				}
 				if x.s != x.whole && (strings.HasPrefix(x.whole, "!") || strings.Contains(x.whole, "is used") || slices.Contains(watchNotes, x.whole)) {
 					t.Errorf("%d px: a warning shortened: %q from %q", width, x.s, x.whole)
 				}
 				if strings.Contains(want, x.s) && x.s != "" {
 					warn = append(warn, x.s)
 				}
+			}
+			if at == 0 && strings.Join(intro, " ") != settingsIntro {
+				t.Errorf("%d px: the intro reads %q", width, strings.Join(intro, " "))
 			}
 			if at != 0 && strings.Join(warn, " ") != want {
 				t.Errorf("%d px: the rule's error reads %q, want %q", width, strings.Join(warn, " "), want)

@@ -313,8 +313,9 @@ func (s *Settings) layout(gtx layout.Context, th *Theme) {
 	if len(cfg.Off) > 0 || len(cfg.Thresholds) > 0 {
 		introTags = []event.Tag{&s.resetAll}
 	}
-	rows := []row{{gtx.Dp(settingsIntroH), func(gtx layout.Context) { s.intro(gtx, th) }, introTags}}
 	bw := gtx.Dp(tableBarW)
+	introH := gtx.Dp(settingsIntroH) + (len(s.lines(gtx, th, settingsIntro, size.X-bw-2*gtx.Dp(12)))-1)*gtx.Dp(settingsLineH)
+	rows := []row{{introH, func(gtx layout.Context) { s.intro(gtx, th) }, introTags}}
 	two := size.X-bw < gtx.Dp(settingsWideDp)
 	valueH := gtx.Dp(settingsValueH)
 	if two {
@@ -555,12 +556,16 @@ func (s *Settings) scrollEvents(gtx layout.Context, size image.Point, n, last in
 	}
 }
 
+// settingsIntro says how the settings apply: an instruction, so wrapped whole, never shortened (#48).
+const settingsIntro = "Detection runs again a second after your last change. Saved in settings.json."
+
 // intro says how the settings apply, and holds "Reset all to defaults".
 func (s *Settings) intro(gtx layout.Context, th *Theme) {
 	w, pad := gtx.Constraints.Max.X, gtx.Dp(12)
-	s.text(gtx, th, "Detection runs again a second after your last change. Saved in settings.json.", pad, pad, w-2*pad, 12, th.TextMuted, false)
+	n := len(s.lines(gtx, th, settingsIntro, w-2*pad))
+	s.wrapped(gtx, th, settingsIntro, pad, pad, w-2*pad, th.TextMuted)
 	cfg := s.v.prefs.settings.Findings.Config
-	s.button(gtx, th, &s.resetAll, "Reset all to defaults", pad, pad+gtx.Dp(28), len(cfg.Off) > 0 || len(cfg.Thresholds) > 0)
+	s.button(gtx, th, &s.resetAll, "Reset all to defaults", pad, pad+gtx.Dp(28)+(n-1)*gtx.Dp(settingsLineH), len(cfg.Off) > 0 || len(cfg.Thresholds) > 0)
 }
 
 // heading is a family's title, under a divider.
