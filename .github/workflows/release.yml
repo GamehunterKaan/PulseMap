@@ -32,6 +32,9 @@ jobs:
           $v = if ($env:GITHUB_REF_TYPE -eq 'tag') { $env:GITHUB_REF_NAME -replace '^v', '' } else { "0.0.0-dev.$($env:GITHUB_SHA.Substring(0, 7))" }
           $msi = if ($v -match '^\d+\.\d+\.\d+$') { $v } else { "0.0.$env:GITHUB_RUN_NUMBER" }
           ./scripts/package.ps1 -Version $v -Out dist -MsiVersion $msi -TestOut test
+      - name: The checksums verify with sha256sum
+        shell: bash
+        run: cd dist && sha256sum -c --strict SHA256SUMS.txt
       - name: Install, upgrade and uninstall the x64 MSI
         shell: pwsh
         run: ./scripts/test-msi.ps1 -Msi (Get-Item dist/*-windows-amd64.msi).FullName -Next test/amd64-next.msi

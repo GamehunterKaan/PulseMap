@@ -63,7 +63,9 @@ try {
 } finally {
     Remove-Item Env:GOOS, Env:GOARCH
 }
-Get-ChildItem $Out -Include *.zip, *.msi -File -Recurse | Sort-Object Name | ForEach-Object {
-    "$((Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower())  $($_.Name)"
-} | Set-Content -Encoding utf8NoBOM (Join-Path $Out 'SHA256SUMS.txt')
+# LF line endings, as sha256sum -c reads them; with CRLF every name would end in \r.
+$sums = Get-ChildItem $Out -Include *.zip, *.msi -File -Recurse | Sort-Object Name | ForEach-Object {
+    "$((Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower())  $($_.Name)`n"
+}
+[IO.File]::WriteAllText((Join-Path (Resolve-Path $Out) 'SHA256SUMS.txt'), -join $sums)
 Get-ChildItem $Out | ForEach-Object { Write-Host "package: $($_.Name) ($([math]::Round($_.Length / 1MB, 1)) MB)" }
