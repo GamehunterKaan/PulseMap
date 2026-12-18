@@ -381,16 +381,20 @@ func (p *Lanes) draw(gtx layout.Context, th *Theme, d *lanesData, k, pad int) {
 	rects(gtx.Ops, sel, warm)
 	// The bars: thousands of small rectangles, too many for a path every frame (S2), so drawn
 	// into an image when they change and shown as one; a playing frame only moves the playhead.
-	key := fmt.Sprint(d.n, p.top, k, pl.Size(), half, *p.scale, strengths, th.EdgeActive, warm)
+	key := fmt.Sprint(d.n, p.top, k, pl.Size(), half, *p.scale, strengths, th.EdgeActive, warm, th.Background, th.Tint, th.TintStrong)
 	if p.barsOf != d || p.barsKey != key {
 		p.barsOf, p.barsKey = d, key
 		img := image.NewRGBA(image.Rectangle{Max: pl.Size()})
+		// Opaque: each bar is its colour already blended over the lane under it, in linear light as
+		// Gio blends shapes, so no backend's blending of a see-through image can change it (#50).
 		cols := [3]color.NRGBA{notSelected: th.EdgeActive, carriesSelected: withAlpha(warm, 0xb0), selected: warm}
+		under := [3]color.NRGBA{notSelected: th.Background, carriesSelected: linearOver(th.Tint, th.Background),
+			selected: linearOver(th.TintStrong, th.Background)}
 		for i := range k {
 			li := p.top + i
 			l := d.lanes[li]
 			mid := i*lh + lh/2
-			c := color.RGBAModel.Convert(cols[strengths[i]]).(color.RGBA)
+			c := color.RGBAModel.Convert(linearOver(cols[strengths[i]], under[strengths[i]])).(color.RGBA)
 			for b := range d.n {
 				x := int(float64(b) * bw)
 				w := max(int(float64(b+1)*bw)-x-1, 1)

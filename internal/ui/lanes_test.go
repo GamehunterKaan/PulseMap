@@ -2,6 +2,7 @@ package ui
 
 import (
 	"image"
+	"image/color"
 	"testing"
 
 	"gioui.org/f32"
@@ -233,6 +234,39 @@ func TestRenderLanes(t *testing.T) {
 			h.frame()
 			h.frame()
 			checkRender(t, "lanes_selected", pal, h.screenshot())
+		})
+	}
+}
+
+// TestLanesBarsOpaque: a lane's bars are drawn in its colour blended over the lane in linear
+// light, as Gio blends the shapes around them, so they read the same under every GPU backend;
+// a see-through bars image had drawn #7b9fc8 here against #86acda (#50).
+func TestLanesBarsOpaque(t *testing.T) {
+	for _, pal := range []Palette{DarkPalette, LightPalette} {
+		t.Run(pal.Name, func(t *testing.T) {
+			h, p := openLanes(t, pal, image.Pt(1000, 640))
+			img := h.screenshot()
+			want := linearOver(pal.EdgeActive, pal.Background)
+			r := paneArea(t, h, PaneLanes)
+			y := r.Min.Y + p.plot.Min.Y + p.laneH/2 - 1 // the row just above lane 0's middle: its A→B bars
+			near := func(a, b color.Color) bool {
+				ar, ag, ab, _ := a.RGBA()
+				br, bg, bb, _ := b.RGBA()
+				d := func(x, y uint32) bool { return max(x, y)-min(x, y) <= 2<<8 }
+				return d(ar, br) && d(ag, bg) && d(ab, bb)
+			}
+			bars, other := 0, map[color.Color]int{}
+			for x := r.Min.X + p.plot.Min.X; x < r.Min.X+p.plot.Max.X; x++ {
+				switch c := img.At(x, y); {
+				case near(c, want):
+					bars++
+				case !near(c, pal.Background):
+					other[c]++
+				}
+			}
+			if bars < 10 || len(other) > 2 {
+				t.Errorf("lane 0: %d pixels of the bar colour %v; others: %v", bars, want, other)
+			}
 		})
 	}
 }

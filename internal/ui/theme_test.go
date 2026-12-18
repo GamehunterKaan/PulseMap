@@ -3,7 +3,6 @@ package ui
 import (
 	"image"
 	"image/color"
-	"math"
 	"testing"
 )
 
@@ -55,26 +54,4 @@ func TestWarmTextContrast(t *testing.T) {
 			}
 		}
 	}
-}
-
-// linearOver is c over the opaque bg as Gio draws it: blended in linear light.
-func linearOver(c, bg color.NRGBA) color.NRGBA {
-	toLin := func(v uint8) float64 {
-		x := float64(v) / 255
-		if x <= 0.04045 {
-			return x / 12.92
-		}
-		return math.Pow((x+0.055)/1.055, 2.4)
-	}
-	toSRGB := func(v float64) uint8 {
-		if v <= 0.0031308 {
-			v *= 12.92
-		} else {
-			v = 1.055*math.Pow(v, 1/2.4) - 0.055
-		}
-		return uint8(math.Round(min(max(v, 0), 1) * 255))
-	}
-	a := float64(c.A) / 255
-	mix := func(f, b uint8) uint8 { return toSRGB(a*toLin(f) + (1-a)*toLin(b)) }
-	return color.NRGBA{mix(c.R, bg.R), mix(c.G, bg.G), mix(c.B, bg.B), 0xff}
 }

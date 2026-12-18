@@ -194,6 +194,10 @@ session the same afternoon.
 - **Gio blends in linear light, so a light tint over a dark background reads stronger than its
   alpha.** The Timeline's #ffb547 at 0x22 over (11, 18, 32) gives (103, 73, 40), about three
   times what sRGB arithmetic predicts; it is one draw, not three. Pick tints by eye in both themes.
+- **An image with partial alpha is blended however the backend chooses; shapes are not.** Lanes'
+  bars, an RGBA image at alpha 220, drew #86acda when their reference was made (2026-12-16) and
+  #7b9fc8 on the same commit two days later: the linear blend shapes get, then an sRGB one. Draw
+  such images opaque, the colour already blended over what lies under it (`linearOver`) (#50).
 - **Log the GPU adapter and power state with every frame time.** Gio makes its D3D11 device with
   no adapter, so it renders on DXGI's adapter 0, the one driving the display: on this laptop the
   Intel UHD, not the RTX 5070, for headless tests and the real window alike. The same Graph frame
