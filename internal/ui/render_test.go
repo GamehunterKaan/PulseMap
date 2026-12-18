@@ -2,11 +2,13 @@ package ui
 
 import (
 	"flag"
+	"fmt"
 	"image"
 	"image/png"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 
@@ -309,5 +311,34 @@ func TestRenderDefaultLayout(t *testing.T) {
 			h.frame()
 			checkGraphRender(t, "default_layout", p, h.screenshot())
 		})
+	}
+}
+
+// TestStatusKeepsCounts: when the bar's status doesn't fit, the file name gives way, not the
+// counts (#48). On net-small at narrow windows, and on PULSEMAP_CHECK_CAPTURE (Neris at 1280 px
+// once ended "4241 endpoints · 4…").
+func TestStatusKeepsCounts(t *testing.T) {
+	cases := []struct {
+		capture string
+		widths  []int
+	}{{"../../testdata/net-small.pcapng", []int{1280, 1100, 1000}}}
+	if c := os.Getenv("PULSEMAP_CHECK_CAPTURE"); c != "" {
+		cases = append(cases, struct {
+			capture string
+			widths  []int
+		}{c, []int{1280}})
+	}
+	for _, c := range cases {
+		for _, w := range c.widths {
+			h := newHarness(t, DarkPalette, c.capture, image.Pt(w, 800), 0.5)
+			want := fmt.Sprintf(" %d conv", len(h.v.capture.Conversations()))
+			s := h.v.bar.shown
+			if !strings.Contains(s, want) {
+				t.Errorf("%s at %d px: the status reads %q, want it to hold %q", filepath.Base(c.capture), w, s, want)
+			}
+			if sw := labelWidth(h.gtx(), h.v.th, 13, s); sw > h.v.bar.room {
+				t.Errorf("%s at %d px: %q is %d px wide in %d: cut at its end", filepath.Base(c.capture), w, s, sw, h.v.bar.room)
+			}
+		}
 	}
 }

@@ -367,6 +367,9 @@ dir       = "src" | "dst"
   field, muted, with the plain border, caret or not (D135); while detection reruns, a filter in
   effect that uses `finding` says "updating…" there instead (D197(1)). ↑ and ↓ recall this
   session's applied filters; nothing is saved. Another capture opens unfiltered, the field empty.
+  The bar's status names the capture and counts its packets, endpoints and conversations; where it doesn't fit, it
+  gives way in words, never in numbers: the file name is shortened, then left out, then the counts take short units
+  ("490 pkts · 40 endpts · 169 convs") (#48).
   Every pane's counts go through the filtered view; the bar shows "Filtering n%" while its pass
   runs, then "0 packets match" in the warning colour if nothing does; the Timeline then says "No packets match <filter>"; a window holding none of the matches says "No
   matching packets in the window". A replaced or cleared filter's view is released, so its pass
@@ -463,7 +466,9 @@ dir       = "src" | "dst"
   "Every detector that is on ran over the whole capture". A list shows two lines a finding: a three-step strength meter in the findings' colour
   (coral red #ff6b6b dark, crimson #c8283c light), or an "i" for a context finding; the kind (a
   watch finding "Watch rule: <name>", named by the rules its list was made with, so an edit not
-  yet run renames nothing), its subject and its start; then the summary, cut with "…" where the pane is too narrow. Above it a
+  yet run renames nothing) and its subject; then the summary, cut with "…" where the pane is too narrow, and its start at
+  the line's right end. The subject is never cut while the kind can give way; the start is left out before the summary
+  falls under 60 dp (#48). Above it a
   search field (every word must match: a subnet such as 10.0.0.0/24 by the subject's addresses
   and a MAC finding's addresses, which may have no endpoint; any other word anywhere in the
   finding's words), a strength menu (any, medium and up, high), a

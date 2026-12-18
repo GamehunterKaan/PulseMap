@@ -3,8 +3,10 @@ package ui
 import (
 	"fmt"
 	"image"
+	"strings"
 
 	"gioui.org/layout"
+	"gioui.org/op"
 	"gioui.org/op/clip"
 	"gioui.org/unit"
 	"gioui.org/widget"
@@ -19,6 +21,10 @@ type bar struct {
 
 	countedAt                int64 // Stats().IP when the tables below were counted
 	endpoints, conversations int
+
+	counts, short string // the counts as the status writes them, and with short units
+	shown         string // the status as last drawn, fitted
+	room          int    // the width it was fitted into
 }
 
 const barDp = 40
@@ -118,7 +124,9 @@ func (b *bar) Layout(gtx layout.Context, th *Theme, v *View) int {
 			})
 		}),
 		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-			l := material.Label(th.M, unit.Sp(13), status)
+			b.room = gtx.Constraints.Max.X
+			b.shown = fitStatus(status, v.name, b.counts, b.short, gtx.Constraints.Max.X, func(s string) int { return labelWidth(gtx, th, 13, s) })
+			l := material.Label(th.M, unit.Sp(13), b.shown)
 			l.Color = th.role(role)
 			l.MaxLines = 1
 			return layout.W.Layout(gtx, l.Layout)
@@ -169,6 +177,34 @@ func (b *bar) Layout(gtx layout.Context, th *Theme, v *View) int {
 	return h
 }
 
+// fitStatus fits the status into w, giving way in words, never in numbers (#48): the file name at
+// its start is shortened, then left out; then the counts take short units.
+func fitStatus(status, name, counts, short string, w int, width func(string) int) string {
+	rest, ok := strings.CutPrefix(status, name+" · ")
+	if !ok || name == "" || width(status) <= w {
+		return status
+	}
+	if n := shorten(name, w-width(" · "+rest), width); n != "" {
+		return n + " · " + rest
+	}
+	if width(rest) <= w || counts == "" {
+		return rest
+	}
+	return strings.Replace(rest, counts, short, 1)
+}
+
+// labelWidth is how wide s is drawn as a one-line label at sp.
+func labelWidth(gtx layout.Context, th *Theme, sp unit.Sp, s string) int {
+	l := material.Label(th.M, sp, s)
+	l.MaxLines = 1
+	g := gtx
+	g.Constraints = layout.Constraints{Max: image.Pt(1<<20, 1<<20)}
+	m := op.Record(gtx.Ops)
+	d := l.Layout(g)
+	m.Stop()
+	return d.Size.X
+}
+
 // status is the bar's description of the capture, or the last error, with the index cache's
 // note after it.
 func (v *View) status() (string, colorRole) {
@@ -204,7 +240,9 @@ func (v *View) captureStatus() (string, colorRole) {
 	if s.IP != v.bar.countedAt || v.bar.endpoints == 0 { // the tables are copied: count them only when they grow
 		v.bar.countedAt, v.bar.endpoints, v.bar.conversations = s.IP, len(v.capture.Endpoints()), len(v.capture.Conversations())
 	}
-	out := fmt.Sprintf("%s · %d packets · %d endpoints · %d conversations", v.name, s.IP, v.bar.endpoints, v.bar.conversations)
+	v.bar.counts = fmt.Sprintf("%d packets · %d endpoints · %d conversations", s.IP, v.bar.endpoints, v.bar.conversations)
+	v.bar.short = fmt.Sprintf("%d pkts · %d endpts · %d convs", s.IP, v.bar.endpoints, v.bar.conversations)
+	out := v.name + " · " + v.bar.counts
 	if m := s.MalformedTotal(); m > 0 {
 		out += fmt.Sprintf(" · %d malformed", m)
 	}
