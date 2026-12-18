@@ -17,7 +17,7 @@ $step = 0
 function Invoke-Msiexec([string]$Action, [string]$Package, [switch]$MustFail) {
     $script:step++
     $script:log = Join-Path $Logs "$step-$Action-$(Split-Path -Leaf $Package).log"
-    $p = Start-Process msiexec.exe -ArgumentList "/$Action", "`"$Package`"", '/qn', '/norestart', '/l*v', "`"$log`"" -Wait -PassThru
+    $p = Start-Process msiexec.exe -ArgumentList "/$Action", "`"$Package`"", '/qn', '/norestart', '/l*v!', "`"$log`"" -Wait -PassThru
     $ok = $p.ExitCode -in 0, 3010
     if ($ok -eq [bool]$MustFail) { throw "test-msi: msiexec /$Action $(Split-Path -Leaf $Package) exited $($p.ExitCode) (log: $log)" }
     $p.ExitCode
@@ -101,8 +101,13 @@ try {
     Start-App
     $t0 = Get-Date
     $code = Invoke-Msiexec i $Next
+    # The old crash monitor ends on its own once its window has gone, a moment later.
+    for ($t = 0; $t -lt 20; $t++) {
+        $app = Get-App
+        if ($app -and -not ($app | Where-Object StartTime -lt $t0)) { break }
+        Start-Sleep -Milliseconds 500
+    }
     Write-Outcome "upgrade to $vNext" $code
-    $app = Get-App
     if ($code -ne 0 -or -not (Select-String -LiteralPath $log -Pattern 'Successfully shut down all applications' -SimpleMatch -Quiet) -or
         -not $app -or ($app | Where-Object StartTime -lt $t0)) {
         throw 'test-msi: the upgrade with PulseMap open did not close it, upgrade and start it again without a reboot'
