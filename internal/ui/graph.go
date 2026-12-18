@@ -138,8 +138,10 @@ type Graph struct {
 	inked     edgeGrid // which cells of the pane edges cross, for labels to keep off
 
 	// Still frames (#6): kept while the nodes are drawn where and as the last frame drew them.
-	vis        []bool // by node: visible this frame
-	unmoved    bool   // the nodes are drawn where and as last frame: see Layout
+	vis        []bool    // by node: visible this frame
+	unmoved    bool      // the nodes are drawn where and as last frame: see Layout
+	kept       bool      // unmoved, or every node moved alike (a pan): the layers below are drawn again
+	shift      f32.Point // how far every node moved since the layers were recorded
 	stillCut   *graphCut
 	stillDp    float32
 	stillSize  image.Point
@@ -1564,9 +1566,15 @@ func (g *Graph) Layout(gtx layout.Context, th *Theme, v *engine.View, win engine
 	for i := range int32(nn) {
 		g.vis[i] = g.visible(i)
 	}
-	g.unmoved = c == g.stillCut && dp == g.stillDp && size == g.stillSize && th.Palette == g.stillPal &&
-		edgePiece == g.stillPiece && slices.Equal(g.scr[:nn], g.stillScr) && slices.Equal(g.vis, g.stillVis)
-	if !g.unmoved {
+	// Panned: every node moved by the same amount, so the kept layers are drawn under that offset.
+	same := c == g.stillCut && dp == g.stillDp && size == g.stillSize && th.Palette == g.stillPal &&
+		edgePiece == g.stillPiece && slices.Equal(g.vis, g.stillVis)
+	g.unmoved = same && slices.Equal(g.scr[:nn], g.stillScr)
+	g.shift, g.kept = f32.Point{}, g.unmoved
+	if same && !g.unmoved {
+		g.shift, g.kept = g.panOf(nn)
+	}
+	if !g.kept {
 		g.nearest(nn)
 		for i := range int32(nn) {
 			if g.visible(i) {
@@ -1666,7 +1674,7 @@ func (g *Graph) Layout(gtx layout.Context, th *Theme, v *engine.View, win engine
 	}
 	cover := ink / max(float32(size.X*size.Y), 1)
 	fade := look.edgeDim * max(1/(1+look.fade*cover), look.fadeFloor)
-	g.edgeLayer.draw(gtx.Ops, g.unmoved, func(ops *op.Ops) {
+	g.edgeLayer.draw(gtx.Ops, g.kept, g.shift, func(ops *op.Ops) {
 		for i, segs := range g.segs {
 			col := th.Edge
 			col.A = uint8(min(float32(col.A)*tierAlpha[i]*fade, 255))
@@ -1705,13 +1713,13 @@ func (g *Graph) Layout(gtx layout.Context, th *Theme, v *engine.View, win engine
 			g.ctrs, g.rads = append(g.ctrs, g.scr[i]), append(g.rads, g.radius[i])
 		}
 	}
-	g.ringLayer.draw(gtx.Ops, g.unmoved, func(ops *op.Ops) {
+	g.ringLayer.draw(gtx.Ops, g.kept, g.shift, func(ops *op.Ops) {
 		dots(ops, g.ctrs, g.rads, th.NodeStroke)
 		dots(ops, g.restCtrs, g.restRads, th.TextMuted)
 	})
 	g.highlightNodes(gtx, th)
 	g.drawRings(gtx, th)
-	g.discLayer.draw(gtx.Ops, g.unmoved, func(ops *op.Ops) {
+	g.discLayer.draw(gtx.Ops, g.kept, g.shift, func(ops *op.Ops) {
 		for _, rads := range [][]float32{g.rads, g.restRads} {
 			for i := range rads {
 				rads[i] = max(rads[i]-min(1.5*dp, rads[i]/3), 0)
@@ -1760,15 +1768,40 @@ type labelSzKey struct {
 	th     *Theme
 }
 
-// draw adds the layer to dst: what rec drew last time if still, else rec again.
-func (s *stillLayer) draw(dst *op.Ops, still bool, rec func(*op.Ops)) {
-	if !still || !s.ok {
+// draw adds the layer to dst: what rec drew last time, moved by shift, if kept; else rec again,
+// where it draws.
+func (s *stillLayer) draw(dst *op.Ops, kept bool, shift f32.Point, rec func(*op.Ops)) {
+	if !kept || !s.ok {
 		s.ops.Reset()
 		m := op.Record(&s.ops)
 		rec(&s.ops)
 		s.call, s.ok = m.Stop(), true
+		shift = f32.Point{}
 	}
+	t := op.Affine(f32.AffineId().Offset(shift)).Push(dst) // an offset keeps Gio's path cache (#6)
 	s.call.Add(dst)
+	t.Pop()
+}
+
+// panOf reports whether every visible node of the first nn moved by the same amount since the
+// layers were recorded, as a pan moves them, and by how much.
+func (g *Graph) panOf(nn int) (f32.Point, bool) {
+	var d f32.Point
+	first := true
+	for i := range nn {
+		if !g.vis[i] {
+			continue
+		}
+		e := g.scr[i].Sub(g.stillScr[i])
+		if first {
+			d, first = e, false
+			continue
+		}
+		if abs32(e.X-d.X) > 0.01 || abs32(e.Y-d.Y) > 0.01 {
+			return f32.Point{}, false
+		}
+	}
+	return d, !first
 }
 
 // cutPieces appends segs (pairs of points) to out, each cut into equal pieces at most most
@@ -2191,11 +2224,11 @@ func (g *Graph) ringOut(i int32, grades []engine.Grade, dp float32) float32 {
 // shadeSubnets draws a faint area behind each open subnet's shown endpoints, one group at a time
 // so where two meet reads darker, and keeps where to name it (D84); a folded subnet is a node.
 func (g *Graph) shadeSubnets(gtx layout.Context, th *Theme) {
-	if g.unmoved && g.shadeLayer.ok { // the areas, and where to name them, as last frame
-		g.shadeLayer.call.Add(gtx.Ops)
+	if g.kept && g.shadeLayer.ok { // the areas, and where to name them, as last frame
+		g.shadeLayer.draw(gtx.Ops, true, g.shift, nil)
 		return
 	}
-	g.shadeLayer.draw(gtx.Ops, false, func(ops *op.Ops) {
+	g.shadeLayer.draw(gtx.Ops, false, f32.Point{}, func(ops *op.Ops) {
 		g.shadeAreas(gtx.Metric.PxPerDp, ops, th)
 	})
 }
@@ -2300,7 +2333,7 @@ func (g *Graph) drawSubnetLabels(gtx layout.Context, th *Theme, free func(image.
 		m := op.Record(gtx.Ops)
 		sz := l.Layout(lg).Size
 		text := m.Stop()
-		lo, hi := g.subMin[grp], g.subMax[grp]
+		lo, hi := g.subMin[grp].Add(g.shift), g.subMax[grp].Add(g.shift) // where they were recorded, panned
 		x := (lo.X+hi.X)/2 - float32(sz.X)/2
 		for _, y := range []float32{lo.Y - float32(sz.Y), hi.Y} {
 			at := f32.Pt(x, y).Round()

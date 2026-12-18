@@ -993,6 +993,29 @@ func TestGraphStillFrameSame(t *testing.T) {
 		t.Fatal("the theme didn't change")
 	}
 	check("light")
+
+	// Panned by a part of a pixel and more: the kept layers drawn under the offset look as if
+	// built afresh where the nodes now are.
+	g.manual = true // panned once, and settled: the folding is now the user's view's
+	for range 200 {
+		h.frame()
+	}
+	for _, d := range []f32.Point{f32.Pt(37.3, -21.7), f32.Pt(-80.5, 12.25)} {
+		g.centre = g.centre.Sub(d.Mul(1 / g.scale))
+		h.frame()
+		if !g.kept || g.unmoved || g.shift == (f32.Point{}) {
+			t.Fatalf("pan %v: kept %v, unmoved %v, shift %v", d, g.kept, g.unmoved, g.shift)
+		}
+		kept := h.screenshot()
+		g.stillCut = nil
+		h.frame()
+		if g.kept {
+			t.Fatalf("pan %v: not built afresh", d)
+		}
+		if px, bad := compare(kept, h.screenshot()); bad > 0 {
+			t.Errorf("pan %v: %d pixels differ (most %d)", d, bad, px)
+		}
+	}
 }
 
 // Labels keep off the findings' rings and the selection's ring as off nodes (D78, #49), placed
