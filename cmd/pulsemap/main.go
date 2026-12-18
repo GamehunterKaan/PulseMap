@@ -51,6 +51,7 @@ func parseArgs(args []string) (options, error) {
 }
 
 func main() {
+	ui.RestrictDLLSearch() // first: later bare-name DLL loads search System32 only (D230, #35)
 	if logPath, ok := os.LookupEnv(monitorEnv); ok {
 		monitor(os.Stdin, logPath)
 		return

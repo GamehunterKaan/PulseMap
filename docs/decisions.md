@@ -1709,8 +1709,10 @@ edges do. *The price:* the drawing is somewhat smaller at middle pane sizes.
 x/sys becomes a direct requirement (it was already in the build through Gio: no new module, no
 runtime requirement, D13). internal/update's WinHTTP load, `LoadLibraryExW` with
 `LOAD_LIBRARY_SEARCH_SYSTEM32`, is the one other way. A gate step refuses any other load by name
-outside tests (wording agreed with track B, whose file gate.ps1 is). *The price:* one more direct
-module line in go.mod.
+outside tests (wording agreed with track B, whose file gate.ps1 is). main's first call,
+`ui.RestrictDLLSearch`, is `SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32)`, for loads by
+bare name with default flags in libraries; Gio's libEGL load passes its own flags, so track B builds
+with `noopengl` (lesson 143511a). *The price:* one more direct module line in go.mod.
 
 **D215. #47 joins M4 (the product owner, 2026-12-18).** Track A's #32 run (69b385f) found the
 indexing peak at the caps set by three per-flow slices growing by append (about 890 MB allocated
@@ -1718,4 +1720,3 @@ for 225 MB kept), not by the flow map. *Decision:* #47, measuring slices sized o
 both copies live, is in M4 for track A, under the same bar as #32 (at least 64 MiB off the median
 peak at the caps, at most 3 % slower), landed only if it clears it. *The price:* none to the
 release; the peak already sits under D201's 1.3 GiB.
-

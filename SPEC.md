@@ -847,7 +847,10 @@ by hand (D172).
 - **DLLs from System32 only** (D230, #35): every DLL PulseMap loads by name comes from System32,
   never from the exe's folder, so a DLL planted beside `pulsemap.exe` (say, in Downloads) is never
   loaded: `golang.org/x/sys/windows.NewLazySystemDLL`, or for WinHTTP `LoadLibraryExW` with
-  `LOAD_LIBRARY_SEARCH_SYSTEM32`. The gate refuses any other load by name outside tests.
+  `LOAD_LIBRARY_SEARCH_SYSTEM32`. The gate refuses any other load by name outside tests. main's
+  first call sets the process's default DLL search to System32 only, so a library's own load by
+  bare name with default flags doesn't find a planted copy either; Gio's OpenGL fallback, which
+  passes its own search flags, is built out with the `noopengl` tag.
 
 ## 11. Operations and distribution
 

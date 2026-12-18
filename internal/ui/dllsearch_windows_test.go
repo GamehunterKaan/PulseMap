@@ -23,9 +23,11 @@ func windowDLLs() map[string]interface {
 		"kernel32.dll": kernel32, "dwmapi.dll": dwmapi}
 }
 
-// Every DLL the window loads by name comes from System32, never from the exe's folder (#35): a copy
-// of this test binary runs in a folder where each name is planted (a renamed copy of System32's
-// version.dll) and reports where each module was loaded from.
+// Every DLL the window loads by name comes from System32, never from the exe's folder (#35, D230):
+// a copy of this test binary runs in a folder where each name is planted (a renamed copy of
+// System32's version.dll) and reports where each module was loaded from. libEGL.dll, which Gio
+// loads by bare name, is planted too: once RestrictDLLSearch has run, a default load of it must not
+// find the planted copy (System32 has none, so it fails).
 func TestDLLsFromSystem32(t *testing.T) {
 	if os.Getenv("PULSEMAP_DLL_CHILD") != "" {
 		return // the child runs TestDLLChild alone
@@ -44,6 +46,7 @@ func TestDLLsFromSystem32(t *testing.T) {
 	for name := range windowDLLs() {
 		copyFile(t, filepath.Join(sys32, "version.dll"), filepath.Join(dir, name))
 	}
+	copyFile(t, filepath.Join(sys32, "version.dll"), filepath.Join(dir, "libEGL.dll"))
 	cmd := exec.Command(exe, "-test.run=^TestDLLChild$", "-test.v")
 	cmd.Dir = dir
 	cmd.Env = append(os.Environ(), "PULSEMAP_DLL_CHILD=1")
@@ -59,12 +62,15 @@ func TestDLLsFromSystem32(t *testing.T) {
 			continue
 		}
 		seen++
+		if name == "libEGL.dll" && strings.HasPrefix(path, "<not loaded") {
+			continue // none in System32: the fallback fails, as with no libEGL at all
+		}
 		if !strings.EqualFold(filepath.Dir(path), sys32) {
 			t.Errorf("%s loaded from %s, not System32", name, path)
 		}
 	}
-	if seen != len(windowDLLs()) {
-		t.Fatalf("the child reported %d of %d DLLs:\n%s", seen, len(windowDLLs()), out)
+	if seen != len(windowDLLs())+1 {
+		t.Fatalf("the child reported %d of %d DLLs:\n%s", seen, len(windowDLLs())+1, out)
 	}
 }
 
@@ -83,6 +89,15 @@ func TestDLLChild(t *testing.T) {
 		n, _, _ := getModuleFileNameW.Call(d.Handle(), uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf)))
 		t.Logf("dll %s from %s", name, syscall.UTF16ToString(buf[:n]))
 	}
+	RestrictDLLSearch()
+	h, err := syscall.LoadLibrary("libEGL.dll") // as Gio's OpenGL fallback would, by bare name
+	if err != nil {
+		t.Logf("dll libEGL.dll from <not loaded: %v>", err)
+		return
+	}
+	buf := make([]uint16, syscall.MAX_PATH)
+	n, _, _ := getModuleFileNameW.Call(uintptr(h), uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf)))
+	t.Logf("dll libEGL.dll from %s", syscall.UTF16ToString(buf[:n]))
 }
 
 func windowsSystemDir() (string, error) {

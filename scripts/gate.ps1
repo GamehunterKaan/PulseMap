@@ -74,6 +74,13 @@ Invoke-Step 'SetTableCapsForTest and HoldIndexingForTest only in tests' {
     $bad = @(git ls-files '*.go' | Where-Object { $_ -notlike '*_test.go' -and $_ -ne 'internal/engine/testhook.go' -and (Select-String -Path $_ -Pattern 'SetTableCapsForTest', 'HoldIndexingForTest' -SimpleMatch -Quiet) })
     if ($bad) { $bad | Write-Host; throw 'gate: SetTableCapsForTest or HoldIndexingForTest called outside a test' }
 }
+# DLLs loaded by name come from System32 only (#35, D230). The one exception is internal/update's
+# winhttp load: LoadLibraryExW with LOAD_LIBRARY_SEARCH_SYSTEM32.
+Invoke-Step 'DLLs from System32 only (#35, D230)' {
+    $bad = @(git ls-files '*.go' | Where-Object { $_ -notlike '*_test.go' -and (Select-String -Path $_ -Pattern '(NewLazyDLL|LoadDLL)\(' -Quiet) })
+    $bad += @(git ls-files '*.go' | Where-Object { $_ -notlike '*_test.go' -and $_ -ne 'internal/update/proxy_windows.go' -and (Select-String -Path $_ -Pattern 'LoadLibrary' -SimpleMatch -Quiet) })
+    if ($bad) { $bad | Write-Host; throw 'gate: a DLL loaded by name outside System32 (use windows.NewLazySystemDLL)' }
+}
 # D165: and only it talks to WinHTTP, the proxy lookup's unsafe code.
 Invoke-Step 'winhttp only in internal/update (D165)' {
     $bad = @(git ls-files '*.go' | Where-Object { $_ -notlike 'internal/update/*' -and (Select-String -Path $_ -Pattern 'winhttp' -SimpleMatch -Quiet) })
