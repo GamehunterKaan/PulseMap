@@ -889,8 +889,9 @@ by hand (D172).
   (D163(5)).
 - **File associations** (D219): the MSI registers PulseMap for `.pcap` and `.pcapng` under
   right-click → Open with (a ProgID opening `pulsemap.exe "%1"`, the extensions'
-  `OpenWithProgids`, `RegisteredApplications`), without taking the extensions' handler from the
-  program that has it; uninstalling removes it all. The command "Make PulseMap the default for
+  `OpenWithProgids`, `RegisteredApplications`). Where no program handles an extension, PulseMap
+  becomes its handler; where one does (Wireshark), it keeps it (D250). Uninstalling removes it
+  all, and the handler only while it is still PulseMap's. The command "Make PulseMap the default for
   captures" (command list and Settings) opens Windows' Default apps page at PulseMap's entry, since
   only the user can set a default. The zip registers nothing.
 - **Icon** (D166, D167): the logo, a constellation with a ringed endpoint on the dark plate, is

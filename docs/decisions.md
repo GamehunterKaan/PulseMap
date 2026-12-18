@@ -1808,3 +1808,14 @@ where that link isn't supported). No installer page (it would need WiX's UI exte
 and winget installs never show one). *The price:* PulseMap becomes the default only when the user
 picks it; the zip build registers nothing.
 
+**D250. PulseMap takes .pcap and .pcapng only when no program has them (the product owner,
+2026-12-18; round M4-F2).** Amends D219(2), which never wrote the extensions' handler. *Decision:*
+at install, where neither `HKLM\Software\Classes` nor `HKCU\Software\Classes` gives `.pcap`
+(or `.pcapng`) a handler, the MSI makes PulseMap's ProgID that extension's handler; where one
+exists (Wireshark's, or any other), it is left as it is. A user's own choice in Windows' picker
+outranks either. Uninstalling removes the handler only while it is still PulseMap's: a program
+installed after PulseMap that took the extension keeps it. The installer test covers all three
+cases: no handler (PulseMap takes it, and uninstall gives it back to none), an existing handler
+(unchanged), and a handler set after install (kept through uninstall). *The price:* on a machine
+with no other capture tool, PulseMap opens captures on a double-click without asking.
+
