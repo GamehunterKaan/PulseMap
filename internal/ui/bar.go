@@ -28,6 +28,7 @@ func (b *bar) Layout(gtx layout.Context, th *Theme, v *View) int {
 	for b.commands.Clicked(gtx) {
 		v.palette.show()
 	}
+	v.palette.takeFocus(gtx) // before the filter field draws (#48)
 	for b.open.Clicked(gtx) {
 		v.chooseCapture()
 	}

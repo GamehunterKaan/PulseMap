@@ -2,6 +2,7 @@ package ui
 
 import (
 	"image"
+	"image/draw"
 	"strings"
 	"testing"
 	"time"
@@ -221,4 +222,33 @@ func TestStuckOpen(t *testing.T) {
 		t.Fatal("a cancelled open's result was used")
 	}
 	closed(c)
+}
+
+// TestCommandListTakesTheCaret: opening the command list from the filter field draws the field as
+// if it never had the caret, on the frame the list opens (#48).
+func TestCommandListTakesTheCaret(t *testing.T) {
+	field := func(typing bool) *image.RGBA {
+		h := newHarness(t, DarkPalette, "../../testdata/small.pcap", image.Pt(1000, 640), 0.5)
+		if typing {
+			h.v.filterBar.focusField()
+			h.frame()
+		}
+		h.v.palette.show()
+		h.frame()
+		img := h.screenshot()
+		r := image.Rectangle{Min: h.v.filterBar.at, Max: h.v.filterBar.at.Add(image.Pt(300, barDp))}
+		r.Min.Y = 0
+		return img.SubImage(r).(*image.RGBA)
+	}
+	want, got := field(false), field(true)
+	if _, bad := compare(atOrigin(got), atOrigin(want)); bad > 0 {
+		t.Fatalf("the field differs by %d pixels when the list opens from it: its caret or focus shows behind the list", bad)
+	}
+}
+
+// atOrigin copies img to an image at the origin, for compare.
+func atOrigin(img *image.RGBA) *image.RGBA {
+	out := image.NewRGBA(image.Rectangle{Max: img.Bounds().Size()})
+	draw.Draw(out, out.Bounds(), img, img.Bounds().Min, draw.Src)
+	return out
 }

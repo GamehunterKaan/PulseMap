@@ -231,12 +231,18 @@ func (p *palette) run(v *View, row int) {
 
 const paletteRows = 12
 
-func (p *palette) Layout(gtx layout.Context, th *Theme, v *View) {
-	size := gtx.Constraints.Max
+// takeFocus gives the search box the keyboard once the list has opened. The bar calls it before it
+// draws the filter field, so the field's caret doesn't show behind the list (#48).
+func (p *palette) takeFocus(gtx layout.Context) {
 	if p.focus {
 		gtx.Execute(key.FocusCmd{Tag: &p.editor})
 		p.focus = false
 	}
+}
+
+func (p *palette) Layout(gtx layout.Context, th *Theme, v *View) {
+	size := gtx.Constraints.Max
+	p.takeFocus(gtx)
 	p.editor.SingleLine, p.editor.Submit = true, true
 
 	// Keys: the editor has focus, so these filters name it.
