@@ -502,7 +502,8 @@ dir       = "src" | "dst"
   a conversation's or flow's two ends; a folded node takes its strongest member) in the findings'
   colour, 1.5, 2.5 or 3.5 dp wide by strength; the Timeline marks every finding on the overview
   strip (a line over its spans, a tick at its start, taller the stronger) and with a small
-  triangle at its start over the activity, and tints the selected finding's spans. Context
+  triangle at its start over the activity, and tints the selected finding's spans under the
+  bars, which keep their colour (D232). Context
   findings are marked nowhere. Rings and marks follow the pane's Strength and Kinds choices: a
   finding they hide is neither ringed nor marked (D203); search and the two toggles narrow the
   list only. Every control is also a command (D42): "Search findings"
@@ -767,7 +768,7 @@ dir       = "src" | "dst"
     horizontal scroll bar; the header scrolls with the cells. In M3 the TCP-health columns
     (resent, zero window, duplicate ACKs, both ways summed, over the whole capture) come right
     after B→A, before first seen and duration (#40). A column partly in view shortens its text to
-    the part shown. The health headers are the kinds' titles ("Resent or out of order", "Zero
+    the part shown; a column whose header can't be drawn shows no cells either (D232). The health headers are the kinds' titles ("Resent or out of order", "Zero
     windows", "Duplicate ACKs"); a cell is blank for other protocols and until indexing has ended,
     shows "+" when a way's count saturated at 65,535, and says "—" when the counts can't be
     trusted (many packets out of time order or captured twice), which the footer explains; "—"
@@ -790,7 +791,8 @@ dir       = "src" | "dst"
   control and readable contrast. No screen readers and no Windows contrast themes in v1.
   Text in the warm accent (labels of selected and connected items, warnings) is drawn opaque in a
   darker warm text colour where the accent itself is too light: at least 4.5:1 on the
-  background, the surface and the selection's tints, in both themes (#48).
+  background, the surface and the selection's tints, in both themes (#48). The selection's tints
+  are set per theme, light's stronger than dark's, since Gio blends in linear light (D232).
 - Every action reachable from the keyboard: every action is a command in the command list
   (Ctrl+Shift+P), which the keyboard opens and drives (D42).
 - **Keyboard** (D69): one pane has focus, shown by a warm 2 dp ring; a press anywhere in a pane
@@ -892,8 +894,10 @@ by hand (D172).
   `OpenWithProgids`, `RegisteredApplications`). Where no program handles an extension, PulseMap
   becomes its handler; where one does (Wireshark), it keeps it (D250). Uninstalling removes it
   all, and the handler only while it is still PulseMap's. The command "Make PulseMap the default for
-  captures" (command list and Settings) opens Windows' Default apps page at PulseMap's entry, since
-  only the user can set a default. The zip registers nothing.
+  captures" (command list, and a button under "Reset all to defaults" in Detection settings)
+  hands `ms-settings:defaultapps?registeredAppMachine=PulseMap` to the shell (a link, not a
+  command line), or the Default apps page where that fails, since only the user can set a
+  default (#52). The zip registers nothing.
 - **Icon** (D166, D167): the logo, a constellation with a ringed endpoint on the dark plate, is
   drawn by `scripts/icon` (`go run ./scripts/icon`), which writes its SVGs, a `.ico` of 16, 20, 24,
   32, 40, 48, 64 and 256 px (16–24 px a simpler drawing), the README and social-preview PNGs, and

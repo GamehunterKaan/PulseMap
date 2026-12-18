@@ -1768,6 +1768,20 @@ frames fit the frame budget on the weaker GPU (the Intel UHD) as well as the RTX
 headless and then checked in a real window (D194). *The price:* captures with more than 500
 endpoints keep folding at today's level until then.
 
+**D232. The visual pass's colour and layout fixes (track C, 2026-12-18; the main session
+approved each).** #48, from the M4 visual pass. *Decision:* (1) Text in the warm accent is drawn
+opaque in a warm text colour (dark #ffb547, light #9a3d00), at least 4.5:1 on the background, the
+surface and both selection tints (`TestWarmTextContrast`). (2) The selection's tints are set per
+theme, since Gio blends in linear light: Tint and TintStrong are #ffb547 at 0x0c and 0x1c in dark,
+#d55e00 at 0x30 and 0x60 in light. (3) The Timeline draws a selected finding's span under the
+bars, which keep their colour. (4) A table column whose header can't be drawn shows no cells.
+(5) A finding's subject is never shortened while its kind can give way; its start moves to the
+summary's line. (6) The bar's status gives way in words, never in numbers: the file name, then
+short units ("490 pkts · 40 endpts · 169 convs"). (7) Lanes' bars are drawn opaque, already
+blended over their lane, so the GPU backend can't change their colour (#50). *The price:*
+light's tints are four times dark's alpha for the same look, and the render references were
+redrawn.
+
 **D240. The selected endpoint keeps its label, across edges if need be (the product owner,
 2026-12-18; amends D78).** The M4 visual pass found the selected Fan-in endpoint on net-small
 without a label, and a neighbour's label beside it reading as its name (#49). Edges, not other
