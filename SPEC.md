@@ -912,6 +912,9 @@ by hand (D172).
   CI runs the gate on an arm64 Windows runner as well as an x64 one, without `internal/ui`'s
   render-referenced tests until #34 is settled (D161).
 - Current Go release (1.27 today). Always `CGO_ENABLED=0` on Windows.
+- Built with Gio's `noopengl` tag (D168): the release, the gate and CI. Gio's OpenGL fallback
+  would load ANGLE's DLLs from the exe's folder; Direct3D 11 draws without it. The gate fails if
+  the tagged app still depends on `gioui.org/internal/egl`.
 - Linux: the engine builds and its tests run in CI. No packaged app on Linux or macOS until a later
   milestone decides it.
 

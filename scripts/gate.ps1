@@ -10,6 +10,8 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 Set-Location (Split-Path -Parent $PSScriptRoot)
+# D168: the app ships without Gio's OpenGL fallback, so every check here builds and tests it so.
+$env:GOFLAGS = '-tags=noopengl'
 
 function Invoke-Step([string]$Name, [scriptblock]$Body) {
     Write-Host "== $Name" -ForegroundColor Cyan
@@ -52,6 +54,11 @@ if ($Scope -eq 'all' -and (Test-Path cmd/pulsemap)) {
     Invoke-Step 'no gopacket/pcap in the app (D22)' {
         $deps = go list -deps ./cmd/pulsemap
         if ($deps -match 'gopacket/pcap$') { throw 'gate: cmd/pulsemap depends on gopacket/pcap' }
+    }
+    # D168: Gio's OpenGL fallback loads ANGLE's DLLs from the exe's folder; noopengl leaves it out.
+    Invoke-Step 'no Gio OpenGL in the app (D168)' {
+        $deps = go list -tags noopengl -deps ./cmd/pulsemap
+        if ($deps -match '^gioui\.org/internal/egl$') { throw 'gate: cmd/pulsemap built with noopengl still has gioui.org/internal/egl' }
     }
 }
 

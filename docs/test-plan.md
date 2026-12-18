@@ -38,6 +38,7 @@ Venue in bold is where the test *must* pass; others are optional confirmations.
 | Malformed frames in `testdata/` are counted per kind and skipped, reading continues | D25 | **LOCAL**; CI |
 | Fuzz smoke: pcap reader, pcapng reader, decoder (short, in the gate) | D25 | **LOCAL**; CI |
 | `go list -deps ./cmd/pulsemap` contains no `gopacket/pcap` | D22 | **LOCAL**; CI |
+| `go list -tags noopengl -deps ./cmd/pulsemap` contains no `gioui.org/internal/egl`; the gate builds and tests with the tag (`GOFLAGS`), as `package.ps1` builds the release | D168 | **LOCAL**; CI |
 | `CGO_ENABLED=0` builds for windows/amd64 and windows/arm64 | D5 | **LOCAL**; CI |
 | Engine builds and its tests pass on Linux | D5 | **CI** |
 | Headless render check: Graph and Timeline panes against reference images, dark and light themes | D20, D52 | **LOCAL**, **CI** (Windows; Q-2 answered) |

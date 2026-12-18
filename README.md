@@ -29,8 +29,9 @@ PulseMap runs on Windows 10 22H2 and Windows 11, x64 and arm64. Releases are on 
   anywhere without installing or admin rights.
 - **winget**, once the first release is in the winget catalogue:
   `winget install GamehunterKaan.PulseMap`.
-- **From source**: `go install github.com/GamehunterKaan/PulseMap/cmd/pulsemap@latest`, with Go 1.27
-  and `CGO_ENABLED=0`. Such a build calls itself `dev` and never checks for updates.
+- **From source**: `go install -tags noopengl github.com/GamehunterKaan/PulseMap/cmd/pulsemap@latest`,
+  with Go 1.27 and `CGO_ENABLED=0`. Such a build calls itself `dev` and never checks for updates.
+  The `noopengl` tag leaves out a graphics fallback that would load DLLs from the exe's folder.
 
 `SHA256SUMS.txt` beside each release lists the files' checksums. PulseMap isn't code-signed yet,
 so Windows SmartScreen and the installer's admin prompt name an unknown publisher.
@@ -258,10 +259,10 @@ limits are counted but not drawn.
 
 ## Building
 
-Go 1.27, always with `CGO_ENABLED=0` on Windows:
+Go 1.27, always with `CGO_ENABLED=0` on Windows, and with the `noopengl` tag:
 
 ```
-go build ./cmd/pulsemap
+go build -tags noopengl ./cmd/pulsemap
 pwsh scripts/gate.ps1
 ```
 

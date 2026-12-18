@@ -1247,6 +1247,20 @@ directory; the MSI test checks the Add/Remove Programs icon. *The price:* about 
 kept in step with the large one by hand; uploading the social preview to the repository's settings
 is the product owner's hand step.
 
+**D168. The app is built without Gio's OpenGL fallback (track B, 2026-12-18).** Approved by the
+main session, part of #35 (D213). *Why:* Gio's Windows OpenGL fallback (`gioui.org/internal/egl`,
+`internal/gl`) loads `libEGL.dll`, `libGLESv2.dll` and `d3dcompiler_47.dll` by name with
+`LOAD_LIBRARY_SEARCH_DEFAULT_DIRS`, which includes the exe's folder: a zip unpacked into Downloads
+beside a planted `libEGL.dll` would load it. `SetDefaultDllDirectories` doesn't help, as explicit
+search flags win over it (spike, lessons "Gio"). *Decision:* (1) every build and test of the app
+uses Gio's `noopengl` tag, which leaves out the EGL backend and with it the only way to the GLES
+loader: `package.ps1` (so the release), the gate (`GOFLAGS`) and CI's render check; (2) the gate
+fails if `go list -tags noopengl -deps ./cmd/pulsemap` holds `gioui.org/internal/egl`; (3) the
+README's build-from-source commands give the tag. Nothing is lost: the fallback works only with
+ANGLE's DLLs beside the exe, which PulseMap doesn't ship; Direct3D 11 draws everywhere else.
+*The price:* a plain `go build` or `go install` still compiles the fallback, so such a build
+isn't what ships; the tag is one more thing every build command must carry.
+
 **D180. How detection reads a flow's facts (track D, 2026-12-17; confirmed in D211).**
 Provisional (advisor), on D196's per-flow facts; to be tuned on real captures (D148(9)).
 *Decision:* (1) A flow's opener is the side that alone sent a SYN without ACK; with no SYN either

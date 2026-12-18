@@ -33,7 +33,7 @@ try {
         $dir = Join-Path $Out $name
         New-Item -ItemType Directory $dir | Out-Null
         $env:GOARCH = $arch
-        go build -trimpath -ldflags "-s -w -H=windowsgui -X main.version=$Version" -o (Join-Path $dir 'pulsemap.exe') ./cmd/pulsemap
+        go build -trimpath -tags noopengl -ldflags "-s -w -H=windowsgui -X main.version=$Version" -o (Join-Path $dir 'pulsemap.exe') ./cmd/pulsemap
         if ($LASTEXITCODE) { throw "package: build windows/$arch failed" }
         Copy-Item LICENSE, README.md $dir
         Compress-Archive -Path "$dir/*" -DestinationPath (Join-Path $Out "$name.zip")

@@ -18,7 +18,7 @@ jobs:
       - name: Headless render check ran?
         # SPEC Q-2: report whether the GPU-less runner could render, rather than fail on it.
         shell: pwsh
-        run: go test -count=1 -run TestRenderGraphAndTimeline -v ./internal/ui | Select-String -Pattern 'RUN|PASS|FAIL|SKIP'
+        run: go test -tags noopengl -count=1 -run TestRenderGraphAndTimeline -v ./internal/ui | Select-String -Pattern 'RUN|PASS|FAIL|SKIP'
 
   windows-arm64:
     # SPEC §12: the arm64 build runs its tests on arm64, not only cross-built (D161). internal/ui's
