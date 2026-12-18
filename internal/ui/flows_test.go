@@ -154,8 +154,8 @@ func TestFlowsListsEveryFlow(t *testing.T) {
 		t.Fatal("no flow sends more one way than the other: the columns could be swapped unseen")
 	}
 	r := 0
-	if p.cell(r, flowFromA) != strconv.FormatInt(p.row(r).FromA.Packets, 10) || p.cell(r, flowFirst) != formatOffset(p.row(r).First) ||
-		p.cell(r, flowDuration) != formatOffset(p.row(r).Last-p.row(r).First) {
+	if p.cell(r, flowFromA) != strconv.FormatInt(p.row(r).FromA.Packets, 10) || p.cell(r, flowFirst) != formatOffset(p.row(r).First, h.v.capture.Span()) ||
+		p.cell(r, flowDuration) != formatOffset(p.row(r).Last-p.row(r).First, h.v.capture.Span()) {
 		t.Fatalf("row 0's cells: %q %q %q", p.cell(r, flowFromA), p.cell(r, flowFirst), p.cell(r, flowDuration))
 	}
 }

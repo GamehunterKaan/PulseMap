@@ -53,8 +53,8 @@ var clockZone = time.Local
 func clockText(t time.Time) string { return t.In(clockZone).Format("2006-01-02 15:04:05.000 -07:00") }
 
 // timeText writes a capture offset and its clock time of day (D121(1)), for Details and hover.
-func timeText(start time.Time, d time.Duration) string {
-	return formatOffset(d) + " · " + start.Add(d).In(clockZone).Format("15:04:05.000 -07:00")
+func timeText(start time.Time, d time.Duration, span engine.Window) string {
+	return formatOffset(d, span) + " · " + start.Add(d).In(clockZone).Format("15:04:05.000 -07:00")
 }
 
 // detailLine is one line of the pane: a heading, a label and value, a note, or an item that
@@ -333,7 +333,7 @@ func (p *Details) build(tot *windowTotals) {
 	in := detailsIn{
 		tot: tot, kind: s.sel.kind, ids: s.sel.ids.clone(), n: s.sel.n, gen: s.sel.gen,
 		eps: c.Endpoints(), convs: c.Conversations(), flows: c.Flows(),
-		name: s.name, stats: c.Stats(), prog: c.Progress(), start: c.Start(),
+		name: s.name, stats: c.Stats(), prog: c.Progress(), start: c.Start(), span: c.Span(),
 	}
 	p.building = true
 	if s.scan.still { // tests: on the frame goroutine, at once
@@ -364,6 +364,7 @@ type detailsIn struct {
 	stats engine.Stats
 	prog  engine.Progress
 	start time.Time
+	span  engine.Window // for the offsets' format (D216)
 }
 
 // ranked is an item's traffic, for a busiest list.
@@ -517,8 +518,8 @@ func (d *detailsDocBuilder) capture() {
 
 	d.head("Shown")
 	w := in.tot.window
-	d.field("From", timeText(in.start, w.Start))
-	d.field("To", timeText(in.start, w.End))
+	d.field("From", timeText(in.start, w.Start, in.span))
+	d.field("To", timeText(in.start, w.End, in.span))
 	f := "none"
 	if in.tot.filter != nil {
 		f = in.tot.filter.String()
@@ -610,8 +611,8 @@ func (d *detailsDocBuilder) flow(id engine.FlowID) {
 	d.field("A → B", totals(a.FromA.Packets, a.FromA.Bytes))
 	d.field("B → A", totals(a.FromB.Packets, a.FromB.Bytes))
 	// First and last seen are the flow's own, over the whole capture (D124).
-	d.field("First seen", timeText(in.start, a.First))
-	d.field("Last seen", timeText(in.start, a.Last))
+	d.field("First seen", timeText(in.start, a.First, in.span))
+	d.field("Last seen", timeText(in.start, a.Last, in.span))
 }
 
 func (d *detailsDocBuilder) several(ids []uint32) {

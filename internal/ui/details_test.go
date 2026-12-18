@@ -198,10 +198,10 @@ func TestDetailsFlow(t *testing.T) {
 		t.Errorf("A → B %q", l.text)
 	}
 	start := h.v.capture.Start()
-	if l, _ := p.line("First seen"); l.text != timeText(start, fa.First) {
+	if l, _ := p.line("First seen"); l.text != timeText(start, fa.First, h.v.capture.Span()) {
 		t.Errorf("First seen %q", l.text)
 	}
-	if l, _ := p.line("Last seen"); l.text != timeText(start, fa.Last) || fa.Last < fa.First {
+	if l, _ := p.line("Last seen"); l.text != timeText(start, fa.Last, h.v.capture.Span()) || fa.Last < fa.First {
 		t.Errorf("Last seen %q", l.text)
 	}
 }
@@ -264,8 +264,23 @@ func TestDetailsStaleSelection(t *testing.T) {
 func TestTimeText(t *testing.T) {
 	utcClock(t)
 	start := time.Date(2026, 3, 4, 10, 0, 59, 500_000_000, time.UTC)
-	if s := timeText(start, 1500*time.Millisecond); s != "0:01.500 · 10:01:01.000 +00:00" {
+	short := engine.Window{End: 10 * time.Minute}
+	if s := timeText(start, 1500*time.Millisecond, short); s != "0:01.500 · 10:01:01.000 +00:00" {
 		t.Errorf("timeText %q", s)
+	}
+	// An hour or longer: every offset of the capture h:mm:ss.mmm, short or long (D216).
+	long := engine.Window{End: 4*time.Hour + 45*time.Minute + 6*time.Second}
+	for d, want := range map[time.Duration]string{
+		4*time.Minute + 3555*time.Millisecond: "0:04:03.555",
+		long.End:                              "4:45:06.000",
+		0:                                     "0:00:00.000",
+	} {
+		if s := formatOffset(d, long); s != want {
+			t.Errorf("formatOffset(%v) on a 4:45 h capture = %q, want %q", d, s, want)
+		}
+	}
+	if s := formatOffset(59*time.Minute+59*time.Second, short); s != "59:59.000" {
+		t.Errorf("formatOffset on a short capture = %q", s)
 	}
 	clockZone = time.FixedZone("", 3*3600)
 	if s := clockText(start); s != "2026-03-04 13:00:59.500 +03:00" {

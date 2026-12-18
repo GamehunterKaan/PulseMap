@@ -349,13 +349,12 @@ func drawBars(gtx layout.Context, buckets []engine.Bucket, size image.Point, c, 
 
 func abs32(x float32) float32 { return float32(math.Abs(float64(x))) }
 
-// formatOffset prints a capture offset as m:ss.mmm (or h:mm:ss for long captures).
-func formatOffset(d time.Duration) string {
-	if d < 0 {
-		d = 0
-	}
-	if d >= time.Hour {
-		return fmt.Sprintf("%d:%02d:%02d", int(d.Hours()), int(d.Minutes())%60, int(d.Seconds())%60)
+// formatOffset prints a capture offset in the format the capture's span picks, so all its offsets
+// read alike (D216): m:ss.mmm when it ends within an hour, h:mm:ss.mmm when it runs an hour or longer.
+func formatOffset(d time.Duration, span engine.Window) string {
+	d = max(d, 0)
+	if span.End >= time.Hour {
+		return fmt.Sprintf("%d:%02d:%02d.%03d", int(d.Hours()), int(d.Minutes())%60, int(d.Seconds())%60, d.Milliseconds()%1000)
 	}
 	return fmt.Sprintf("%d:%02d.%03d", int(d.Minutes()), int(d.Seconds())%60, d.Milliseconds()%1000)
 }

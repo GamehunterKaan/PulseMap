@@ -253,9 +253,9 @@ func (p *Flows) cell(r, col int) string {
 	case flowResent, flowZeroWin, flowDupACK:
 		return p.health.text(&f, fa.Flow, col)
 	case flowFirst:
-		return formatOffset(fa.First)
+		return formatOffset(fa.First, p.s.capture.Span())
 	case flowDuration:
-		return formatOffset(fa.Last - fa.First)
+		return formatOffset(fa.Last-fa.First, p.s.capture.Span())
 	}
 	return ""
 }

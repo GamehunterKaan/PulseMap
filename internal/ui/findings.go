@@ -291,7 +291,7 @@ func wordFinding(f *engine.Finding, c *engine.Capture, eps []engine.Endpoint, co
 	case f.Kind.Context() && (len(f.Spans) == 0 || f.Spans[0] == c.Span()):
 		r.when = "whole capture"
 	case len(f.Spans) > 0:
-		r.when = formatOffset(f.Spans[0].Start)
+		r.when = formatOffset(f.Spans[0].Start, c.Span())
 	}
 	if r.when == r.subject { // a context finding about the whole capture says so once
 		r.when = ""

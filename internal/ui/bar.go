@@ -94,7 +94,7 @@ func (b *bar) Layout(gtx layout.Context, th *Theme, v *View) int {
 	clock := "–:––"
 	if has {
 		span := v.capture.Span()
-		clock = fmt.Sprintf("%s / %s", formatOffset(v.playhead-span.Start), formatOffset(span.End-span.Start))
+		clock = fmt.Sprintf("%s / %s", formatOffset(v.playhead-span.Start, span), formatOffset(span.End-span.Start, span))
 	}
 	status, role := v.status()
 	children := []layout.FlexChild{

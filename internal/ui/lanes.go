@@ -499,7 +499,7 @@ func (p *Lanes) drawHover(gtx layout.Context, th *Theme, d *lanesData) {
 	if b >= 0 {
 		w := d.window.End - d.window.Start
 		t0 := d.window.Start + time.Duration(int64(w)*int64(b)/int64(d.n))
-		rows = append(rows, timeText(p.s.capture.Start(), t0), fmt.Sprintf("↑ %d   ↓ %d packets", l.FromA[b].Packets, l.FromB[b].Packets))
+		rows = append(rows, timeText(p.s.capture.Start(), t0, p.s.capture.Span()), fmt.Sprintf("↑ %d   ↓ %d packets", l.FromA[b].Packets, l.FromB[b].Packets))
 		x := p.plot.Min.X + b*p.plot.Dx()/d.n
 		y := p.plot.Min.Y + (lane-p.top)*p.laneH
 		frame(gtx.Ops, image.Rect(x-1, y, x+p.plot.Dx()/d.n+1, y+p.laneH), max(gtx.Dp(1), 1), th.Playhead)
