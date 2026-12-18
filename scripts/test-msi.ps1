@@ -45,8 +45,10 @@ function Test-Installed([string]$Version) {
     if ($e.Count -ne 1 -or $e[0].DisplayVersion -ne $Version -or $e[0].Publisher -ne 'GamehunterKaan' -or $e[0].URLInfoAbout -ne 'https://github.com/GamehunterKaan/PulseMap') {
         throw "test-msi: Add/Remove Programs has $($e.Count) PulseMap entries: $($e | ForEach-Object { "$($_.DisplayVersion) $($_.URLInfoAbout)" })"
     }
-    # Its icon is the logo's .ico, kept by Windows Installer (D167).
-    $icon = $e[0].DisplayIcon
+    # Its icon is the logo's .ico, kept by Windows Installer (D167). ARPPRODUCTICON is published as
+    # the product's ProductIcon, the cached file's path, not as the Uninstall key's DisplayIcon.
+    $i = New-Object -ComObject WindowsInstaller.Installer
+    $icon = $i.GetType().InvokeMember('ProductInfo', 'GetProperty', $null, $i, @($e[0].PSChildName, 'ProductIcon'))
     if (-not $icon -or -not (Test-Path -LiteralPath $icon) -or
         (Get-FileHash -LiteralPath $icon).Hash -ne (Get-FileHash -LiteralPath (Join-Path $PSScriptRoot 'icon/pulsemap.ico')).Hash) {
         throw "test-msi: Add/Remove Programs icon is '$icon', not scripts/icon/pulsemap.ico"
