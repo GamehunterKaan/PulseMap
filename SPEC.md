@@ -541,7 +541,9 @@ dir       = "src" | "dst"
   room shortens with "…" or is left out. Lanes' names take at most what leaves a few bars beside
   them and "Scale:" gives way before the chips; the Flows table's headers and cells shorten to
   their column and the pane's edge; the Graph's legend is left out where it would take more than
-  half the pane's width or height; a tab's title shortens before its ×, and a tab with no room
+  half the pane's width or height, and the fitted view lays the nodes out beside or above it,
+  whichever leaves the larger drawing, so in a fitted view it covers no node (D214; a panned or
+  zoomed view may pass nodes under it); a tab's title shortens before its ×, and a tab with no room
   for a shortened title is left out with those after it, and when the tabs don't all fit the
   strip starts at the shown pane's tab, so it can always be switched or closed. Below a useful size a pane says "Too
   small for the … : make the pane larger." instead: the Matrix under three endpoints, Findings as

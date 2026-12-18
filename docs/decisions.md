@@ -1681,3 +1681,10 @@ and its spikes, for M4 only; D240–D249); A, the engine (D220–D229). The main
 from D214, below D220, then from D250. *The price:* two tracks write in `internal/ui`, kept apart
 by file; the visual pass rests on headless renders and one minute in a real window.
 
+**D214. The Graph fits its drawing beside the legend (the product owner, 2026-12-18).** Round
+M4-D1 on #43: track D's sweep found the legend over a node at 43 pane sizes. *Decision:* (1) the
+fitted view lays the nodes out in the pane minus the legend's corner, a strip beside it or a band
+above it, whichever leaves the larger drawing; the legend stays bottom left (D72); (2) "never
+covers" holds for the fitted view only: once the user pans or zooms, nodes may pass under it, as
+edges do. *The price:* the drawing is somewhat smaller at middle pane sizes.
+
