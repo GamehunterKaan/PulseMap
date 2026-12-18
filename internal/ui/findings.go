@@ -817,29 +817,43 @@ func (p *Findings) drawRow(gtx layout.Context, th *Theme, r, y, w, h int) {
 		}
 	}
 	tx := dp(34)
-	when := row.when
-	tw := p.small.width(when)
-	if w-tw-dp(16)-tx < dp(60) { // too narrow for both: the title keeps the room
-		when, tw = "", 0
-	}
 	sc := th.TextMuted // muted text reads too faintly on the selected row's fill
 	if p.strength(r) == selected {
 		sc = th.Text
 	}
-	p.small.paint(gtx, when, w-dp(10)-tw, y+dp(4), tw, line, false, sc)
 	tc := th.Text
 	if f.Kind.Context() {
 		tc = th.TextMuted
 	}
-	right := max(w-tw-dp(16), tx)
+	// The first line is the title and the subject, which a reader scans for: the title gives way
+	// first, the subject only once the title is gone (#48).
+	right := max(w-dp(10), tx)
+	title := shorten(row.title, right-tx-dp(8)-p.small.width(row.subject), p.bold.width)
+	sx := tx
+	if title != "" {
+		sx += p.bold.width(title) + dp(8)
+	}
+	subject := shorten(row.subject, right-sx, p.small.width)
 	cl := clip.Rect(image.Rect(tx, y, right, y+dp(22))).Push(gtx.Ops)
-	title := p.bold.fit(row.title, right-tx)
 	p.bold.paint(gtx, title, tx, y+dp(4), 0, line, false, tc)
-	sx := tx + p.bold.width(title) + dp(8)
-	p.small.paint(gtx, p.small.fit(row.subject, right-sx), sx, y+dp(4), 0, line, false, th.Text)
+	p.small.paint(gtx, subject, sx, y+dp(4), 0, line, false, th.Text)
 	cl.Pop()
-	cl = clip.Rect(image.Rect(tx, y+dp(20), max(w-dp(10), tx), y+h)).Push(gtx.Ops)
-	p.small.paint(gtx, p.small.fit(row.summary, w-dp(10)-tx), tx, y+dp(21), 0, line, false, sc)
+	sr := image.Rect(sx, y+dp(4), sx+p.small.width(subject), y+dp(4)+line)
+	logText(subject, row.subject, sr, image.Rect(sx, y, right, y+dp(22)))
+	// The second line is the summary with the time at its right end: the summary gives way
+	// first, the time only when the summary would have under 60 dp.
+	when := row.when
+	tw := p.small.width(when)
+	if right-tw-dp(8)-tx < dp(60) {
+		when, tw = "", 0
+	}
+	p.small.paint(gtx, when, right-tw, y+dp(21), tw, line, false, sc)
+	sumR := right
+	if tw > 0 {
+		sumR = right - tw - dp(8)
+	}
+	cl = clip.Rect(image.Rect(tx, y+dp(20), sumR, y+h)).Push(gtx.Ops)
+	p.small.paint(gtx, p.small.fit(row.summary, sumR-tx), tx, y+dp(21), 0, line, false, sc)
 	cl.Pop()
 }
 

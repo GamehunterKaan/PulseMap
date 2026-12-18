@@ -766,3 +766,41 @@ func TestWatchRulesRerun(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 }
+
+// TestFindingsSubjectsWhole: a finding's subject, what a reader scans the list for, is drawn whole
+// in the default layout; the title and the time give way first (#48). On net-small, and on the
+// capture PULSEMAP_CHECK_CAPTURE names (Neris for the release, where the h:mm:ss.mmm times once
+// cut "147.32.84.165" to "147.32.8…"). Narrower windows keep it whole while the title can still
+// give way.
+func TestFindingsSubjectsWhole(t *testing.T) {
+	captures := []string{"../../testdata/net-small.pcapng"}
+	if c := os.Getenv("PULSEMAP_CHECK_CAPTURE"); c != "" {
+		captures = append(captures, c)
+	}
+	for _, capture := range captures {
+		for _, width := range []int{1280, 1100, 1000} {
+			h := detectedIn(t, capture, DarkPalette, image.Pt(width, 800))
+			p := h.v.panes[PaneFindings].(*Findings)
+			var texts []shownText
+			textLog = &texts
+			h.frame()
+			textLog = nil
+			subjects := 0
+			for r := p.t.top; r < min(p.t.top+p.t.shown, p.t.n); r++ {
+				row := p.row(r)
+				for _, x := range texts {
+					if x.whole == row.subject && x.room.Min.Y >= x.pane.Min.Y {
+						subjects++
+						if x.s != x.whole {
+							t.Errorf("%s at %d px: subject %q drawn as %q", filepath.Base(capture), width, x.whole, x.s)
+						}
+						break
+					}
+				}
+			}
+			if subjects == 0 {
+				t.Fatalf("%s at %d px: no subject drawn", filepath.Base(capture), width)
+			}
+		}
+	}
+}
