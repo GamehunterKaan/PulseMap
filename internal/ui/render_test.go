@@ -114,6 +114,10 @@ func (h *harness) screenshot() *image.RGBA {
 	return img
 }
 
+// renderAllowance is how many bad pixels a picture may have (D241): CI's renderers and this
+// machine's three adapters drew every reference within 3, so a moved label (hundreds) fails.
+const renderAllowance = 100
+
 // checkRender compares img against testdata/render/name-<palette>.png (D20). Rerun with -update
 // after an intended visual change, and look at the new image before committing.
 func checkRender(t *testing.T, name string, p Palette, img *image.RGBA) {
@@ -126,7 +130,7 @@ func checkRender(t *testing.T, name string, p Palette, img *image.RGBA) {
 	want := readPNG(t, ref)
 	diff, bad := compare(img, want)
 	t.Logf("render %s-%s: %d bad pixels", name, p.Name, bad)
-	if bad > len(img.Pix)/4/200 {
+	if bad > renderAllowance {
 		out := filepath.Join(os.TempDir(), "pulsemap-"+name+"-"+p.Name+".png")
 		writePNG(t, out, img)
 		t.Fatalf("%d pixels differ (max channel diff %d); got %s", bad, diff, out)

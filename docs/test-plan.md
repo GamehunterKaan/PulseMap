@@ -41,7 +41,7 @@ Venue in bold is where the test *must* pass; others are optional confirmations.
 | `go list -tags noopengl -deps ./cmd/pulsemap` contains no `gioui.org/internal/egl`; the gate builds and tests with the tag (`GOFLAGS`), as `package.ps1` builds the release | D168 | **LOCAL**; CI |
 | `CGO_ENABLED=0` builds for windows/amd64 and windows/arm64 | D5 | **LOCAL**; CI |
 | Engine builds and its tests pass on Linux | D5 | **CI** |
-| Headless render check: Graph and Timeline panes against reference images, dark and light themes | D20, D52 | **LOCAL**, **CI** (Windows; Q-2 answered) |
+| Headless render check: Graph and Timeline panes against reference images, dark and light themes; at most 100 bad pixels a picture, each count logged | D20, D52, D241 | **LOCAL**, **CI** (Windows; Q-2 answered) |
 | Opening a generated capture shows the Graph pane above the Timeline pane; splitter drags; play, pause, speed, seek work | SPEC §6, §14 M0 | **HW** |
 | Visual directions shown; the product owner picks one | D16 | **HW** |
 | Index pass timing on a generated 2M-packet pcapng, cold and warm cache | D15 | **LOCAL** (one-off, recorded) |

@@ -1844,3 +1844,15 @@ master can be red for the length of a CI run plus the fix; a red master is every
 *Refined the same day (the product owner):* nobody waits for a CI run either. Push, start the watch
 in the background and carry on with the next work; act only when the run fails.
 
+**D241. A render picture may differ by 100 pixels, not 0.5 % (track D, 2026-12-18; the main
+session approved).** D231's rule allowed 0.5 % bad pixels (3,200 at 1000×640, 5,120 at
+1280×800). Three changes passed inside it without a redraw: the bar's status (3fec05a, about 1,100
+px in every graph_*), labels kept off finding rings (8cce208, 193–415 px) and D240's plate
+(396–995 px). Measured (2fc438e, 21bbf14): on this machine the RTX 5070 twice, the Intel UHD and
+WARP drew every picture within 3 px of each other; CI's run 50295927206 found 0 bad pixels in all
+78 x64 pictures and in the 20 arm64 compares. *Decision:* a picture may have at most 100 bad
+pixels (more than 24 of 255 in a channel, as before): about four times the largest count seen,
+with a floor of 100. `checkRender` logs each picture's count. Every graph_* and details_endpoint
+reference was redrawn first (cd8f7a8). *The price:* a change that moves a few hundred pixels needs
+its references redrawn in the same commit, and a renderer that draws further off will fail
+where it passed.

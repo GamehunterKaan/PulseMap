@@ -211,6 +211,12 @@ session the same afternoon.
   should also find its cases rather than assume a layout: every endpoint selected in turn,
   counting the ones with no room and the ones labelled across edges. bb6d8bc first blamed track
   C's bar change; that was wrong.
+- **A percentage allowance hides a changed label.** 0.5 % of a 1000×640 picture is 3,200 pixels;
+  a moved label is a few hundred. Three changes (a bar's status, labels moved off rings, D240's
+  plate) passed the render checks without a redraw, and every graph_* reference drifted by 950–
+  2,108 px until it looked like GPU noise. It wasn't: four renderers agreed within 3 px. Set the
+  allowance from measured noise (D241: 100 px), log the count, and redraw references in the
+  commit that moves them.
 
 ### Measuring
 - **A capture you just generated is in the OS file cache.** Spike S4's 0.38 s for 1.33 GB
