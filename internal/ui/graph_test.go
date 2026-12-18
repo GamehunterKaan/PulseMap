@@ -899,3 +899,64 @@ func TestGraphEdgePiecesLookSame(t *testing.T) {
 		}
 	}
 }
+
+// The legend never covers a drawn node, a subnet's rest or a label at any pane size, the view
+// fitted and settled (#43, D214): the splitters swept as in #39.
+func TestGraphLegendCoversNothing(t *testing.T) {
+	h := newHarness(t, DarkPalette, "../../testdata/net-small.pcapng", image.Pt(1280, 800), 0.5)
+	g := &h.v.graph
+	var last []f32.Point
+	covered, shown := 0, 0
+	sweepDock(t, h, []PaneKind{PaneGraph}, 0, func(size image.Point) sweepState {
+		switch {
+		case g.small:
+			return sweepTooSmall
+		case g.graphData == nil || g.cut == nil:
+			return sweepLoading
+		}
+		var now []f32.Point
+		for i := range len(g.cut.nodes) {
+			if g.visible(int32(i)) {
+				now = append(now, g.scr[i])
+			}
+		}
+		if !slices.Equal(now, last) { // still easing or laying out
+			last = now
+			return sweepLoading
+		}
+		if len(g.labels) == 0 || g.labels[0].Empty() {
+			return sweepDrew
+		}
+		leg := g.labels[0]
+		shown++
+		for i := range len(g.cut.nodes) {
+			if g.visible(int32(i)) && discOverlaps(g.scr[i], g.radius[i], leg) {
+				covered++
+				t.Errorf("%v: the legend at %v covers a node at %v (r %.1f)", size, leg, g.scr[i], g.radius[i])
+				break
+			}
+		}
+		for _, r := range g.labels[1:] {
+			if r.Overlaps(leg) {
+				t.Errorf("%v: the legend at %v covers a label at %v", size, leg, r)
+				break
+			}
+		}
+		return sweepDrew
+	})
+	if covered > 0 {
+		t.Logf("%d sizes with a node under the legend", covered)
+	}
+	if shown < 100 {
+		t.Errorf("the legend was drawn at %d sizes: the sweep hardly tests it", shown)
+	}
+	t.Logf("the legend drawn at %d sizes", shown)
+}
+
+// discOverlaps reports whether the disc at c of radius r touches rect.
+func discOverlaps(c f32.Point, r float32, rect image.Rectangle) bool {
+	x := min(max(c.X, float32(rect.Min.X)), float32(rect.Max.X))
+	y := min(max(c.Y, float32(rect.Min.Y)), float32(rect.Max.Y))
+	dx, dy := c.X-x, c.Y-y
+	return dx*dx+dy*dy < r*r
+}

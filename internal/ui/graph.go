@@ -89,6 +89,8 @@ type Graph struct {
 	fitRoom int
 	fitTo   []int32
 	fitN    int
+	pkMost  int64       // packets in fitData's view: no window's legend count is larger
+	legSize image.Point // the room kept for the legend this frame, zero when it's left out (D214)
 
 	dragging  bool
 	last      f32.Point
@@ -708,7 +710,6 @@ func (g *Graph) openKid(open []bool, s int32) bool {
 // drawn. So zooming in never folds a node in view. The user's (mine) stay open.
 func (g *Graph) inView(open, mine []bool, room int, set func(int32, bool), total func() int) {
 	o := g.order
-	drawn := func(t int32) bool { up := o.tree[t].up; return !open[t] && (up < 0 || open[up]) }
 	b2i := func(b bool) int {
 		if b {
 			return 1
@@ -721,6 +722,26 @@ func (g *Graph) inView(open, mine []bool, room int, set func(int32, bool), total
 		}
 		return n
 	}
+	// drawn: a closed node under open ones, or an open subnet with every part off screen, which
+	// is drawn itself (folded).
+	drawn := func(t int32) bool {
+		if up := o.tree[t].up; up >= 0 && !open[up] {
+			return false
+		}
+		return !open[t] || !g.openKid(open, t) && kidsOn(t) == 0
+	}
+	on := func(t int32) int { return b2i(drawn(t) && g.tvOn[t]) }
+	// near is the nodes on screen that toggling s can change: s, its parts and the subnet above.
+	near := func(s int32) (n int) {
+		n = on(s)
+		for _, k := range o.tree[s].kids {
+			n += on(k)
+		}
+		if up := o.tree[s].up; up >= 0 {
+			n += on(up)
+		}
+		return n
+	}
 	for i := len(o.steps) - 1; i >= 0; i-- {
 		if s := o.steps[i]; open[s] && !mine[s] && !g.tvReach[s] && !g.openKid(open, s) {
 			set(s, false)
@@ -728,30 +749,27 @@ func (g *Graph) inView(open, mine []bool, room int, set func(int32, bool), total
 	}
 	shown := 0 // nodes on screen; a subnet's rest is drawn off screen
 	for t := range int32(len(o.tree)) {
-		if drawn(t) && g.tvOn[t] {
-			shown++
-		}
+		shown += on(t)
 	}
 	for i := len(o.steps) - 1; i >= 0 && shown > room; i-- {
 		if s := o.steps[i]; open[s] && !mine[s] && !g.openKid(open, s) {
+			was := near(s)
 			set(s, false)
-			shown += b2i(g.tvOn[s]) - kidsOn(s)
+			shown += near(s) - was
 		}
 	}
 	for _, s := range o.steps {
-		if !drawn(s) || !g.tvOn[s] {
+		if open[s] || !drawn(s) || !g.tvOn[s] {
 			continue
 		}
-		dOn := kidsOn(s) - b2i(g.tvOn[s])
-		if shown+dOn > room {
-			continue
-		}
+		was := near(s)
 		set(s, true)
-		if total() > drawnMost {
+		d := near(s) - was
+		if shown+d > room || total() > drawnMost {
 			set(s, false)
 			continue
 		}
-		shown += dOn
+		shown += d
 	}
 }
 
@@ -1299,9 +1317,17 @@ func (g *Graph) visible(n int32) bool {
 
 // fitView works out the view that shows the nodes drawn at the fitted view, folded for its room
 // (D77, D140): that room depends only on the pane's size, so the view doesn't change as the zoom
-// folds or unfolds them. It eases towards it, unless the user has panned or zoomed; it reports
-// whether it still moves.
-func (g *Graph) fitView(gtx layout.Context, k float32) bool {
+// folds or unfolds them. The nodes go beside the legend's corner or above it, whichever leaves
+// the larger drawing (D214). It eases towards that view, unless the user has panned or zoomed;
+// it reports whether it still moves.
+func (g *Graph) fitView(gtx layout.Context, th *Theme, k float32) bool {
+	if g.fitData != g.graphData {
+		g.pkMost = 0
+		for _, n := range g.graphData.convPacks {
+			g.pkMost += n
+		}
+	}
+	g.legSize = g.legendRoom(gtx, th)
 	if room := g.readableAt(1); g.fitData != g.graphData || g.fitRoom != room {
 		g.fitData, g.fitRoom = g.graphData, room
 		f := g.order.cut(min(room, len(g.fine.nodes)))
@@ -1339,10 +1365,24 @@ func (g *Graph) fitView(gtx layout.Context, k float32) bool {
 	dp := gtx.Metric.PxPerDp
 	margin := 40 * dp
 	w, h := max(maxP.X-minP.X, 0.001), max(maxP.Y-minP.Y, 0.001)
-	sw, sh := max(float32(g.size.X)-2*margin, 1), max(float32(g.size.Y)-2*margin, 1)
-	scale := min(sw/w, sh/h, maxFitScale*dp)
-	scale = max(scale, minScale*dp)
-	centre := minP.Add(maxP).Mul(0.5)
+	fit := func(r image.Rectangle) float32 {
+		sw, sh := max(float32(r.Dx())-2*margin, 1), max(float32(r.Dy())-2*margin, 1)
+		return max(min(sw/w, sh/h, maxFitScale*dp), minScale*dp)
+	}
+	room := image.Rectangle{Max: g.size}
+	scale := fit(room)
+	if g.legSize != (image.Point{}) {
+		leg := g.legendAt(gtx)
+		beside, above := room, room
+		beside.Min.X, above.Max.Y = leg.Max.X, leg.Min.Y
+		room, scale = beside, fit(beside)
+		if s := fit(above); s > scale {
+			room, scale = above, s
+		}
+	}
+	// The world's centre at the room's centre, not the pane's.
+	shift := layout.FPt(room.Min.Add(room.Max)).Mul(0.5).Sub(layout.FPt(g.size).Mul(0.5))
+	centre := minP.Add(maxP).Mul(0.5).Sub(shift.Mul(1 / scale))
 	g.fitScale = scale
 	if g.manual && g.hasView {
 		return false
@@ -1477,7 +1517,7 @@ func (g *Graph) Layout(gtx layout.Context, th *Theme, v *engine.View, win engine
 	}
 	k := g.easing(gtx.Now)
 	moving := g.ease(k)
-	if g.fitView(gtx, k) {
+	if g.fitView(gtx, th, k) {
 		moving = true
 	}
 	g.recut()
@@ -2232,20 +2272,48 @@ func overlaps(rs []image.Rectangle, r image.Rectangle) bool {
 	return false
 }
 
-// drawLegend is the protocol legend in the lower left corner (D72): shape, colour, name and
-// packets in the current window. It isn't clickable in M1.
-func (g *Graph) drawLegend(gtx layout.Context, th *Theme) image.Rectangle {
+// legendRows are the legend's rows with counts.
+func legendRows(counts [4]int64) []string {
 	var rows []string
 	for _, p := range legendOrder {
-		rows = append(rows, fmt.Sprintf("%s  %d", protoName[p], g.legend[p]))
+		rows = append(rows, fmt.Sprintf("%s  %d", protoName[p], counts[p]))
 	}
-	rows = append(rows, "Subnet") // the shaded area (D84)
-	rowH := gtx.Dp(18)
-	sz := boxSize(gtx, th, rows, true)
-	if sz.X > g.size.X/2 || sz.Y > g.size.Y/2 { // it would hide the drawing: left out (#39)
+	return append(rows, "Subnet") // the shaded area (D84)
+}
+
+// legendRoom is the size kept for the legend: as wide as its counts can grow in this view, so
+// the fitted view doesn't shift as they change; zero where it would take more than half the pane
+// and is left out (#39).
+func (g *Graph) legendRoom(gtx layout.Context, th *Theme) image.Point {
+	var most [4]int64
+	for p := range most {
+		most[p] = max(g.pkMost, g.legend[p])
+	}
+	sz := boxSize(gtx, th, legendRows(most), true)
+	if sz.X > g.size.X/2 || sz.Y > g.size.Y/2 {
+		return image.Point{}
+	}
+	return sz
+}
+
+// legendAt is the room kept for the legend in the lower left corner.
+func (g *Graph) legendAt(gtx layout.Context) image.Rectangle {
+	at := image.Pt(gtx.Dp(8), g.size.Y-g.legSize.Y-gtx.Dp(8))
+	return image.Rectangle{Min: at, Max: at.Add(g.legSize)}
+}
+
+// drawLegend is the protocol legend in the lower left corner (D72): shape, colour, name and
+// packets in the current window. It isn't clickable in M1. It returns the room kept for it, which
+// the fitted view keeps clear (D214).
+func (g *Graph) drawLegend(gtx layout.Context, th *Theme) image.Rectangle {
+	if g.legSize == (image.Point{}) {
 		return image.Rectangle{}
 	}
-	return box(gtx, th, image.Pt(gtx.Dp(8), g.size.Y-sz.Y-gtx.Dp(8)), rows, func(i int, at image.Point) {
+	rowH := gtx.Dp(18)
+	room := g.legendAt(gtx)
+	rows := legendRows(g.legend)
+	sz := boxSize(gtx, th, rows, true)
+	return box(gtx, th, image.Pt(room.Min.X, room.Max.Y-sz.Y), rows, func(i int, at image.Point) {
 		c := layout.FPt(at).Add(f32.Pt(0, float32(rowH)/2))
 		r := pulseRadius * gtx.Metric.PxPerDp
 		if i == len(legendOrder) {
