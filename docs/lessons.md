@@ -47,6 +47,13 @@ session the same afternoon.
 - **Shapes, not pixels, set the Graph's GPU cost.** At 1000×640 px, every 1,000 nodes (two disc
   paths) cost about 2 ms of GPU time and every 1,000 pulses with halos about 1.75 ms; edges and
   labels are cheap (spike S13). Budget pulses as well as endpoints.
+- **Many dim edges are the Graph's GPU cost on a weak GPU.** Edges are cheap at a few hundred, but
+  on the Intel UHD, 8,480 translucent edges among 498 nodes took 16 of the frame's 18 ms of GPU
+  time (2–3 ms with them off; pulses, nodes, labels, subnet areas under 0.5 ms each; halos 1 ms).
+  Gio fills each path piece over its bounding box, so the cost follows the edges' ink, not their
+  number. Shorter pieces trade GPU for CPU (32 px: GPU 19 → 11 ms, but a moving frame's CPU 17 →
+  32 ms), so they don't pay. Only fewer edge pixels would. The RTX 5070 draws the same in 1–2 ms,
+  so measure on the weak GPU (S13b, 2026-12-18).
 - **Copying and sorting the engine's tables is not frame-cheap**: 150 ms at 120k endpoints and
   488k conversations (spike S13). Count on another goroutine and hand the frame the result.
 - **In a text table, new text is what costs the frame.** Gio shapes each string it hasn't cached
