@@ -1791,3 +1791,20 @@ Graph's node limit) is the first deferred past the release. *Decision:* a GitHub
 "After v1.0", with no date, holds work deferred past v1.0; it is planned into numbered milestones
 when work resumes after the release. *The price:* none.
 
+**D219. File associations for .pcap and .pcapng (the product owner, 2026-12-18; round M4-F1).**
+Raised by the product owner at the release candidate's look, in M4. Amends D163(1)'s "no file
+association". *Decision:* (1) Only `.pcap` and `.pcapng`; `.cap` is left out (Microsoft Network
+Monitor uses it for a format PulseMap can't read). (2) The MSI registers a PulseMap ProgID
+(`"<install>\pulsemap.exe" "%1"`, the app's icon) and adds it to both extensions'
+`OpenWithProgids`, plus the application's `SupportedTypes` and a `RegisteredApplications` entry, so
+PulseMap shows under right-click → Open with. It does not write the extensions' own handler:
+whatever opens them now (on the product owner's machine, Wireshark, through the machine-wide class
+registration with no user choice) keeps doing so. Uninstalling removes every entry; the installer
+test checks them after install and their absence after uninstall. (3) Windows lets only the user
+set a default (the per-user choice is protected), so PulseMap gets a command, "Make PulseMap the
+default for captures", in the command list and in Settings, opening Windows' Default apps page at
+PulseMap's entry (`ms-settings:defaultapps?registeredAppMachine=PulseMap`, or the Default apps page
+where that link isn't supported). No installer page (it would need WiX's UI extension, and quiet
+and winget installs never show one). *The price:* PulseMap becomes the default only when the user
+picks it; the zip build registers nothing.
+
