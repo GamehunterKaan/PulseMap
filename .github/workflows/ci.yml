@@ -1,4 +1,5 @@
-# The gate on clean machines, on every push (D20, test plan "Every push").
+# The gate on clean machines, on every push (D20, test plan "Every push"). The Windows x64 gate is
+# split in two jobs that run at once, and the fuzz smoke runs once, on arm64 (D242).
 name: ci
 on:
   push:
@@ -12,13 +13,24 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
-      - name: Gate (full)
+      - name: Gate (all but internal/ui under -race)
         shell: pwsh
-        run: ./scripts/gate.ps1 -Scope all
+        run: ./scripts/gate.ps1 -Scope all -Part main -NoFuzz
       - name: Headless render check ran?
         # SPEC Q-2: report whether the GPU-less runner could render, rather than fail on it.
         shell: pwsh
         run: go test -tags noopengl -count=1 -run TestRenderGraphAndTimeline -v ./internal/ui | Select-String -Pattern 'RUN|PASS|FAIL|SKIP'
+
+  windows-ui-race:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Gate (internal/ui under -race, without the picture tests)
+        shell: pwsh
+        run: ./scripts/gate.ps1 -Scope all -Part ui-race
 
   windows-arm64:
     # SPEC §12: the arm64 build runs its tests on arm64, not only cross-built (D161). Render
@@ -40,6 +52,6 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
-      - name: Gate (engine only)
+      - name: Gate (engine only; arm64 fuzzes)
         shell: pwsh
-        run: ./scripts/gate.ps1 -Scope engine
+        run: ./scripts/gate.ps1 -Scope engine -NoFuzz

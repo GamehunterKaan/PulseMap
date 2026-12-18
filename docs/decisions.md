@@ -1856,3 +1856,19 @@ with a floor of 100. `checkRender` logs each picture's count. Every graph_* and 
 reference was redrawn first (cd8f7a8). *The price:* a change that moves a few hundred pixels needs
 its references redrawn in the same commit, and a renderer that draws further off will fail
 where it passed.
+
+**D242. CI splits the Windows gate and fuzzes once (track D, 2026-12-18; the product owner
+approved).** Since D251 CI is the gate, and a run took 11.5 minutes on Windows x64 (run
+50295134305): vet 22 s, `-race` on every package but internal/ui 90 s, internal/ui under `-race`
+411 s (48 s without it, here), the fuzz smoke 110 s (12 targets one after another, in all three
+jobs), the checks and builds 10 s. Arm64 and Linux took about 3.5 minutes. *Decision:*
+(1) `gate.ps1 -Part main` races every package but internal/ui and runs internal/ui without
+`-race`, comparing its pictures (D231). (2) `-Part ui-race`, a job of its own at the same time,
+runs internal/ui under `-race` and skips the tests that only draw pictures or sweep sizes
+(`TestRender*`, `TestVisualPass`, `*SmallSizes` and five Graph and Flows pixel loops: 41 of 214
+tests, 80 % of the time). Indexing, the layout worker, export and the other concurrency tests stay
+under `-race`. (3) The fuzz smoke runs every target at once, and only on arm64 (Windows, so
+internal/update's targets run too); x64 and Linux pass `-NoFuzz`. (4) `-Part all`, the
+default, is still the whole gate in one command. *The price:* the picture tests no longer run
+under `-race`, and a fuzz target that fails only on x64 or Linux is found by the weekly fuzz
+rather than on the push.

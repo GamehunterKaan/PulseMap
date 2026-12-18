@@ -1,10 +1,16 @@
 # The gate: must pass before any push that changes more than docs (CLAUDE.md, D26).
-# Usage: pwsh scripts/gate.ps1 [-Scope all|engine] [-FuzzTime 5s]
+# Usage: pwsh scripts/gate.ps1 [-Scope all|engine] [-Part all|main|ui-race] [-FuzzTime 5s] [-NoFuzz]
 #   all    : everything (Windows)
 #   engine : engine, detection and generator only (Linux CI; the UI needs cgo there, D5)
+# CI splits the Windows x64 gate in two jobs that run at once (D242): -Part main is everything but
+# internal/ui under -race (internal/ui runs without it, comparing pictures); -Part ui-race is only
+# internal/ui under -race, without the picture tests. -Part all (the default) is both. -NoFuzz
+# leaves the fuzz smoke to another job.
 param(
     [ValidateSet('all', 'engine')][string]$Scope = 'all',
-    [string]$FuzzTime = '5s'
+    [ValidateSet('all', 'main', 'ui-race')][string]$Part = 'all',
+    [string]$FuzzTime = '5s',
+    [switch]$NoFuzz
 )
 $ErrorActionPreference = 'Stop'
 Set-Location (Split-Path -Parent $PSScriptRoot)
@@ -21,6 +27,24 @@ function Invoke-Step([string]$Name, [scriptblock]$Body) {
 $pkgs = @(if ($Scope -eq 'engine') { './internal/engine/...', './internal/detect/...', './cmd/pmgen/...' } else { './...' })
 $dirs = @(go list -f '{{.Dir}}' @pkgs 2>$null)
 
+# -race needs cgo and a C compiler (lessons: "Go tooling"); CI runners have one, this machine may not.
+# Go has no race detector on windows/arm64: that runner tests without it, the x64 one with it.
+$race = (Get-Command gcc -ErrorAction SilentlyContinue) -and -not ($IsWindows -and (go env GOARCH) -eq 'arm64')
+$ui = 'github.com/GamehunterKaan/PulseMap/internal/ui'
+# Under -race internal/ui skips the tests that draw pictures or sweep sizes (D242): they take most of
+# its race time and their pixels don't change with it. The tests of real concurrency (indexing,
+# the layout worker, export) stay.
+$pictureTests = '^TestRender|^TestVisualPass$|SmallSizes$|^TestGraph(LabelsAvoidRings|SelectedKeepsLabel|StillFrameSame|EdgePiecesLookSame|LegendCoversNothing)$|^TestFlowsNoCellsWithoutHeader$'
+function Invoke-UIRace {
+    Invoke-Step 'go test -race internal/ui (no pictures)' { $env:CGO_ENABLED = '1'; go test -race -count=1 -skip $pictureTests $ui; $env:CGO_ENABLED = '0' }
+}
+if ($Part -eq 'ui-race') {
+    if (-not $race) { throw 'gate: -Part ui-race needs -race (gcc, and not windows/arm64)' }
+    Invoke-UIRace
+    Write-Host 'gate: pass' -ForegroundColor Green
+    exit 0
+}
+
 Invoke-Step 'gofmt' {
     $bad = if ($dirs) { gofmt -l @dirs } else { @() }
     if ($bad) { $bad | Write-Host; throw 'gate: files need gofmt' }
@@ -28,22 +52,35 @@ Invoke-Step 'gofmt' {
 
 Invoke-Step 'go vet' { go vet @pkgs }
 
-# -race needs cgo and a C compiler (lessons: "Go tooling"); CI runners have one, this machine may not.
-# Go has no race detector on windows/arm64: that runner tests without it, the x64 one with it.
-if ((Get-Command gcc -ErrorAction SilentlyContinue) -and -not ($IsWindows -and (go env GOARCH) -eq 'arm64')) {
-    Invoke-Step 'go test -race' { $env:CGO_ENABLED = '1'; go test -race -count=1 @pkgs; $env:CGO_ENABLED = '0' }
+if ($race) {
+    $others = @(go list @pkgs | Where-Object { $_ -ne $ui })
+    Invoke-Step 'go test -race (all but internal/ui)' { $env:CGO_ENABLED = '1'; go test -race -count=1 @others; $env:CGO_ENABLED = '0' }
+    if ($Scope -eq 'all') {
+        Invoke-Step 'go test internal/ui (pictures compared, D231)' { $env:CGO_ENABLED = '0'; go test -count=1 $ui }
+        if ($Part -eq 'all') { Invoke-UIRace }
+    }
 } else {
     Write-Host '   (no gcc, or windows/arm64: running tests without -race; CI on x64 runs them with -race)' -ForegroundColor Yellow
     Invoke-Step 'go test' { go test -count=1 @pkgs }
 }
 $env:CGO_ENABLED = '0'
 
-Invoke-Step "fuzz smoke ($FuzzTime per target)" {
-    foreach ($p in @(go list @pkgs)) {
-        foreach ($f in @(go test -list '^Fuzz' $p | Where-Object { $_ -like 'Fuzz*' })) {
-            go test -run '^$' -fuzz "^$f`$" -fuzztime $FuzzTime $p
-            if ($LASTEXITCODE) { throw "gate: fuzz $f in $p failed" }
+# Every target at once (D242): each fuzzes for $FuzzTime of wall time, so the smoke takes about one
+# target's time rather than their sum.
+if (-not $NoFuzz) {
+    Invoke-Step "fuzz smoke ($FuzzTime per target, at once)" {
+        $targets = foreach ($p in @(go list @pkgs)) {
+            foreach ($f in @(go test -list '^Fuzz' $p | Where-Object { $_ -like 'Fuzz*' })) { [pscustomobject]@{ Pkg = $p; Fn = $f } }
         }
+        $fuzzTime = $FuzzTime
+        $runs = $targets | ForEach-Object -ThrottleLimit 16 -Parallel {
+            $out = go test -run '^$' -fuzz "^$($_.Fn)`$" -fuzztime $using:fuzzTime $_.Pkg 2>&1
+            [pscustomobject]@{ Name = "$($_.Fn) in $($_.Pkg)"; Code = $LASTEXITCODE; Out = ($out -join "`n") }
+        }
+        foreach ($r in $runs) { Write-Host "   $($r.Name): $(if ($r.Code) { 'FAIL' } else { 'ok' })" }
+        $bad = @($runs | Where-Object Code)
+        if ($bad) { $bad | ForEach-Object { Write-Host $_.Out }; throw "gate: fuzz failed: $($bad.Name -join ', ')" }
+        if (-not $runs) { throw 'gate: no fuzz targets found' }
     }
 }
 
