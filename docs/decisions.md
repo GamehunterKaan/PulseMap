@@ -1722,3 +1722,14 @@ for 225 MB kept), not by the flow map. *Decision:* #47, measuring slices sized o
 both copies live, is in M4 for track A, under the same bar as #32 (at least 64 MiB off the median
 peak at the caps, at most 3 % slower), landed only if it clears it. *The price:* none to the
 release; the peak already sits under D201's 1.3 GiB.
+
+**D216. One time format per capture (the product owner, 2026-12-18; round M4-T1).** The M4
+visual pass found times past an hour mixing two formats in one line ("4:03.555 / 4:45:06": four
+minutes beside four hours, and "First seen 27:45.232" beside "Last seen 4:44:49"), because each
+offset chose its format from its own size (D121(1)). *Decision:* the capture's length chooses
+the format for all its offsets: under an hour m:ss.mmm as before; an hour or longer, every
+offset is h:mm:ss.mmm ("0:04:03.555 / 4:45:06.000") in the bar, the Timeline's axis, Details
+and hover text. The bar's time no longer changes width as the playhead crosses an hour.
+Amends D121(1). *The price:* long captures show a leading "0:" and milliseconds where they
+were dropped.
+

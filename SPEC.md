@@ -563,7 +563,8 @@ dir       = "src" | "dst"
   under the header, two rows and the footer or the protocol and 80 dp of A, the Graph under
   140 × 100 dp. A note that can't fit whole words in the pane is left out.
 - **Times** (D121(1)): the bar and the Timeline's axis show offsets since the first packet
-  (m:ss.mmm, h:mm:ss past an hour); Details and hover text show the offset and the clock time in
+  (m:ss.mmm; in a capture an hour or longer, every offset is h:mm:ss.mmm, so the bar, the
+  axis, Details and hover text share one format, D216); Details and hover text show the offset and the clock time in
   local time with its UTC offset ("0:12.345 · 14:02:23.801 +03:00"; a date where a moment stands
   alone). No setting.
 - **Selection and filter** are shared by every pane. Each pane kind registers its drawing and
