@@ -4,13 +4,15 @@
 
 A native Windows desktop app that shows how traffic moves in a packet capture: who talks to whom,
 when, how much, and what stands out. It is for network engineers, security analysts and learners
-who want the overview of a capture and a quick way around it. For packet-by-packet dissection it
-hands what you pick to Wireshark.
+who want the overview of a capture and a quick way around it. It points out what looks unusual
+(scans, floods, beaconing, TCP trouble and more), and for packet-by-packet dissection it hands
+what you pick to Wireshark.
 
 PulseMap reads pcap and pcapng files, works offline, needs nothing else installed and has no
 network listener.
 
-**Status:** v1.0 is not released yet; it is planned for the end of the M4 milestone. The design is
+**Status:** v1.0 is not released yet: every v1 feature is in, and the M4 milestone prepares the
+release. The design is
 in [SPEC.md](SPEC.md) and the reasons behind it in [docs/decisions.md](docs/decisions.md). The
 earlier Python version is kept at the `python-final` tag.
 
@@ -44,7 +46,8 @@ indexed. The index is cached, so a capture opened before opens at once. Captures
 the index lives on disk, not in memory.
 
 PulseMap decodes Ethernet, IPv4, IPv6, TCP, UDP and ICMP. Its endpoints are IP addresses; frames
-without IP (ARP, LLDP and the like) are counted but not drawn. Malformed or truncated packets are
+without IP (ARP, LLDP and the like) are counted but not drawn, though ARP and IPv6 neighbour
+discovery feed the MAC address findings. Malformed or truncated packets are
 counted by kind and skipped, never fatal.
 
 ## Command line
@@ -72,16 +75,17 @@ it, and Escape clears the selection.
 
 - **Graph**: endpoints as rings sized by their traffic and conversations as edges, with pulses
   moving along them as the playhead plays. Subnets are shaded and named; zoomed out, busy subnets
-  fold into one node and unfold as you zoom in.
+  fold into one node and unfold as you zoom in. Findings' subjects get a red ring.
 - **Matrix**: the busiest endpoints against each other; each cell is what one sent the other.
 - **Lanes**: the busiest conversations over time, one row each, on a linear, per-lane or log scale.
 - **Timeline**: the window's activity and the playhead. Click or drag to seek, scroll to zoom the
-  window, Shift+scroll to move it; the strip above it shows the whole capture.
-- **Flows**: every flow in the window, sortable by any column; Ctrl+C copies rows for a
-  spreadsheet.
+  window, Shift+scroll to move it; the strip above it shows the whole capture, and both mark
+  each finding's time.
+- **Flows**: every flow in the window, sortable by any column, with each TCP flow's resent,
+  zero-window and duplicate-ACK counts; Ctrl+C copies rows for a spreadsheet.
 - **Details**: a summary of the selection, or of the capture and the window when nothing is
   selected; its listed endpoints, conversations and flows are selectable too.
-- **Findings**: see below.
+- **Findings**: what stands out in the capture; see [Findings](#findings).
 
 Panes dock: drag a tab onto another pane's edge or centre, close it with its ×, reopen it with
 "Show … pane" in the command list, and "Reset layout" brings back the default. The layout is kept
@@ -99,6 +103,7 @@ list. The main shortcuts:
 |---|---|
 | Ctrl+O | Open a capture |
 | Ctrl+F | Edit the filter |
+| Ctrl+Shift+F | Search the findings |
 | Space | Play or pause |
 | + and − | Speed up or slow down |
 | Home, End | Move the playhead to the capture's start or end |
@@ -129,6 +134,8 @@ icmp or (udp portrange 5000-5100)
 
 - Words: `ip`, `ip6`, `tcp`, `udp`, `icmp`, `host ADDR`, `net CIDR`, `port N`,
   `portrange N-N`, each `host`, `net`, `port` and `portrange` optionally with `src` or `dst`.
+- `finding` matches the flows of the findings: any (`finding`), one kind (`finding scan.port`)
+  or one family (`finding scan`).
 - Combine with `and` (`&&`), `or` (`||`), `not` (`!`) and parentheses; `and` binds tighter than
   `or`.
 - Addresses are IPv4 or IPv6 literals: no host or service names, so nothing is looked up.
@@ -151,15 +158,61 @@ Exports wait for indexing to finish and can be cancelled from the bar.
 
 ## Findings
 
-*To come with M3: what the Findings pane shows and how to tune it.*
+When a capture has been indexed, PulseMap looks through it for what stands out and lists what it
+found in the Findings pane. Detection runs on your machine, from the index, and its results are
+kept in the index cache, so a capture opened again shows its findings at once.
+
+It looks for 46 kinds of finding in 12 families:
+
+| Family | For example |
+|---|---|
+| Scans | port scans, host and ping sweeps, slow scans, UDP scans, odd TCP flags |
+| Connections | SYN floods, half-open, failed and reset-heavy connections, repeated short connections |
+| Outliers | an endpoint talking to far more peers than the others (fan-out, fan-in) |
+| Spikes | a second far busier than usual: the capture's, a protocol's, an endpoint's, a conversation's, broadcast or multicast |
+| ICMP messages | ICMP bursts, many unreachable or time-exceeded messages, redirects, several routers advertising |
+| Beaconing | connections to one service starting at evenly spaced times |
+| Patterns | long-lived and most one-sided flows, amplification, heavy port-53 traffic, several DHCP servers |
+| Headers | odd addresses, unusual IP protocols, small fragments, TTL changes |
+| TCP health | resent or out-of-order segments, zero windows, duplicate ACKs |
+| MAC addresses | a changed MAC, two MACs for one address, gratuitous announcements, address sweeps (from ARP and neighbour discovery) |
+| Context | what to keep in mind when reading the rest: a gap in time, one direction only, out-of-order timestamps, packets captured twice, full tables |
+| Watch rules | traffic matching a filter of your own (below) |
+
+Each finding has a strength (low, medium or high, shown as a three-step meter; context findings
+show an "i" instead), its subject (an endpoint, a conversation, a flow, a protocol or the capture)
+and a summary in numbers, such as "reached 100 ports in 5s, 95 % unanswered or refused". A finding
+is a lead, not a verdict: a busy server, a backup or a capture taken on one side of a link can
+look unusual too.
+
+- A click or Enter on a finding selects its subject and moves the playhead to its start. The Graph
+  rings each finding's subject in coral red (crimson in the light theme), thicker the stronger,
+  and the Timeline marks each finding's time; context findings are marked nowhere.
+- Above the list: a search (Ctrl+Shift+F; a subnet such as `10.0.0.0/24` finds the findings about
+  its addresses), a Strength menu, a Kinds checklist, "In window" and "Matching filter". Strength
+  and Kinds also decide which findings the Graph and Timeline mark. The footer counts what shows
+  and sorts by strength, time or kind.
+- "Filter to this finding" applies a filter showing the flows of that kind of finding on its
+  hosts, such as `finding scan.port and host 10.0.0.5`. "Copy Wireshark filter" copies a MAC
+  finding's ARP frames as a Wireshark filter, and the export commands include them.
+
+**Detection settings**, from the last entry of the Kinds menu or "Show Detection settings pane",
+switches each kind on or off and changes its thresholds (how many ports make a scan, within how
+many seconds, and so on). Detection runs again a second after the last change; only what differs
+from the defaults is saved, and "Reset all to defaults" undoes it all.
+
+**Watch rules** turn a filter into findings: every conversation the rule's filter matches, with at
+least the packets you set, becomes a finding of the strength you choose. Add one with "Add rule"
+in Detection settings, or with "Save filter as watch rule" while a filter is in effect. Rules are
+saved in `settings.json` with their filters, addresses included; at most 32.
 
 ## Settings and files
 
 | What | Where |
 |---|---|
-| Layout and settings (theme, Lanes scale) | `%APPDATA%\PulseMap\layout.json`, `settings.json` |
-| Update check choice | `%APPDATA%\PulseMap\update.json` |
-| Index cache (up to 10 GB; "Clear index cache" empties it) | `%LOCALAPPDATA%\PulseMap\index\` |
+| Layout and settings (theme, Lanes scale, detection settings and watch rules) | `%APPDATA%\PulseMap\layout.json`, `settings.json` |
+| Update check choice and the last release seen | `%APPDATA%\PulseMap\update.json` |
+| Index cache, findings included (up to 10 GB; "Clear index cache" empties it) | `%LOCALAPPDATA%\PulseMap\index\` |
 | Logs (one file per run, the last ten kept) | `%LOCALAPPDATA%\PulseMap\logs\` |
 
 The theme follows Windows' light or dark setting unless you pick one with "Theme: dark" or
@@ -170,9 +223,11 @@ captures themselves and never leaves your profile.
 ## Network and updates
 
 PulseMap has no network listener, and its only network call is the update check, which is off
-unless you agree to it when PulseMap first asks. Turned on, it asks GitHub at most once a day
-whether a newer release exists and, if so, shows a notice with a link. It never downloads
-anything, sends nothing but the request, and keeps quiet when it fails. It goes through the
+unless you agree to it. At first launch a strip along the window's top asks, with [Check daily]
+and [No thanks]; the command "Check for updates daily" changes the answer later. Turned on, it
+asks GitHub at most once a day whether a newer release exists and, if so, says so in the same
+strip with [Open release page] and [Dismiss], which hides it until a newer release. It never
+downloads anything, sends nothing but the request, and keeps quiet when it fails. It goes through the
 proxy in the `HTTPS_PROXY` environment variable when that is set, otherwise through the proxy
 script or proxy server set in Windows' proxy settings. It doesn't use "Automatically detect
 settings", and it can't sign in to a proxy that asks for a password.
