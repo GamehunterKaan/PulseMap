@@ -87,6 +87,13 @@ func (h *harness) drag(from, to f32.Point, release bool) {
 	}
 }
 
+// TestMain pins the clock zone (D121(1)) so the render references show the same clock times on
+// every machine, whatever its own zone.
+func TestMain(m *testing.M) {
+	clockZone = time.UTC
+	os.Exit(m.Run())
+}
+
 // screenshot renders the last frame headless.
 func (h *harness) screenshot() *image.RGBA {
 	h.t.Helper()
