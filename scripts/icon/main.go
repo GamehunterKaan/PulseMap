@@ -258,7 +258,7 @@ func socialPreview() *image.NRGBA {
 	// the pixels are the same on every architecture.
 	draw.Draw(dst, image.Rect(120, 160, 440, 480), render(mark(320), 320), image.Point{}, draw.Over)
 	say(dst, gobold.TTF, 120, text, 500, 330, "PulseMap")
-	say(dst, goregular.TTF, 36, muted, 506, 400, "See how traffic moves in a packet capture")
+	say(dst, goregular.TTF, 36, muted, 506, 400, "Every packet, in motion")
 	out := image.NewNRGBA(dst.Bounds())
 	draw.Draw(out, out.Bounds(), dst, image.Point{}, draw.Src)
 	return out
