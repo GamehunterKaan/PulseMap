@@ -1688,7 +1688,9 @@ manual visual pass becomes an automated one: a PNG of every pane and menu in bot
 by the main session, plus the product owner's one-minute look on the release candidate. (3) The
 cheat sheet opens as a popup from a "?" button at the filter field's right end, from F1 while the
 field has the caret, and from a "Filter cheat sheet" command; it lists the keywords (`host`, `net`,
-`port`, `proto`, `finding`, `and`, `or`, `not`, parentheses) with examples. (4) Tracks by
+`port`, `proto`, `finding`, `and`, `or`, `not`, parentheses) with examples. (Corrected when built,
+f924744: the grammar has no `proto`; the sheet lists the protocol words `tcp`, `udp`, `icmp`, `ip`
+and `ip6`.) (4) Tracks by
 directory: B, release (`cmd/pulsemap`, `.github`, `scripts`, README; D160–D169); C, the window
 (`internal/ui` but the Graph's drawing files; D230–D239); D, Graph drawing (`internal/ui/graph*.go`
 and its spikes, for M4 only; D240–D249); A, the engine (D220–D229). The main session continues
