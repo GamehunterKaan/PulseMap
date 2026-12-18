@@ -1747,3 +1747,14 @@ on amd64 only. The Graph's property tests run on both. An unmarked picture that 
 a failure, never a reason to mark it. The arm64 CI job runs the full gate, `-NoUiTests` gone.
 *The price:* the arm64 job no longer proves the Graph's pixels, and one capture lays out
 differently on arm64 and x64 (each is still deterministic on its own).
+
+**D217. The Graph's node limit stays 500 until moving frames are faster (the product owner,
+2026-12-18; round M4-G1).** #6's first landing (5d6bb1c, spike S13b) made still frames cheap
+(1,797 nodes: 77–85 → 11–15 ms headless on the RTX 5070), but frames where the nodes move (pan,
+zoom, settling) now set the limit (777 nodes 22–23 ms, 1,797 nodes 39–40 ms). *Decision:* N
+stays 500 (D44) while track D cuts the moving frames (a pan replays the kept layers under an
+offset; then zoom and the label checks). N is raised afterwards to the largest value whose moving
+frames fit the frame budget on the weaker GPU (the Intel UHD) as well as the RTX 5070, measured
+headless and then checked in a real window (D194). *The price:* captures with more than 500
+endpoints keep folding at today's level until then.
+
