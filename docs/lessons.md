@@ -201,6 +201,13 @@ session the same afternoon.
   `spikes/gpu` logs the adapter (`IDXGIDevice.GetAdapter`), every adapter and the power state.
   The coarse clock is the test process's: in the app, with its window open, `time.Now` and Gio's
   frame time step by about 0.5 ms (test-results, 2026-12-17).
+- **To time on a given GPU, build against a patched Gio, not an overlay.** Adapter 0 changes
+  with the display (the RTX 5070 on 2026-12-18), and `go test -overlay` refuses files in the
+  module cache. What works: copy gioui.org into the spike, make `d3d11.CreateDevice` take
+  `EnumAdapters(n)` (driver type UNKNOWN once an adapter is given), and run with a copy of go.mod
+  that adds `replace gioui.org => <copy>`, passed as `-modfile` (`spikes/s13b/uhd`). No Windows
+  setting changes. The weaker GPU tells a different story: the Intel UHD is GPU-bound where the
+  RTX is CPU-bound (test-results, 2026-12-18).
 
 ### This machine
 - **Use `python3`, not `python`, from Git Bash here.** A stray `python -` waited forever on stdin (the
