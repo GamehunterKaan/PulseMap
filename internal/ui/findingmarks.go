@@ -217,7 +217,7 @@ func (t *Timeline) activityMarks(gtx layout.Context, th *Theme, size image.Point
 			x0, x1 := int(max(toX(s.Start), 0)), int(min(toX(s.End), float32(size.X)))
 			t.rs = append(t.rs, image.Rect(x0, 0, max(x1, x0+1), size.Y))
 		}
-		rects(gtx.Ops, t.rs, withAlpha(th.Playhead, 0x22))
+		rects(gtx.Ops, t.rs, th.Tint)
 	}
 	list, _, _ := t.s.view().Findings()
 	m := &t.winM

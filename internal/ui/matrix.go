@@ -370,7 +370,7 @@ func (p *Matrix) draw(gtx layout.Context, th *Theme, d *matrixData) {
 				image.Rect(g.Min.X+i*cs, g.Min.Y, g.Min.X+i*cs+cs, g.Max.Y))
 		}
 	}
-	rects(gtx.Ops, band, withAlpha(warm, 0x1c))
+	rects(gtx.Ops, band, th.Tint)
 	// Cell lines, and subnets' borders.
 	var lines, borders []image.Rectangle
 	bw := gtx.Dp(1.5)

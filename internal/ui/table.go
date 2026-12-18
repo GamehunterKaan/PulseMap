@@ -187,10 +187,10 @@ func (t *table) layout(gtx layout.Context, th *Theme, tv tableView) {
 		row := image.Rect(0, y, size.X-bw, y+rh)
 		switch tv.strength(r) {
 		case selected:
-			fillRect(gtx.Ops, row, withAlpha(warm, 0x48))
+			fillRect(gtx.Ops, row, th.TintStrong)
 			fillRect(gtx.Ops, image.Rect(0, y, gtx.Dp(3), y+rh), warm)
 		case carriesSelected:
-			fillRect(gtx.Ops, row, withAlpha(warm, 0x1c))
+			fillRect(gtx.Ops, row, th.Tint)
 		}
 		if tv.focused && r == t.cursor {
 			frame(gtx.Ops, row, max(gtx.Dp(1), 1), th.TextMuted)

@@ -186,7 +186,7 @@ func (p *Findings) layout(gtx layout.Context, th *Theme) {
 	p.small.prepare(th, gtx.Sp(12))
 	for _, b := range banners(st) {
 		r := image.Rect(0, top, size.X, top+gtx.Dp(findingBanner))
-		fillRect(gtx.Ops, r, withAlpha(th.Playhead, 0x24))
+		fillRect(gtx.Ops, r, th.Tint)
 		fillRect(gtx.Ops, image.Rect(0, r.Min.Y, gtx.Dp(3), r.Max.Y), th.Playhead)
 		label(gtx, th, "!", gtx.Dp(10), top+gtx.Dp(4), 13, th.WarmText, true)
 		p.small.fitPaint(gtx, b, gtx.Dp(24), top, size.X-gtx.Dp(32), r.Dy(), false, th.Text)
