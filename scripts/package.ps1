@@ -27,25 +27,36 @@ Remove-Item -Recurse -Force $Out -ErrorAction SilentlyContinue
 New-Item -ItemType Directory $Out | Out-Null
 $env:CGO_ENABLED = '0'
 $env:GOOS = 'windows'
+function Build-Exe([string]$Dir, [string]$Stamp) {
+    go build -trimpath -tags noopengl -ldflags "-s -w -H=windowsgui -X main.version=$Stamp" -o (Join-Path $Dir 'pulsemap.exe') ./cmd/pulsemap
+    if ($LASTEXITCODE) { throw "package: build windows/$env:GOARCH $Stamp failed" }
+}
 try {
     foreach ($arch in 'amd64', 'arm64') {
         $name = "PulseMap-$Version-windows-$arch"
         $dir = Join-Path $Out $name
         New-Item -ItemType Directory $dir | Out-Null
         $env:GOARCH = $arch
-        go build -trimpath -tags noopengl -ldflags "-s -w -H=windowsgui -X main.version=$Version" -o (Join-Path $dir 'pulsemap.exe') ./cmd/pulsemap
-        if ($LASTEXITCODE) { throw "package: build windows/$arch failed" }
+        Build-Exe $dir $Version
         Copy-Item LICENSE, README.md $dir
         Compress-Archive -Path "$dir/*" -DestinationPath (Join-Path $Out "$name.zip")
         if ($MsiVersion) {
             $msiArch = @{ amd64 = 'x64'; arm64 = 'arm64' }[$arch]
-            $builds = @(, @($MsiVersion, (Join-Path $Out "$name.msi")))
-            if ($TestOut) { $builds += , @($nextVersion, (Join-Path $TestOut "$arch-next.msi")) }
+            $builds = @(, @($MsiVersion, (Join-Path $Out "$name.msi"), $dir))
+            if ($TestOut) {
+                # The upgrade test's MSI carries an exe stamped "+next", so the test can tell which
+                # one runs after the upgrade (D163(5)).
+                $nextDir = Join-Path $TestOut "$arch-next-exe"
+                New-Item -ItemType Directory -Force $nextDir | Out-Null
+                Build-Exe $nextDir "$Version+next"
+                $builds += , @($nextVersion, (Join-Path $TestOut "$arch-next.msi"), $nextDir)
+            }
             foreach ($b in $builds) {
-                wix build -arch $msiArch -d "Version=$($b[0])" -d "ExeDir=$dir" -d "Root=$PWD" -o $b[1] scripts/pulsemap.wxs
+                wix build -arch $msiArch -d "Version=$($b[0])" -d "ExeDir=$($b[2])" -d "Root=$PWD" -o $b[1] scripts/pulsemap.wxs
                 if ($LASTEXITCODE) { throw "package: MSI windows/$arch $($b[0]) failed" }
                 Remove-Item ([IO.Path]::ChangeExtension($b[1], '.wixpdb')) -ErrorAction SilentlyContinue
             }
+            if ($TestOut) { Remove-Item -Recurse -Force $nextDir }
         }
         Remove-Item -Recurse -Force $dir
     }

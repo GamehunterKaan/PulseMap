@@ -1188,8 +1188,12 @@ without a reboot (exit 0) and leave the open copy running until it is closed: Re
 finds nothing to close, because Windows Installer moves the running exe aside into
 `C:\Config.Msi` (deleted at the next restart) and installs the new one, or removes everything, around it.
 The next start runs the new version. Seen on Windows Server 2025 (x64) and Windows 11 (arm64)
-(dry run 50280280478's log); no Windows 10 runner exists. *The price:* an admin prompt
-naming an unknown publisher while unsigned (Q-3); release candidates are tested from the zip only.
+(dry run 50280280478's log); no Windows 10 runner exists. This is what Windows Installer does,
+not something chosen: the test now proves it (the newer test MSI's exe is stamped `+next`, and
+a second start logs it; no pending rename names PulseMap's folder), and the price below
+includes it. *The price:* an admin prompt
+naming an unknown publisher while unsigned (Q-3); release candidates are tested from the zip only;
+a PulseMap left open through an upgrade runs the old version until it is closed.
 
 **D164. The winget manifest (track B, 2026-12-17).**
 *Decision:* `scripts/winget.ps1` writes `manifests/g/GamehunterKaan/PulseMap/<version>/` (schema

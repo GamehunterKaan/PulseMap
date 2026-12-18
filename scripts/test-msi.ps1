@@ -35,6 +35,23 @@ function Start-App {
     }
     if ($p.MainWindowHandle -eq 0) { throw 'test-msi: pulsemap.exe showed no window in 15 s' }
     Write-Host "test-msi: PulseMap is running ($((Get-App).Count) processes: the window and its crash monitor)"
+    $p
+}
+
+# The version a run of PulseMap logged on its first line ("pulsemap <version>, …"); its log is
+# named with its pid (D160).
+function Get-RunVersion($Process) {
+    $f = Get-ChildItem (Join-Path $env:LOCALAPPDATA 'PulseMap\logs') -Filter "pulsemap-*-$($Process.Id).log"
+    if (-not $f) { throw "test-msi: no log for pid $($Process.Id)" }
+    $m = Select-String -LiteralPath $f[0].FullName -Pattern 'pulsemap (\S+), windows/' | Select-Object -First 1
+    if (-not $m) { throw "test-msi: $($f[0].Name) doesn't name the version" }
+    $m.Matches[0].Groups[1].Value
+}
+
+# PendingFileRenameOperations naming PulseMap's folder: what would need a reboot to finish.
+function Get-PendingRenames {
+    @((Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager' -ErrorAction SilentlyContinue).PendingFileRenameOperations |
+        Where-Object { $_ -like "*$dir*" })
 }
 
 # What msiexec did about the running app: its exit code, the processes left, Restart Manager's lines.
@@ -99,7 +116,8 @@ try {
     # With PulseMap open, the upgrade completes without a reboot and leaves the open copy running:
     # Restart Manager finds nothing to close, as the old product's exe is moved aside (deleted at
     # the next restart) and the new one installed beside it. The next start is the new version.
-    Start-App
+    $old = Start-App
+    $oldVersion = Get-RunVersion $old
     $before = @(Get-App | ForEach-Object Id)
     $code = Invoke-Msiexec i $Next
     Write-Outcome "upgrade to $vNext" $code
@@ -107,7 +125,16 @@ try {
     if ($code -ne 0 -or $kept.Count -ne $before.Count) {
         throw "test-msi: the upgrade with PulseMap open exited $code and left $($kept.Count) of its $($before.Count) processes running"
     }
+    if ($pending = Get-PendingRenames) { throw "test-msi: the upgrade left renames for the next restart: $pending" }
     Test-Installed $vNext
+    # The exe on disk is the new build (package.ps1 stamps the test's newer one "+next"): a second
+    # start runs it, while the open copy still runs the old one.
+    $new = Start-App
+    $newVersion = Get-RunVersion $new
+    if ($oldVersion -like '*+next' -or $newVersion -ne "$oldVersion+next") {
+        throw "test-msi: before the upgrade PulseMap ran $oldVersion, after it $newVersion"
+    }
+    Write-Host "test-msi: the open copy runs on as $oldVersion; started again it is $newVersion"
     Write-Host "test-msi: upgraded to $vNext, one entry"
 
     $null = Invoke-Msiexec i $Msi -MustFail
@@ -116,10 +143,11 @@ try {
 
     # Uninstalled with PulseMap open (still the copy from before the upgrade), it is removed
     # without a reboot; the open copy runs on until closed, its moved exe deleted at the next restart.
-    if (-not (Get-App)) { Start-App }
+    if (-not (Get-App)) { $null = Start-App }
     $code = Invoke-Msiexec x $Next
     Write-Outcome 'uninstall' $code
     if ($code -ne 0) { throw "test-msi: the uninstall with PulseMap open exited $code, wanting a reboot" }
+    if ($pending = Get-PendingRenames) { throw "test-msi: the uninstall left renames for the next restart: $pending" }
 } finally {
     Get-App | Stop-Process -Force -ErrorAction SilentlyContinue
 }
