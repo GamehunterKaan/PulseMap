@@ -205,7 +205,7 @@ session the same afternoon.
   with the display (the RTX 5070 on 2026-12-18), and `go test -overlay` refuses files in the
   module cache. What works: copy gioui.org into the spike, make `d3d11.CreateDevice` take
   `EnumAdapters(n)` (driver type UNKNOWN once an adapter is given), and run with a copy of go.mod
-  that adds `replace gioui.org => <copy>`, passed as `-modfile` (`spikes/s13b/uhd`). No Windows
+  that adds `replace gioui.org => <copy>`, passed as `-modfile` (`spikes/s13b/uhd`, the patched file kept in `_patch` so `go vet ./...` skips it). No Windows
   setting changes. The weaker GPU tells a different story: the Intel UHD is GPU-bound where the
   RTX is CPU-bound (test-results, 2026-12-18).
 
