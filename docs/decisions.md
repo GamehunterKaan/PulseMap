@@ -1769,3 +1769,10 @@ misread); A + C (37 of 39, none misread, and the default layout, where nodes blo
 neighbour's label beside it). *Decision:* A + C, for the one selected endpoint (a selection of
 several, or a folded node, keeps D78's rule). *The price:* its label hides the edges under it,
 and where it can't be placed a neighbour may lose its label.
+
+**D218. Work past v1.0 goes to an "After v1.0" milestone (the product owner, 2026-12-18; round
+M4-M1).** Every issue sits in a milestone (product owner, 2026-12-11), and #51 (raising the
+Graph's node limit) is the first deferred past the release. *Decision:* a GitHub milestone
+"After v1.0", with no date, holds work deferred past v1.0; it is planned into numbered milestones
+when work resumes after the release. *The price:* none.
+
