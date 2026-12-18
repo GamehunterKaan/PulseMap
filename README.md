@@ -16,6 +16,20 @@ release. The design is
 in [SPEC.md](SPEC.md) and the reasons behind it in [docs/decisions.md](docs/decisions.md). The
 earlier Python version is kept at the `python-final` tag.
 
+![The Graph with findings ringed, Findings and Details beside it, the Timeline below](docs/images/graph-findings-dark.png)
+*The Graph: who talks to whom, with findings ringed; Findings and Details on the right, the
+Timeline and its window below.*
+
+![The Matrix in the light theme](docs/images/matrix-light.png)
+*The Matrix: rows send, columns receive, the selection's rows and columns marked.*
+
+![Lanes, one row per conversation](docs/images/lanes-dark.png)
+*Lanes: each busy conversation's packets over time, each direction on its own side.*
+
+The screenshots show the Neris botnet capture from the
+[CTU-13 dataset](https://www.stratosphereips.org/datasets-ctu13) (Stratosphere Laboratory, Czech
+Technical University in Prague).
+
 ## Install
 
 PulseMap runs on Windows 10 22H2 and Windows 11, x64 and arm64. Releases are on the
