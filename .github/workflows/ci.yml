@@ -7,6 +7,8 @@ on:
     paths-ignore: ['**/*.md', 'docs/**', 'LICENSE']
   pull_request:
     paths-ignore: ['**/*.md', 'docs/**', 'LICENSE']
+  # The release workflow runs this gate as its own job (D169).
+  workflow_call:
 
 jobs:
   windows:

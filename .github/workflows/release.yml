@@ -1,5 +1,5 @@
-# The release (SPEC §11, D10, D161, D163). On a version tag (v1.0.0, v1.0.0-rc.1) it runs the
-# gate, packages both architectures as zips and MSIs, installs, upgrades and uninstalls each MSI on
+# The release (SPEC §11, D10, D161, D163, D169). On a version tag (v1.0.0, v1.0.0-rc.1) it runs
+# CI's gate and, at the same time, packages both architectures as zips and MSIs, installs, upgrades and uninstalls each MSI on
 # its own architecture, and opens a draft release, which the product owner publishes. A prerelease
 # publishes no MSI: its MSI version would be its release's. Unpublished builds' MSIs are version
 # 0.0.<run number>. Run by hand (gh workflow run release.yml --ref <branch>) it is the dry run: it builds
@@ -14,6 +14,11 @@ permissions:
   contents: read
 
 jobs:
+  # CI's gate, its jobs in parallel, beside the packaging and MSI tests rather than before them
+  # (D169). A red gate still blocks the release, which needs it.
+  gate:
+    uses: ./.github/workflows/ci.yml
+
   build:
     runs-on: windows-latest
     steps:
@@ -21,9 +26,6 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
-      - name: Gate (full)
-        shell: pwsh
-        run: ./scripts/gate.ps1 -Scope all
       - name: WiX 5.0.2 (D200)
         run: dotnet tool install --global wix --version 5.0.2
       - name: Package
@@ -88,7 +90,7 @@ jobs:
 
   release:
     if: github.ref_type == 'tag'
-    needs: [build, msi-arm64]
+    needs: [gate, build, msi-arm64]
     runs-on: ubuntu-latest
     permissions:
       contents: write
