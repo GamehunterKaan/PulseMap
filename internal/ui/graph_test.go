@@ -960,3 +960,37 @@ func discOverlaps(c f32.Point, r float32, rect image.Rectangle) bool {
 	dx, dy := c.X-x, c.Y-y
 	return dx*dx+dy*dy < r*r
 }
+
+// A frame drawn while the nodes stand still reuses what the last frame built (#6): it looks the
+// same as one built afresh, while the pulses move and after the theme changes.
+func TestGraphStillFrameSame(t *testing.T) {
+	h := newHarness(t, DarkPalette, "../../testdata/net-small.pcapng", image.Pt(1000, 640), 0.4)
+	g := &h.v.graph
+	span := h.v.capture.Span()
+	check := func(what string) {
+		t.Helper()
+		for range 3 {
+			h.v.playhead += (span.End - span.Start) / 500 // pulses move, nodes don't
+			h.frame()
+		}
+		if !g.unmoved {
+			t.Fatalf("%s: the nodes still move", what)
+		}
+		kept := h.screenshot()
+		g.stillCut = nil // built afresh
+		h.frame()
+		if g.unmoved {
+			t.Fatalf("%s: not built afresh", what)
+		}
+		if d, bad := compare(kept, h.screenshot()); bad > 0 {
+			t.Errorf("%s: %d pixels differ (most %d)", what, bad, d)
+		}
+	}
+	check("dark")
+	h.v.th = h.v.th.with(LightPalette)
+	h.frame()
+	if h.v.th.Palette.Name != LightPalette.Name {
+		t.Fatal("the theme didn't change")
+	}
+	check("light")
+}

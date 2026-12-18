@@ -136,6 +136,24 @@ type Graph struct {
 	from      []int32
 	nodeRects []image.Rectangle
 	inked     edgeGrid // which cells of the pane edges cross, for labels to keep off
+
+	// Still frames (#6): kept while the nodes are drawn where and as the last frame drew them.
+	vis        []bool // by node: visible this frame
+	unmoved    bool   // the nodes are drawn where and as last frame: see Layout
+	stillCut   *graphCut
+	stillDp    float32
+	stillSize  image.Point
+	stillPal   Palette
+	stillPiece float32
+	stillScr   []f32.Point
+	stillVis   []bool
+	shadeLayer stillLayer             // the subnets' areas
+	dimInked   edgeGrid               // the dim edges' cells, kept while the nodes don't move
+	labelSz    map[string]image.Point // address labels' sizes, by name
+	labelSzFor labelSzKey
+	edgeLayer  stillLayer // the dim edges
+	ringLayer  stillLayer // the nodes' rings and the rests' discs
+	discLayer  stillLayer // the nodes' discs inside them and the rests' dots
 }
 
 // graphData is one count of what the Graph draws. It is never changed once counted.
@@ -1540,12 +1558,24 @@ func (g *Graph) Layout(gtx layout.Context, th *Theme, v *engine.View, win engine
 			g.scr[i], g.visGen[i] = g.toScreen(g.pos[i]), g.gen
 		}
 	}
-	g.nearest(nn)
+	// Still: the nodes are where, and as, the last frame drew them. What depends only on them is
+	// kept, not worked out or built again (#6).
+	g.vis = grow(g.vis[:0], nn)[:nn]
 	for i := range int32(nn) {
-		if g.visible(i) {
-			f := c.share[i]
-			g.radius[i] = min((look.sizeMinDp+(look.sizeMaxDp-look.sizeMinDp)*f)*dp, look.fill*g.near[i]/2)
+		g.vis[i] = g.visible(i)
+	}
+	g.unmoved = c == g.stillCut && dp == g.stillDp && size == g.stillSize && th.Palette == g.stillPal &&
+		edgePiece == g.stillPiece && slices.Equal(g.scr[:nn], g.stillScr) && slices.Equal(g.vis, g.stillVis)
+	if !g.unmoved {
+		g.nearest(nn)
+		for i := range int32(nn) {
+			if g.visible(i) {
+				f := c.share[i]
+				g.radius[i] = min((look.sizeMinDp+(look.sizeMaxDp-look.sizeMinDp)*f)*dp, look.fill*g.near[i]/2)
+			}
 		}
+		g.stillCut, g.stillDp, g.stillSize, g.stillPal, g.stillPiece = c, dp, size, th.Palette, edgePiece
+		g.stillScr, g.stillVis = append(g.stillScr[:0], g.scr[:nn]...), append(g.stillVis[:0], g.vis...)
 	}
 	g.strengths()
 
@@ -1636,12 +1666,14 @@ func (g *Graph) Layout(gtx layout.Context, th *Theme, v *engine.View, win engine
 	}
 	cover := ink / max(float32(size.X*size.Y), 1)
 	fade := look.edgeDim * max(1/(1+look.fade*cover), look.fadeFloor)
-	for i, segs := range g.segs {
-		col := th.Edge
-		col.A = uint8(min(float32(col.A)*tierAlpha[i]*fade, 255))
-		g.pieces[i] = cutPieces(g.pieces[i][:0], segs, edgePiece)
-		lines(gtx.Ops, g.pieces[i], tierWidth[i]*dp, col)
-	}
+	g.edgeLayer.draw(gtx.Ops, g.unmoved, func(ops *op.Ops) {
+		for i, segs := range g.segs {
+			col := th.Edge
+			col.A = uint8(min(float32(col.A)*tierAlpha[i]*fade, 255))
+			g.pieces[i] = cutPieces(g.pieces[i][:0], segs, edgePiece)
+			lines(ops, g.pieces[i], tierWidth[i]*dp, col)
+		}
+	})
 	lines(gtx.Ops, g.segActive, 1.6*dp, th.EdgeActive)
 	g.highlightEdges(gtx, th)
 
@@ -1673,26 +1705,30 @@ func (g *Graph) Layout(gtx layout.Context, th *Theme, v *engine.View, win engine
 			g.ctrs, g.rads = append(g.ctrs, g.scr[i]), append(g.rads, g.radius[i])
 		}
 	}
-	dots(gtx.Ops, g.ctrs, g.rads, th.NodeStroke)
-	dots(gtx.Ops, g.restCtrs, g.restRads, th.TextMuted)
+	g.ringLayer.draw(gtx.Ops, g.unmoved, func(ops *op.Ops) {
+		dots(ops, g.ctrs, g.rads, th.NodeStroke)
+		dots(ops, g.restCtrs, g.restRads, th.TextMuted)
+	})
 	g.highlightNodes(gtx, th)
 	g.drawRings(gtx, th)
-	for _, rads := range [][]float32{g.rads, g.restRads} {
-		for i := range rads {
-			rads[i] = max(rads[i]-min(1.5*dp, rads[i]/3), 0)
+	g.discLayer.draw(gtx.Ops, g.unmoved, func(ops *op.Ops) {
+		for _, rads := range [][]float32{g.rads, g.restRads} {
+			for i := range rads {
+				rads[i] = max(rads[i]-min(1.5*dp, rads[i]/3), 0)
+			}
 		}
-	}
-	dots(gtx.Ops, g.ctrs, g.rads, th.Node)
-	dots(gtx.Ops, g.restCtrs, g.restRads, th.Background)
-	var ell []f32.Point
-	var ellR []float32
-	for i, p := range g.restCtrs {
-		r := g.restRads[i]
-		for _, dx := range []float32{-0.45, 0, 0.45} {
-			ell, ellR = append(ell, p.Add(f32.Pt(dx*r, 0))), append(ellR, max(0.11*r, 0.8*dp))
+		dots(ops, g.ctrs, g.rads, th.Node)
+		dots(ops, g.restCtrs, g.restRads, th.Background)
+		var ell []f32.Point
+		var ellR []float32
+		for i, p := range g.restCtrs {
+			r := g.restRads[i]
+			for _, dx := range []float32{-0.45, 0, 0.45} {
+				ell, ellR = append(ell, p.Add(f32.Pt(dx*r, 0))), append(ellR, max(0.11*r, 0.8*dp))
+			}
 		}
-	}
-	dots(gtx.Ops, ell, ellR, th.TextMuted)
+		dots(ops, ell, ellR, th.TextMuted)
+	})
 
 	tip := g.hovered(gtx, th)
 	g.labels = append(g.labels[:0], g.drawLegend(gtx, th))
@@ -1706,6 +1742,33 @@ func (g *Graph) Layout(gtx layout.Context, th *Theme, v *engine.View, win engine
 		g.drawTip(gtx, th, tip)
 	}
 	return layout.Dimensions{Size: size}
+}
+
+// stillLayer is a part of the drawing that depends only on where and how the nodes are drawn,
+// kept between frames while they are still, so Gio reuses the path data it built for it instead
+// of building it again every frame (#6).
+type stillLayer struct {
+	ops  op.Ops
+	call op.CallOp
+	ok   bool
+}
+
+// labelSzKey is what a label's size depends on besides its text.
+type labelSzKey struct {
+	metric unit.Metric
+	size   image.Point // the pane's, which bounds a label
+	th     *Theme
+}
+
+// draw adds the layer to dst: what rec drew last time if still, else rec again.
+func (s *stillLayer) draw(dst *op.Ops, still bool, rec func(*op.Ops)) {
+	if !still || !s.ok {
+		s.ops.Reset()
+		m := op.Record(&s.ops)
+		rec(&s.ops)
+		s.call, s.ok = m.Stop(), true
+	}
+	s.call.Add(dst)
 }
 
 // cutPieces appends segs (pairs of points) to out, each cut into equal pieces at most most
@@ -2043,11 +2106,20 @@ func (g *Graph) drawLabels(gtx layout.Context, th *Theme) {
 	dp := gtx.Metric.PxPerDp
 	pad := int(look.labelPad * dp)
 	g.nodeRects = g.nodeRects[:0]
-	g.inked.reset(g.size, int(6*dp))
-	if look.edgeFree {
-		for _, segs := range g.segs {
-			g.inked.mark(segs)
+	if k := (labelSzKey{gtx.Metric, g.size, th}); k != g.labelSzFor || len(g.labelSz) > 8*drawnMost {
+		g.labelSz, g.labelSzFor = map[string]image.Point{}, k
+	}
+	if !g.unmoved || len(g.dimInked.on) == 0 { // the dim edges move only with the nodes
+		g.dimInked.reset(g.size, int(6*dp))
+		if look.edgeFree {
+			for _, segs := range g.segs {
+				g.dimInked.mark(segs)
+			}
 		}
+	}
+	g.inked.reset(g.size, int(6*dp))
+	copy(g.inked.on, g.dimInked.on)
+	if look.edgeFree {
 		g.inked.mark(g.segActive)
 	}
 	for i := range int32(len(g.cut.nodes)) {
@@ -2074,9 +2146,13 @@ func (g *Graph) drawLabels(gtx layout.Context, th *Theme) {
 		}
 		l := material.Label(th.M, unit.Sp(11), g.cut.name[id])
 		l.Color = th.TextMuted
-		m := op.Record(gtx.Ops)
-		sz := l.Layout(lg).Size
-		text := m.Stop()
+		sz, ok := g.labelSz[g.cut.name[id]]
+		if !ok { // measured once: shaping every candidate each frame costs more than drawing (#6)
+			m := op.Record(gtx.Ops)
+			sz = l.Layout(lg).Size
+			m.Stop()
+			g.labelSz[g.cut.name[id]] = sz
+		}
 		c, r := g.scr[id], g.radius[id]
 		gap := r + 3*dp
 		for _, at := range []image.Point{ // right of the node, else left of it
@@ -2089,7 +2165,7 @@ func (g *Graph) drawLabels(gtx layout.Context, th *Theme) {
 			}
 			g.labels = append(g.labels, box)
 			off := op.Offset(at).Push(gtx.Ops)
-			text.Add(gtx.Ops)
+			l.Layout(lg)
 			off.Pop()
 			logText(g.cut.name[id], g.cut.name[id], box, bounds)
 			placed++
@@ -2101,7 +2177,16 @@ func (g *Graph) drawLabels(gtx layout.Context, th *Theme) {
 // shadeSubnets draws a faint area behind each open subnet's shown endpoints, one group at a time
 // so where two meet reads darker, and keeps where to name it (D84); a folded subnet is a node.
 func (g *Graph) shadeSubnets(gtx layout.Context, th *Theme) {
-	dp := gtx.Metric.PxPerDp
+	if g.unmoved && g.shadeLayer.ok { // the areas, and where to name them, as last frame
+		g.shadeLayer.call.Add(gtx.Ops)
+		return
+	}
+	g.shadeLayer.draw(gtx.Ops, false, func(ops *op.Ops) {
+		g.shadeAreas(gtx.Metric.PxPerDp, ops, th)
+	})
+}
+
+func (g *Graph) shadeAreas(dp float32, ops *op.Ops, th *Theme) {
 	c := g.cut
 	ng := len(c.prefix)
 	g.subN, g.subMin, g.subMax = grow(g.subN[:0], ng)[:ng], grow(g.subMin[:0], ng)[:ng], grow(g.subMax[:0], ng)[:ng]
@@ -2144,7 +2229,7 @@ func (g *Graph) shadeSubnets(gtx layout.Context, th *Theme) {
 			hi = f32.Pt(max(hi.X, c.X+r), max(hi.Y, c.Y+r))
 		}
 		g.joinSubnet()
-		area(gtx.Ops, g.ctrs, g.reach, g.links, g.linkW, th.Subnet)
+		area(ops, g.ctrs, g.reach, g.links, g.linkW, th.Subnet)
 		g.subMin[grp], g.subMax[grp] = lo, hi
 	}
 	slices.SortStableFunc(g.subOrder, func(a, b int32) int { return cmp.Compare(g.subN[b], g.subN[a]) })

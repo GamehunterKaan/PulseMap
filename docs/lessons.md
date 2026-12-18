@@ -36,6 +36,14 @@ session the same afternoon.
   Cost an hour in S27. Use a non-zero-size field (`byte`) or a typed tag, as the dock does.
 - **Gio's headless renderer works on Windows** (`gioui.org/gpu/headless`, exact pixels, spike S7):
   use it for render checks. It also works on GitHub's GPU-less Windows runners (SPEC Q-2, first CI run).
+- **Gio builds a path's vertices again every frame unless the same recorded op is replayed.**
+  Its path cache is keyed by the op's place in an `op.Ops`, so paths recorded into the frame's ops
+  (reset each frame) are decoded, split and uploaded anew: at 777 Graph nodes that was 11 of a
+  22 ms frame, on the CPU. Record a still layer into an `op.Ops` of its own, kept while its inputs
+  don't change, and add its `CallOp` each frame: Gio's share fell to 4 ms (#6, `spikes/s13b`).
+  Measuring many strings each frame thrashes the shaper's 1,000-string cache in the same way: keep
+  sizes by text. And the headless renderer's adapter can change (RTX 5070 on 2026-12-18, Intel
+  UHD the day before): log it, and compare only runs of one sitting.
 - **Shapes, not pixels, set the Graph's GPU cost.** At 1000×640 px, every 1,000 nodes (two disc
   paths) cost about 2 ms of GPU time and every 1,000 pulses with halos about 1.75 ms; edges and
   labels are cheap (spike S13). Budget pulses as well as endpoints.
