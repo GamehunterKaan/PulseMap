@@ -61,8 +61,8 @@ flow, pulse, timeline, playhead, window, pane, layout, selection, filter, index.
 - **Shared notes folder:** `D:\Projects\PulseMap-notes\` (outside git).
 - **Gate:** runs on GitHub's CI for every push; nobody runs it locally before pushing (D251).
   Push with `git pull --rebase && git push`, then watch that commit's CI run
-  (`gh run watch <id> --exit-status`, in the background) and fix a red master at once, before any
-  other work. Run single packages' tests locally while working, as needed.
+  (`gh run watch <id> --exit-status`, in the background) without waiting for it: carry on with the
+  next work, and when a run fails, fix master at once, before any other work. Run single packages' tests locally while working, as needed.
 - **Push:** `git pull --rebase && git push`.
 - **Build parallelism on a shared machine:** unlimited.
 - **Issues:** GitHub, `GamehunterKaan/PulseMap`. Labels `type:`, `area:`, `status:`. Milestones

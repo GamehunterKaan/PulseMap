@@ -1827,4 +1827,6 @@ every push (Windows x64, Windows arm64, Linux). The session that pushed watches 
 background and, if it goes red, fixes master before any other work. Local runs of one package's
 tests while working stay as useful as before. Amends CLAUDE.md's gate rule (D26). *The price:*
 master can be red for the length of a CI run plus the fix; a red master is everyone's first job.
+*Refined the same day (the product owner):* nobody waits for a CI run either. Push, start the watch
+in the background and carry on with the next work; act only when the run fails.
 
