@@ -200,24 +200,30 @@ func (t *Timeline) stripMarks(gtx layout.Context, th *Theme, size image.Point, s
 	rects(gtx.Ops, t.rs, th.Finding)
 }
 
-// activityMarks tints the selected finding's spans over the activity and puts a small triangle
-// at each finding's start in the window, size wide and high.
-func (t *Timeline) activityMarks(gtx layout.Context, th *Theme, size image.Point, win engine.Window) {
+// spanTint tints the selected finding's spans in the window, size wide and high: drawn before the
+// activity, so the bars keep their colour and only the background marks the span (#48).
+func (t *Timeline) spanTint(gtx layout.Context, th *Theme, size image.Point, win engine.Window) {
 	width := win.End - win.Start
-	if width <= 0 {
+	f := t.s.selectedFinding()
+	if width <= 0 || f == nil {
 		return
 	}
 	toX := func(d time.Duration) float32 { return float32(d-win.Start) / float32(width) * float32(size.X) }
-	if f := t.s.selectedFinding(); f != nil {
-		t.rs = t.rs[:0]
-		for _, s := range f.Spans {
-			if s.End < win.Start || s.Start > win.End {
-				continue
-			}
-			x0, x1 := int(max(toX(s.Start), 0)), int(min(toX(s.End), float32(size.X)))
-			t.rs = append(t.rs, image.Rect(x0, 0, max(x1, x0+1), size.Y))
+	t.rs = t.rs[:0]
+	for _, s := range f.Spans {
+		if s.End < win.Start || s.Start > win.End {
+			continue
 		}
-		rects(gtx.Ops, t.rs, th.Tint)
+		x0, x1 := int(max(toX(s.Start), 0)), int(min(toX(s.End), float32(size.X)))
+		t.rs = append(t.rs, image.Rect(x0, 0, max(x1, x0+1), size.Y))
+	}
+	rects(gtx.Ops, t.rs, th.Tint)
+}
+
+// activityMarks puts a small triangle at each finding's start in the window, size wide and high.
+func (t *Timeline) activityMarks(gtx layout.Context, th *Theme, size image.Point, win engine.Window) {
+	if win.End <= win.Start {
+		return
 	}
 	list, _, _ := t.s.view().Findings()
 	m := &t.winM

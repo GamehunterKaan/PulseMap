@@ -180,6 +180,7 @@ func (t *Timeline) histogram(gtx layout.Context, th *Theme) layout.Dimensions {
 		t.hist, t.histKey = view.Activity(win, n), key
 	}
 	x := float32(t.s.playhead-win.Start) / float32(width) * float32(size.X)
+	t.spanTint(gtx, th, size, win)
 	drawBars(gtx, t.hist, size, th.Bars, withAlpha(th.NodeStroke, 200), x)
 	t.activityMarks(gtx, th, size, win)
 	if note := t.emptyNote(); note != "" {
