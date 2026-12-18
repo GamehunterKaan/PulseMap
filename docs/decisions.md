@@ -1111,7 +1111,7 @@ after: a 683 MiB peak, 206 MiB kept, on the same capture. *The price:* an uncach
 much to the temp folder's disk as the cache would (1.7 GB for that capture), and the fallback
 keeps the unbounded case when both folders are unusable.
 
-**D160. Logs: one file per run; the crash dialog from a monitor process (track B, 2026-12-17).**
+**D160. Logs: one file per run; the crash dialog from a monitor process (track B, 2026-12-17; provisional (advisor); confirmed in D252, 2026-12-18).**
 Provisional (advisor). *Decision:* (1) Each run logs to its own file in
 `%LOCALAPPDATA%\PulseMap\logs`, `pulsemap-<YYYYMMDD-HHMMSS>-<pid>.log`; at launch all but the
 nine newest are deleted, skipping any another instance holds open; a run writes at most 10 MB,
@@ -1145,7 +1145,7 @@ arm64, not only cross-built, without `-race`, which Go lacks on windows/arm64, a
 product owner's, beyond the tag itself. *The price:* a tag doesn't publish by itself; a third CI
 job per push. The MSI and winget join the workflow later.
 
-**D162. How the update check works (track B, 2026-12-17).**
+**D162. How the update check works (track B, 2026-12-17; provisional (advisor); confirmed in D252, 2026-12-18).**
 Provisional (advisor), on D199's outline. *Decision:* (1) `update.json` is versioned, written by a
 temporary file and a rename under a process-wide lock; missing, damaged or of another version, it
 reads as never asked and off. (2) `Load(dir) State` reads; `SetChoice(dir, on)` records the
@@ -1165,7 +1165,7 @@ equal or older is never offered. (5) The gate fails if any non-standard package 
 `internal/update` imports `net/http`. *The price:* two instances starting together may both ask
 once; the caller logs failures, the package doesn't.
 
-**D163. The MSI (track B, 2026-12-17).**
+**D163. The MSI (track B, 2026-12-17; provisional (advisor); confirmed in D252, 2026-12-18).**
 Provisional (advisor), with D200 (WiX 5.0.2) and D202 (publisher, per machine). *Decision:*
 (1) `scripts/pulsemap.wxs`, built by `scripts/package.ps1 -MsiVersion` with no WiX extension:
 `pulsemap.exe` and `LICENSE.txt` in Program Files\PulseMap (`ProgramFiles6432Folder`), that
@@ -1204,7 +1204,7 @@ the run's `winget` artifact; prereleases have none. Submitting it, a pull reques
 microsoft/winget-pkgs, is the product owner's separate yes with the files' text (CLAUDE.md).
 Checked with `winget validate` on a sample. *The price:* each release's submission is a hand step.
 
-**D165. How the update check finds Windows' proxy (track B, 2026-12-17).**
+**D165. How the update check finds Windows' proxy (track B, 2026-12-17; provisional (advisor); confirmed in D252, 2026-12-18).**
 Provisional (advisor), on D204 (#33). *Decision:* (1) Order: `HTTPS_PROXY` or `https_proxy` (Go's
 `ProxyFromEnvironment`, so `NO_PROXY` holds); else the current user's Windows settings
 (`WinHttpGetIEProxyConfigForCurrentUser`): a proxy script URL is run by `WinHttpGetProxyForUrl`
@@ -1235,7 +1235,7 @@ one endpoint. Below 32 px it is redrawn as three filled endpoints with the ring 
 the small sizes stay sharp. It sits on the dark Observatory plate (D52) in both Windows themes,
 and the README shows the same icon. All of it was drawn from scratch for PulseMap. *The price:* the small drawings are kept in step with the large one by hand.
 
-**D167. How the icon is made and embedded (track B, 2026-12-17).**
+**D167. How the icon is made and embedded (track B, 2026-12-17; provisional (advisor); confirmed in D252, 2026-12-18).**
 Provisional (advisor), on D166 (#37). *Decision:* (1) `scripts/icon` (`go run ./scripts/icon`)
 holds the mark as circles, lines and rounded rectangles and draws every size with
 `golang.org/x/image/vector`. This makes `x/image`, already in the module graph through Gio, a direct
@@ -1874,3 +1874,13 @@ under `-race`, and a fuzz target that fails only on x64 or Linux is found by the
 rather than on the push. *Added (the product owner, the same day):* a push or pull request
 that changes only `**/*.md`, `docs/**` or LICENSE starts no CI run (`paths-ignore`); no gate step
 or test reads them (only packaging, in release.yml, copies LICENSE and README.md).
+
+**D252. M4's provisional decisions reviewed (the product owner, 2026-12-18).** Round M4-R2, five
+items, each recommended by the advisor. *Decision:* (1) D160 confirmed: a log per run, and the
+crash dialog from an idle monitor process (about 8 MB, visible in Task Manager). (2) D162
+confirmed: the update check as built, off until the first-run answer, at most daily.
+(3) D163 confirmed, with its "no file association" read as amended by D219 (Open with) and D250
+(the handler only where none is set); the upgrade or uninstall with PulseMap open, which leaves
+the open copy running the old version until it is closed, is accepted. (4) D165 confirmed: the
+proxy order, no Windows sign-in, up to 15 s before a failing check gives up. (5) D167 confirmed:
+the icon generator and the committed resource objects. *The price:* as each entry states.
