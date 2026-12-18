@@ -189,6 +189,11 @@ session the same afternoon.
   `ConversationActivity` structs, so new `FromA`/`FromB` fields failed its test though no call
   changed. Run the whole gate (all packages) before pushing an engine type change, and compare
   the fields a test means in tests.
+- **A test must not rest on where another track's change leaves the layout.** D240's test assumed
+  the default layout left the selected endpoint no room; track C's bar change, rebased under it
+  after the gate had passed (the chain gates the tree before `git pull --rebase`), gave it room,
+  and master went red. Let the test find its cases (every endpoint selected in turn, counting the
+  ones with no room and the ones labelled across edges) and fail only when it finds too few.
 
 ### Measuring
 - **A capture you just generated is in the OS file cache.** Spike S4's 0.38 s for 1.33 GB

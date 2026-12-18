@@ -1074,7 +1074,8 @@ func TestGraphLabelsAvoidRings(t *testing.T) {
 
 // The one selected endpoint keeps its label, across edges on a plate if need be, and where it has
 // none no other label sits in its places to read as its name (D240): net-small with its findings,
-// the strongest picked as the visual pass has it, the Graph swept across pane sizes.
+// every endpoint of the default layout selected in turn, then the strongest finding picked as the
+// visual pass has it and the Graph swept across pane sizes.
 func TestGraphSelectedKeepsLabel(t *testing.T) {
 	h := detectedIn(t, "../../testdata/net-small.pcapng", DarkPalette, image.Pt(1280, 800))
 	p := h.v.panes[PaneFindings].(*Findings)
@@ -1086,7 +1087,7 @@ func TestGraphSelectedKeepsLabel(t *testing.T) {
 	var texts []shownText
 	textLog = &texts
 	t.Cleanup(func() { textLog = nil })
-	labelled, sizes := 0, 0
+	labelled, sizes, acrossEdges := 0, 0, 0
 	check := func(where string) {
 		texts = texts[:0]
 		h.frame()
@@ -1097,11 +1098,17 @@ func TestGraphSelectedKeepsLabel(t *testing.T) {
 				continue
 			}
 			name := g.cut.name[i]
+			sz, gap, c := g.labelSz[name], g.ringOut(i, grades, 1)+3, g.scr[i]
 			if slices.ContainsFunc(texts, func(s shownText) bool { return s.s == name }) {
 				labelled++
+				for _, x := range []float32{c.X + gap, c.X - gap - float32(sz.X)} {
+					at := f32.Pt(x, c.Y-float32(sz.Y)/2).Round()
+					if box := (image.Rectangle{Min: at, Max: at.Add(sz)}); slices.Contains(g.labels, box) && g.inked.any(box.Inset(-int(look.labelPad))) {
+						acrossEdges++
+					}
+				}
 				continue
 			}
-			sz, gap, c := g.labelSz[name], g.ringOut(i, grades, 1)+3, g.scr[i]
 			for _, x := range []float32{c.X + gap, c.X - gap - float32(sz.X)} {
 				at := f32.Pt(x, c.Y-float32(sz.Y)/2).Round()
 				place := image.Rectangle{Min: at, Max: at.Add(sz)}
@@ -1113,10 +1120,28 @@ func TestGraphSelectedKeepsLabel(t *testing.T) {
 			}
 		}
 	}
-	check("the default layout") // where nodes leave 10.0.0.11 no room, beside 10.1.10.6
-	if labelled != 0 {
-		t.Error("the selected endpoint labelled in the default layout: it no longer tests its places kept clear")
+	// Where nodes leave it no room: each endpoint drawn in the default layout selected in turn,
+	// found by the test rather than assumed, as the layout moves with other panes' changes.
+	var ids []uint32
+	for i := range int32(len(g.cut.nodes)) {
+		if g.visible(i) && len(g.cut.nodes[i].members) == 1 {
+			ids = append(ids, uint32(g.cut.nodes[i].members[0]))
+		}
 	}
+	for _, id := range ids {
+		h.v.selectOnly(selEndpoints, id)
+		h.frame()
+		check(fmt.Sprintf("the default layout, endpoint %d selected", id))
+	}
+	if acrossEdges == 0 {
+		t.Error("no selected endpoint's label crosses an edge: the plate is untested")
+	}
+	if blocked := sizes - labelled; blocked < 5 {
+		t.Errorf("only %d of %d endpoints selected in turn had no room: the places kept clear are barely tested", blocked, sizes)
+	} else {
+		t.Logf("%d of %d endpoints selected in turn had no room; %d labelled across edges", blocked, sizes, acrossEdges)
+	}
+	p.pick(0, true)
 	labelled, sizes = 0, 0
 	sweepGraph(h, check)
 	t.Logf("the selected endpoint labelled at %d of %d sizes", labelled, sizes)
