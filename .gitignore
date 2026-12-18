@@ -11,6 +11,8 @@ __pycache__/
 # Build output
 *.exe
 /dist/
+# The push chain's gate output
+/gate.log
 
 # Spikes: throwaway measurements
 spikes/
