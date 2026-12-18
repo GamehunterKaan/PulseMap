@@ -1819,3 +1819,12 @@ cases: no handler (PulseMap takes it, and uninstall gives it back to none), an e
 (unchanged), and a handler set after install (kept through uninstall). *The price:* on a machine
 with no other capture tool, PulseMap opens captures on a double-click without asking.
 
+**D251. CI is the gate; no local gate before a push (the product owner, 2026-12-18).** The local
+gate took about 5 minutes, CI ran the same steps again on every push, and with four tracks pushing,
+a push was rejected up to six times while its gate ran (#52). *Decision:* nobody runs
+`scripts/gate.ps1` before pushing. Push with `git pull --rebase && git push`; CI runs the gate on
+every push (Windows x64, Windows arm64, Linux). The session that pushed watches its run in the
+background and, if it goes red, fixes master before any other work. Local runs of one package's
+tests while working stay as useful as before. Amends CLAUDE.md's gate rule (D26). *The price:*
+master can be red for the length of a CI run plus the fix; a red master is everyone's first job.
+

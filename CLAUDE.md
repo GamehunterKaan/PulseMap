@@ -52,20 +52,23 @@ flow, pulse, timeline, playhead, window, pane, layout, selection, filter, index.
   the main session's.
 - **Decision log:** `docs/decisions.md`, entries `**D<n>. Title (who, date).**`. Numbers: D1–D27
   interview; D30–D39 M1 track A; D40–D49 M1 track B; D50–D89 main session; M2: D90–D99 track A,
-  D100–D109 track B, D110–D119 track C (D88); the main session D120–D129; track B also D130–D139; the main session D140–D149; M3: A D150–D159, B D160–D169, C D170–D179, D D180–D189 (D149); M4: A D220–D229, C D230–D239, D D240–D249, B still D160–D169 (D213); the main session from D251.
+  D100–D109 track B, D110–D119 track C (D88); the main session D120–D129; track B also D130–D139; the main session D140–D149; M3: A D150–D159, B D160–D169, C D170–D179, D D180–D189 (D149); M4: A D220–D229, C D230–D239, D D240–D249, B still D160–D169 (D213); the main session from D252.
 - **Spec:** `SPEC.md`.
 - **Lessons:** `docs/lessons.md`.
 - **Test plan and results:** `docs/test-plan.md`, `docs/test-results.md`.
 - **Advisor session:** "Advisor" (the strongest model available; reads and advises only), from M1.
 - **Main session:** "Main Session".
 - **Shared notes folder:** `D:\Projects\PulseMap-notes\` (outside git).
-- **Gate:** `pwsh scripts/gate.ps1` must pass before a push that changes more than docs.
+- **Gate:** runs on GitHub's CI for every push; nobody runs it locally before pushing (D251).
+  Push with `git pull --rebase && git push`, then watch that commit's CI run
+  (`gh run watch <id> --exit-status`, in the background) and fix a red master at once, before any
+  other work. Run single packages' tests locally while working, as needed.
 - **Push:** `git pull --rebase && git push`.
 - **Build parallelism on a shared machine:** unlimited.
 - **Issues:** GitHub, `GamehunterKaan/PulseMap`. Labels `type:`, `area:`, `status:`. Milestones
   are GitHub milestones ("M0: walking skeleton" … "M3: Findings", "M4: v1.0 release", and "After v1.0" for deferred work, D218); every issue is assigned to
   one (product owner, 2026-12-11).
-- **Standing approvals:** push to master after the gate passes; open, tick, comment on and close
+- **Standing approvals:** push to master (CI gates it, D251); open, tick, comment on and close
   issues; run spikes in `spikes/`. Ask before releases, tags and anything outside the repo
   (issues, comments, PRs or forks on other projects): each as its own question naming the action
   and showing the text, never as an answer inside a decision round (product owner, 2026-12-11).
