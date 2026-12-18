@@ -1,6 +1,8 @@
-<img src="scripts/icon/pulsemap-256.png" alt="" width="96" align="right">
+<p align="center"><img src="scripts/icon/pulsemap-256.png" alt="" width="128"></p>
 
-# PulseMap
+<h1 align="center">PulseMap</h1>
+
+<p align="center"><em>Every packet, in motion</em></p>
 
 A native Windows desktop app that shows how traffic moves in a packet capture: who talks to whom,
 when, how much, and what stands out. It is for network engineers, security analysts and learners
