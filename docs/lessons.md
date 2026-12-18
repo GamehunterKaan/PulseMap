@@ -184,6 +184,17 @@ session the same afternoon.
   a loop over "pairs" got single strings and `wix build -o $b[1]` got "." (track B's MSI). Write
   `@(, @('a', 'b'))` for a one-element array of arrays, and `+= , @(...)` to add a pair.
 
+### Windows Installer (the MSI)
+
+- **Restart Manager's log lines don't say it closed anything.** "Successfully shut down all
+  applications that held files in use" and "Previously shut down applications have been restarted"
+  appear when it found no application at all. An upgrade with PulseMap open read as close, replace,
+  restart, and so went into D163(5); a test of the process IDs showed the open copy untouched. The
+  old exe had been moved into `C:\Config.Msi` ("Info 1903 … Must reboot", a `.rbf`). Check the
+  processes, not the log. Also: `/l*v` buffers its log, so a check right after msiexec returns can
+  read it short; use `/l*v!`. And `ARPPRODUCTICON` is published as the product's `ProductIcon`
+  (`Installer.ProductInfo`), not as the Uninstall key's `DisplayIcon`.
+
 ### Across tracks
 - **An added field can break another track's tests.** Track B compared whole
   `ConversationActivity` structs, so new `FromA`/`FromB` fields failed its test though no call

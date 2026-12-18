@@ -96,21 +96,16 @@ try {
     Test-Installed $v
     Write-Host "test-msi: $v installed, on PATH, in Add/Remove Programs, the exe runs"
 
-    # With PulseMap open, Restart Manager closes it (no UI to ask), upgrades and starts it again,
-    # without a reboot; the old processes are gone, so no crash dialog holds one open.
+    # With PulseMap open, the upgrade completes without a reboot and leaves the open copy running:
+    # Restart Manager finds nothing to close, as the old product's exe is moved aside (deleted at
+    # the next restart) and the new one installed beside it. The next start is the new version.
     Start-App
-    $t0 = Get-Date
+    $before = @(Get-App | ForEach-Object Id)
     $code = Invoke-Msiexec i $Next
-    # The old crash monitor ends on its own once its window has gone, a moment later.
-    for ($t = 0; $t -lt 20; $t++) {
-        $app = Get-App
-        if ($app -and -not ($app | Where-Object StartTime -lt $t0)) { break }
-        Start-Sleep -Milliseconds 500
-    }
     Write-Outcome "upgrade to $vNext" $code
-    if ($code -ne 0 -or -not (Select-String -LiteralPath $log -Pattern 'Successfully shut down all applications' -SimpleMatch -Quiet) -or
-        -not $app -or ($app | Where-Object StartTime -lt $t0)) {
-        throw 'test-msi: the upgrade with PulseMap open did not close it, upgrade and start it again without a reboot'
+    $kept = @(Get-App | Where-Object Id -in $before)
+    if ($code -ne 0 -or $kept.Count -ne $before.Count) {
+        throw "test-msi: the upgrade with PulseMap open exited $code and left $($kept.Count) of its $($before.Count) processes running"
     }
     Test-Installed $vNext
     Write-Host "test-msi: upgraded to $vNext, one entry"
@@ -119,8 +114,8 @@ try {
     Test-Installed $vNext
     Write-Host "test-msi: the downgrade to $v is refused"
 
-    # Uninstalled with PulseMap open, it is removed without a reboot; the open copy runs on until
-    # closed, and Windows deletes its moved file at the next restart.
+    # Uninstalled with PulseMap open (still the copy from before the upgrade), it is removed
+    # without a reboot; the open copy runs on until closed, its moved exe deleted at the next restart.
     if (-not (Get-App)) { Start-App }
     $code = Invoke-Msiexec x $Next
     Write-Outcome 'uninstall' $code

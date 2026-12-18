@@ -1183,11 +1183,12 @@ files, the system PATH in the registry, the shortcut, the entry's version, publi
 exe's exit code by a waiting start, and that files placed in `%APPDATA%\PulseMap` and
 `%LOCALAPPDATA%\PulseMap\logs` survive; msiexec's logs are kept when it fails. WiX 5.0.2, built
 for .NET 6, runs on the runner as it is (dry run 50052096243). (5) Added 2026-12-18, at the main
-session's request: the test upgrades and uninstalls with PulseMap open. Under `/qn` Windows
-Installer's Restart Manager closes it, upgrades and starts it again (exit 0, no reboot); an
-uninstall leaves the open copy running until closed and still removes everything (exit 0). The
-crash monitor sees a clean close and shows nothing. Seen on Windows Server 2025 (x64) and
-Windows 11 (arm64); no Windows 10 runner exists. *The price:* an admin prompt
+session's request: the test upgrades and uninstalls with PulseMap open. Under `/qn` both finish
+without a reboot (exit 0) and leave the open copy running until it is closed: Restart Manager
+finds nothing to close, because Windows Installer moves the running exe aside into
+`C:\Config.Msi` (deleted at the next restart) and installs the new one, or removes everything, around it.
+The next start runs the new version. Seen on Windows Server 2025 (x64) and Windows 11 (arm64)
+(dry run 50280280478's log); no Windows 10 runner exists. *The price:* an admin prompt
 naming an unknown publisher while unsigned (Q-3); release candidates are tested from the zip only.
 
 **D164. The winget manifest (track B, 2026-12-17).**

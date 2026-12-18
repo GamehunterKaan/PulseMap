@@ -881,8 +881,8 @@ by hand (D172).
   PATH, a Start-menu shortcut, publisher "GamehunterKaan". Each MSI upgrades the one before it and
   refuses an older one. The release workflow installs, upgrades, refuses the downgrade and
   uninstalls each on its own architecture before the draft release is made, upgrading and
-  uninstalling with PulseMap open: an upgrade closes it, replaces it and starts it again, an
-  uninstall leaves the open copy running until closed; neither needs a reboot (D163(5)).
+  uninstalling with PulseMap open: neither needs a reboot, and both leave the open copy running
+  until it is closed; after an upgrade the next start is the new version (D163(5)).
 - **Icon** (D166, D167): the logo, a constellation with a ringed endpoint on the dark plate, is
   drawn by `scripts/icon` (`go run ./scripts/icon`), which writes its SVGs, a `.ico` of 16, 20, 24,
   32, 40, 48, 64 and 256 px (16–24 px a simpler drawing), the README and social-preview PNGs, and
