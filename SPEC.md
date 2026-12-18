@@ -680,7 +680,8 @@ dir       = "src" | "dst"
     it; hovering an edge shows "A ↔ B" with its totals and, when it sums more than one, the
     number of conversations.
   - Labels (addresses, or a folded node's name) go right of the busiest nodes, else left, only where a label and
-    2 dp around it touch no node, edge, other label, the legend or the note (D78); at most 200,
+    2 dp around it touch no node, finding ring, edge, other label, the legend or the note (D78,
+    #49); at most 200,
     so zooming in shows more of them.
   - The legend, bottom left, lists TCP, UDP, ICMP and Other with their shape, colour and the
     packets in the pulse window (the last pulse-travel time up to the playhead, from

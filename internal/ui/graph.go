@@ -2122,9 +2122,10 @@ func (g *Graph) drawLabels(gtx layout.Context, th *Theme) {
 	if look.edgeFree {
 		g.inked.mark(g.segActive)
 	}
+	grades := g.ringGrades()
 	for i := range int32(len(g.cut.nodes)) {
 		if g.visible(i) {
-			c, r := g.scr[i], g.radius[i]
+			c, r := g.scr[i], g.ringOut(i, grades, dp)
 			g.nodeRects = append(g.nodeRects, image.Rect(int(c.X-r), int(c.Y-r), int(c.X+r)+1, int(c.Y+r)+1))
 		}
 	}
@@ -2153,7 +2154,7 @@ func (g *Graph) drawLabels(gtx layout.Context, th *Theme) {
 			m.Stop()
 			g.labelSz[g.cut.name[id]] = sz
 		}
-		c, r := g.scr[id], g.radius[id]
+		c, r := g.scr[id], g.ringOut(id, grades, dp)
 		gap := r + 3*dp
 		for _, at := range []image.Point{ // right of the node, else left of it
 			f32.Pt(c.X+gap, c.Y-float32(sz.Y)/2).Round(),
@@ -2172,6 +2173,19 @@ func (g *Graph) drawLabels(gtx layout.Context, th *Theme) {
 			break
 		}
 	}
+}
+
+// ringOut is how far out from its centre node i is drawn: its disc, the selection's ring around
+// it, or its finding's ring (findingmarks.go), which labels keep off (D78, #49).
+func (g *Graph) ringOut(i int32, grades []engine.Grade, dp float32) float32 {
+	r := g.radius[i]
+	if g.nodeStr[i] == selected {
+		r = g.radius[i] + 1.5*dp
+	}
+	if int(i) < len(grades) && grades[i] > 0 {
+		r = max(r, g.radius[i]+(3+float32(grades[i]))*dp) // 2.5 dp out, 0.5 + grade wide
+	}
+	return r
 }
 
 // shadeSubnets draws a faint area behind each open subnet's shown endpoints, one group at a time

@@ -994,3 +994,73 @@ func TestGraphStillFrameSame(t *testing.T) {
 	}
 	check("light")
 }
+
+// Labels keep off the findings' rings and the selection's ring as off nodes (D78, #49), placed
+// beside the rings rather than left out: net-small with every endpoint ringed at the strongest
+// grade and its busiest endpoint selected, the Graph swept across pane sizes.
+func TestGraphLabelsAvoidRings(t *testing.T) {
+	h := newHarness(t, DarkPalette, "../../testdata/net-small.pcapng", image.Pt(1280, 800), 0.5)
+	c, g := h.v.capture, &h.v.graph
+	var fs []engine.Finding
+	busiest := engine.EndpointID(0)
+	for i := range c.Endpoints() {
+		id := engine.EndpointID(i)
+		var flows []engine.FlowID
+		for j, f := range c.Flows() {
+			if f.A == id || f.B == id {
+				flows = append(flows, engine.FlowID(j))
+			}
+		}
+		fs = append(fs, engine.Finding{Kind: kindOf(t, "scan.port"), Grade: engine.GradeHigh,
+			Subject: engine.Selection{Endpoints: []engine.EndpointID{id}}, Flows: flows, Spans: []engine.Window{c.Span()}})
+		if g.epPackets[id] > g.epPackets[busiest] {
+			busiest = id
+		}
+	}
+	standInWords(t)
+	standIn(t, c, fs)
+	h.v.selectOnly(selEndpoints, uint32(busiest))
+	ringed, labelled := 0, 0
+	sweepGraph(h, func(where string) {
+		labelled += len(g.labels) - 1 // the legend is g.labels[0]
+		grades := g.ringGrades()
+		for i := range int32(len(g.cut.nodes)) {
+			if !g.visible(i) {
+				continue
+			}
+			out := g.radius[i]
+			if grades[i] > 0 {
+				out = g.radius[i] + 3 + float32(grades[i]) // 2.5 dp out, 0.5 + grade wide, at 1 px/dp
+				ringed++
+			}
+			if g.nodeStr[i] == selected {
+				out = max(out, g.radius[i]+1.5)
+			}
+			for _, l := range g.labels {
+				if discOverlaps(g.scr[i], out, l) {
+					t.Errorf("%s: %s, drawn %.1f out, touches the label at %v", where, g.cut.name[i], out, l)
+				}
+			}
+		}
+	})
+	t.Logf("%d rings drawn, %d labels placed", ringed, labelled)
+	if ringed < 1000 || labelled < 400 {
+		t.Errorf("%d rings drawn, %d labels placed: the case tests little", ringed, labelled)
+	}
+}
+
+// sweepGraph docks the Graph beside the Findings pane over the Timeline at a range of sizes and
+// calls check with each one's name once the fit has eased in.
+func sweepGraph(h *harness, check func(where string)) {
+	for fx := float32(0.3); fx < 0.95; fx += 0.05 {
+		for _, fy := range []float32{0.5, 0.7, 0.9} {
+			h.v.dock = &Dock{Root: &dockNode{Axis: SplitRows, Frac: fy,
+				A: &dockNode{Axis: SplitColumns, Frac: fx, A: &dockNode{Tabs: []PaneKind{PaneGraph}}, B: &dockNode{Tabs: []PaneKind{PaneFindings}}},
+				B: &dockNode{Tabs: []PaneKind{PaneTimeline}}}}
+			for range 200 {
+				h.frame()
+			}
+			check(fmt.Sprintf("Graph at %v %% × %v %%", int(fx*100), int(fy*100)))
+		}
+	}
+}
