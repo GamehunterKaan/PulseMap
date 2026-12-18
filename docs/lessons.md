@@ -68,6 +68,13 @@ session the same afternoon.
   easing never moves under it; test easing with `h.frameAt(now)`, `now` only ever advancing. One
   `h.frame()` between them goes back in time and makes the easing step negative (the scale ran to
   NaN, and once the test hung): pick and click before the dated frames.
+- **Gio loads ANGLE's DLLs by name from the exe's folder, and `SetDefaultDllDirectories` doesn't
+  stop it** (#35). Its Windows OpenGL fallback (`internal/egl`, `internal/gl`) calls
+  `LoadLibraryEx` for `libEGL.dll`, `libGLESv2.dll` and `d3dcompiler_47.dll` with
+  `LOAD_LIBRARY_SEARCH_DEFAULT_DIRS`, which includes the application's folder. Explicit search
+  flags win over `SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32)`, which only changes
+  calls passing none: a spike loaded a `libEGL.dll` planted beside the exe with it set, while a
+  flags-0 load was refused. Gio's `noopengl` build tag drops that path.
 
 ### Packet libraries
 - **`gopacket/pcap` loads `wpcap.dll` in `init()` and ignores the failure** (read in
