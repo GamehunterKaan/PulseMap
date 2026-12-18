@@ -2170,9 +2170,19 @@ func (g *Graph) drawLabels(gtx layout.Context, th *Theme) {
 		r := box.Inset(-pad)
 		return box.In(bounds) && !overlaps(g.labels, r) && !overlaps(g.nodeRects, r) && !g.inked.any(r)
 	}
-	freeOfEdges := func(box image.Rectangle) bool { // the selected endpoint's label may cross edges (D240)
+	// The selected endpoint's label may cross edges (D240), and is checked against every node's
+	// square but its own, whose corners its diagonal places sit in though clear of its disc.
+	freeOfEdges := func(box image.Rectangle, own image.Rectangle) bool {
 		r := box.Inset(-pad)
-		return box.In(bounds) && !overlaps(g.labels, r) && !overlaps(g.nodeRects, r)
+		if !box.In(bounds) || overlaps(g.labels, r) {
+			return false
+		}
+		for _, o := range g.nodeRects {
+			if o != own && o.Overlaps(r) {
+				return false
+			}
+		}
+		return true
 	}
 	g.drawSubnetLabels(gtx, th, free)
 	lg := gtx
@@ -2214,14 +2224,26 @@ func (g *Graph) drawLabels(gtx layout.Context, th *Theme) {
 		}
 		c, r := g.scr[id], g.ringOut(id, grades, dp)
 		gap := r + 3*dp
-		places := [2]image.Rectangle{ // right of the node, else left of it
-			{Min: f32.Pt(c.X+gap, c.Y-float32(sz.Y)/2).Round()},
-			{Min: f32.Pt(c.X-gap-float32(sz.X), c.Y-float32(sz.Y)/2).Round()},
+		w, h, d := float32(sz.X), float32(sz.Y), gap*0.75 // d√2 > gap: the diagonals clear its disc
+		places := [8]image.Rectangle{                     // right of the node, else left of it
+			{Min: f32.Pt(c.X+gap, c.Y-h/2).Round()},
+			{Min: f32.Pt(c.X-gap-w, c.Y-h/2).Round()},
+			// The selected endpoint's also above, below, then on the diagonals (D240).
+			{Min: f32.Pt(c.X-w/2, c.Y-gap-h).Round()},
+			{Min: f32.Pt(c.X-w/2, c.Y+gap).Round()},
+			{Min: f32.Pt(c.X+d, c.Y-d-h).Round()},
+			{Min: f32.Pt(c.X-d-w, c.Y-d-h).Round()},
+			{Min: f32.Pt(c.X+d, c.Y+d).Round()},
+			{Min: f32.Pt(c.X-d-w, c.Y+d).Round()},
+		}
+		tried := places[:2]
+		if id == one {
+			tried = places[:]
 		}
 		done := false
-		for _, box := range places {
+		for _, box := range tried {
 			box.Max = box.Min.Add(sz)
-			if !free(box) && (id != one || !freeOfEdges(box)) {
+			if !free(box) && (id != one || !freeOfEdges(box, image.Rect(int(c.X-r), int(c.Y-r), int(c.X+r)+1, int(c.Y+r)+1))) {
 				continue
 			}
 			g.labels = append(g.labels, box)
@@ -2237,8 +2259,8 @@ func (g *Graph) drawLabels(gtx layout.Context, th *Theme) {
 			done = true
 			break
 		}
-		if id == one && !done {
-			for _, box := range places {
+		if id == one && !done { // its places beside it stay clear, so no other label reads as its name
+			for _, box := range places[:2] {
 				g.nodeRects = append(g.nodeRects, image.Rectangle{Min: box.Min, Max: box.Min.Add(sz)})
 			}
 		}

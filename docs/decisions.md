@@ -1778,7 +1778,12 @@ or below it (no gain); C, where it gets no label, no other label takes its two p
 misread); A + C (37 of 39, none misread, and the default layout, where nodes block it, shows no
 neighbour's label beside it). *Decision:* A + C, for the one selected endpoint (a selection of
 several, or a folded node, keeps D78's rule). *The price:* its label hides the edges under it,
-and where it can't be placed a neighbour may lose its label.
+and where it can't be placed a neighbour may lose its label. *Extended (main session, 2026-12-18, after the RC
+visual pass):* with C alone, nodes beside the hub left Fan-in's 10.0.0.11 unlabelled at
+1280×800, and its neighbours lost theirs, so the busiest corner had no names. Where both its
+places beside it are blocked, its label also tries above, below and the four diagonals, on its
+plate, still clear of nodes, rings and other labels. Only if all eight fail do its places beside
+it stay empty.
 
 **D218. Work past v1.0 goes to an "After v1.0" milestone (the product owner, 2026-12-18; round
 M4-M1).** Every issue sits in a milestone (product owner, 2026-12-11), and #51 (raising the

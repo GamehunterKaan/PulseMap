@@ -688,8 +688,9 @@ dir       = "src" | "dst"
     2 dp around it touch no node, finding ring, edge, other label, the legend or the note (D78,
     #49); at most 200,
     so zooming in shows more of them. When one endpoint is selected, its label is placed first
-    and may cross edges, on a plate of the background colour; where nodes or rings leave it no
-    room, no other label takes its places beside it, so none reads as its name (D240).
+    and may cross edges, on a plate of the background colour. It goes right or left of the node,
+    else above, below or on a diagonal; where nodes or rings leave it no room in any of those, no
+    other label takes its places beside it, so none reads as its name (D240).
   - The legend, bottom left, lists TCP, UDP, ICMP and Other with their shape, colour and the
     packets in the pulse window (the last pulse-travel time up to the playhead, from
     `ProtocolActivity`, exact), traffic within folded nodes included; a last row, "Subnet", shows the shaded
