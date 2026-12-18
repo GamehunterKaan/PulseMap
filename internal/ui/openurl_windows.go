@@ -6,9 +6,14 @@ import (
 	"fmt"
 	"syscall"
 	"unsafe"
+
+	"golang.org/x/sys/windows"
 )
 
-var shellExecuteW = syscall.NewLazyDLL("shell32.dll").NewProc("ShellExecuteW")
+var (
+	shell32       = windows.NewLazySystemDLL("shell32.dll")
+	shellExecuteW = shell32.NewProc("ShellExecuteW")
+)
 
 // openURL opens a release page in the default browser (D210(3)): only a link internal/update
 // built, never text from the network.

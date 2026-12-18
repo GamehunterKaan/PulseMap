@@ -3,18 +3,20 @@ package ui
 import (
 	"syscall"
 	"unsafe"
+
+	"golang.org/x/sys/windows"
 )
 
-// Following the Windows app theme (D73, spike S16), through the standard library's syscall:
-// the registry value AppsUseLightTheme, a change notification on its key, and a dark title bar
-// through DWM.
+// Following the Windows app theme (D73, spike S16), through syscall and DLLs from System32 only
+// (D230): the registry value AppsUseLightTheme, a change notification on its key, and a dark
+// title bar through DWM.
 
 var (
-	advapi32                = syscall.NewLazyDLL("advapi32.dll")
+	advapi32                = windows.NewLazySystemDLL("advapi32.dll")
 	regNotifyChangeKeyValue = advapi32.NewProc("RegNotifyChangeKeyValue")
-	kernel32                = syscall.NewLazyDLL("kernel32.dll")
+	kernel32                = windows.NewLazySystemDLL("kernel32.dll")
 	createEventW            = kernel32.NewProc("CreateEventW")
-	dwmapi                  = syscall.NewLazyDLL("dwmapi.dll")
+	dwmapi                  = windows.NewLazySystemDLL("dwmapi.dll")
 	dwmSetWindowAttribute   = dwmapi.NewProc("DwmSetWindowAttribute")
 )
 

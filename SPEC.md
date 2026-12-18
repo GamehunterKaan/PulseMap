@@ -835,6 +835,10 @@ by hand (D172).
 - **Hostile captures:** the main threat is a crafted capture file (D25): fuzzing, bounds-checked
   decoding, skip-and-count on malformed data, no unbounded allocation from file-supplied lengths.
 - **Live capture** (later, D22) uses Npcap if it is installed and is the only feature that does.
+- **DLLs from System32 only** (D230, #35): every DLL PulseMap loads by name comes from System32,
+  never from the exe's folder, so a DLL planted beside `pulsemap.exe` (say, in Downloads) is never
+  loaded: `golang.org/x/sys/windows.NewLazySystemDLL`, or for WinHTTP `LoadLibraryExW` with
+  `LOAD_LIBRARY_SEARCH_SYSTEM32`. The gate refuses any other load by name outside tests.
 
 ## 11. Operations and distribution
 

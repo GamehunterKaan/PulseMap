@@ -1688,3 +1688,12 @@ above it, whichever leaves the larger drawing; the legend stays bottom left (D72
 covers" holds for the fitted view only: once the user pans or zooms, nodes may pass under it, as
 edges do. *The price:* the drawing is somewhat smaller at middle pane sizes.
 
+**D230. DLLs from System32 only, through x/sys (the main session, 2026-12-18).** #35: Go's
+`syscall.NewLazyDLL` searches the exe's folder first, and `dwmapi.dll` is not a KnownDLL, so a
+`dwmapi.dll` planted beside the exe was loaded (`TestDLLsFromSystem32` showed it before the fix).
+*Decision:* every DLL loaded by name goes through `golang.org/x/sys/windows.NewLazySystemDLL`;
+x/sys becomes a direct requirement (it was already in the build through Gio: no new module, no
+runtime requirement, D13). internal/update's WinHTTP load, `LoadLibraryExW` with
+`LOAD_LIBRARY_SEARCH_SYSTEM32`, is the one other way. A gate step refuses any other load by name
+outside tests (wording agreed with track B, whose file gate.ps1 is). *The price:* one more direct
+module line in go.mod.

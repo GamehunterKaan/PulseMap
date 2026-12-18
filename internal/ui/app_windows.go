@@ -6,6 +6,7 @@ import (
 
 	"gioui.org/app"
 	"gioui.org/io/event"
+	"golang.org/x/sys/windows"
 )
 
 // platformEvent keeps the window handle, which owns the file dialog and has its title bar
@@ -23,7 +24,7 @@ func (v *View) platformEvent(e event.Event) {
 // WM_CONTEXTMENU with lParam −1, the keyboard's form. A subclass of Gio's window procedure takes
 // that message and hands everything else to Gio unchanged.
 var (
-	user32             = syscall.NewLazyDLL("user32.dll")
+	user32             = windows.NewLazySystemDLL("user32.dll")
 	procSetWindowLongW = user32.NewProc("SetWindowLongPtrW")
 	procCallWindowProc = user32.NewProc("CallWindowProcW")
 

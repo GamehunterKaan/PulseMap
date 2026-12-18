@@ -3,9 +3,11 @@ package main
 import (
 	"syscall"
 	"unsafe"
+
+	"golang.org/x/sys/windows"
 )
 
-var messageBoxW = syscall.NewLazyDLL("user32.dll").NewProc("MessageBoxW")
+var messageBoxW = windows.NewLazySystemDLL("user32.dll").NewProc("MessageBoxW")
 
 // showCrash shows the crash dialog: a plain Windows message box, since the app's window is gone.
 // Tests replace it.

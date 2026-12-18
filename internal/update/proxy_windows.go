@@ -5,13 +5,15 @@ import (
 	"sync"
 	"syscall"
 	"unsafe"
+
+	"golang.org/x/sys/windows"
 )
 
 // The WinHTTP calls behind proxy.go (D165): the user's proxy settings and a PAC file's answer.
 // Nothing else here decides anything; proxy.go orders, parses and bounds what these return.
 
 var (
-	kernel32       = syscall.NewLazyDLL("kernel32.dll") // a KnownDLL: Go loads it from System32
+	kernel32       = windows.NewLazySystemDLL("kernel32.dll")
 	loadLibraryExW = kernel32.NewProc("LoadLibraryExW")
 	globalFree     = kernel32.NewProc("GlobalFree")
 

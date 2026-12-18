@@ -4,11 +4,13 @@ import (
 	"log"
 	"os"
 	"syscall"
+
+	"golang.org/x/sys/windows"
 )
 
 var (
-	attachConsoleProc = syscall.NewLazyDLL("kernel32.dll").NewProc("AttachConsole")
-	setStdHandleProc  = syscall.NewLazyDLL("kernel32.dll").NewProc("SetStdHandle")
+	attachConsoleProc = windows.NewLazySystemDLL("kernel32.dll").NewProc("AttachConsole")
+	setStdHandleProc  = windows.NewLazySystemDLL("kernel32.dll").NewProc("SetStdHandle")
 )
 
 // attachConsole gives the windowed build (-H=windowsgui) a stderr when it was started from a

@@ -4,9 +4,11 @@ import (
 	"os"
 	"syscall"
 	"unsafe"
+
+	"golang.org/x/sys/windows"
 )
 
-var lockFileEx = syscall.NewLazyDLL("kernel32.dll").NewProc("LockFileEx")
+var lockFileEx = windows.NewLazySystemDLL("kernel32.dll").NewProc("LockFileEx")
 
 // lockFile waits for an exclusive lock on f's first byte; closing f releases it.
 func lockFile(f *os.File) error {

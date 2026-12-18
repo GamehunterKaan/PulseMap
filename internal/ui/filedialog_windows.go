@@ -9,13 +9,15 @@ import (
 	"syscall"
 	"unicode/utf16"
 	"unsafe"
+
+	"golang.org/x/sys/windows"
 )
 
-// The Windows open and save dialogs through the standard library's syscall (D59, spike S18): no cgo
-// and no new module.
+// The Windows open and save dialogs through syscall (D59, spike S18): no cgo and no new module;
+// comdlg32 from System32 only (D230).
 
 var (
-	comdlg32             = syscall.NewLazyDLL("comdlg32.dll")
+	comdlg32             = windows.NewLazySystemDLL("comdlg32.dll")
 	getOpenFileNameW     = comdlg32.NewProc("GetOpenFileNameW")
 	getSaveFileNameW     = comdlg32.NewProc("GetSaveFileNameW")
 	commDlgExtendedError = comdlg32.NewProc("CommDlgExtendedError")
