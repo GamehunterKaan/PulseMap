@@ -26,15 +26,16 @@ import (
 // Columns wider than the pane scroll sideways, header and cells together (D206).
 type table struct {
 	cols   []column
-	top    int // the first row shown
-	cursor int // the keyboard's row
-	anchor int // where a Shift range starts
-	n      int // rows, as last drawn
-	shown  int // rows that fit, as last drawn
-	hh, rh int // the header's and a row's height, as last drawn
-	colsW  int // the columns' width, as last drawn
-	left   int // how far the columns are scrolled sideways, in pixels
-	viewW  int // the width the columns show in, as last drawn
+	top    int    // the first row shown
+	cursor int    // the keyboard's row
+	anchor int    // where a Shift range starts
+	n      int    // rows, as last drawn
+	shown  int    // rows that fit, as last drawn
+	hh, rh int    // the header's and a row's height, as last drawn
+	named  []bool // per column, whether its header was drawn in the last frame
+	colsW  int    // the columns' width, as last drawn
+	left   int    // how far the columns are scrolled sideways, in pixels
+	viewW  int    // the width the columns show in, as last drawn
 
 	thumb   image.Rectangle // the scroll bar's thumb, as last drawn
 	track   image.Rectangle
@@ -154,6 +155,7 @@ func (t *table) layout(gtx layout.Context, th *Theme, tv tableView) {
 	fillRect(gtx.Ops, image.Rect(0, 0, size.X, hh), th.Surface)
 	fillRect(gtx.Ops, image.Rect(0, hh-gtx.Dp(1), size.X, hh), th.Divider)
 	x := -t.left
+	named := t.named[:0] // the columns whose header is drawn: only they draw cells (#48)
 	for i, c := range t.cols {
 		if tv.draw != nil {
 			break
@@ -167,11 +169,14 @@ func (t *table) layout(gtx layout.Context, th *Theme, tv tableView) {
 				title += " ↑"
 			}
 		}
-		if lo, hi := room(x, w); hi > lo {
+		lo, hi := room(x, w)
+		named = append(named, hi > lo && shorten(title, hi-lo, t.text.width) != "")
+		if named[i] {
 			t.text.fitPaint(gtx, title, lo, 0, hi-lo, hh, c.right, th.TextMuted)
 		}
 		x += w
 	}
+	t.named = named
 
 	// Rows: highlights first, then the text.
 	body := clip.Rect(image.Rect(0, hh, t.viewW, bottom)).Push(gtx.Ops)
@@ -200,7 +205,7 @@ func (t *table) layout(gtx layout.Context, th *Theme, tv tableView) {
 		x := -t.left
 		for c, col := range t.cols {
 			w := gtx.Dp(col.width)
-			if lo, hi := room(x, w); hi > lo {
+			if lo, hi := room(x, w); hi > lo && named[c] {
 				cl := clip.Rect(image.Rect(lo-pad, y, hi+pad, y+rh)).Push(gtx.Ops)
 				t.text.fitPaint(gtx, tv.cell(r, c), lo, y, hi-lo, rh, col.right, th.Text)
 				cl.Pop()

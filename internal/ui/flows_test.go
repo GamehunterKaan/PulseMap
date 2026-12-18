@@ -8,6 +8,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -579,5 +580,38 @@ func TestFlowsHealthAt1280(t *testing.T) {
 			}
 			walkPictures(t, h, "flows-1280")("health-" + c.name)
 		})
+	}
+}
+
+// TestFlowsNoCellsWithoutHeader: where a column's header can't be drawn, not even shortened, its
+// cells aren't either; a column of values without its name misleads (#48). At 1280 px net-small's
+// next column after B→A was a sliver showing "0"s under no header.
+func TestFlowsNoCellsWithoutHeader(t *testing.T) {
+	for w := 1200; w <= 1320; w += 6 {
+		h := newHarness(t, DarkPalette, "../../testdata/net-small.pcapng", image.Pt(w, 800), 0.5)
+		h.v.dock = newDock()
+		h.v.dock.Show(PaneFlows)
+		h.frame()
+		h.frame()
+		p := h.v.panes[PaneFlows].(*Flows)
+		var texts []shownText
+		textLog = &texts
+		h.frame()
+		textLog = nil
+		var heads []image.Rectangle
+		for _, x := range texts {
+			if x.pane == (image.Rectangle{}) || x.room.Min.Y != x.pane.Min.Y {
+				continue
+			}
+			heads = append(heads, x.room)
+		}
+		for _, x := range texts {
+			if x.pane == (image.Rectangle{}) || x.room.Min.Y < x.pane.Min.Y+p.t.hh {
+				continue
+			}
+			if !slices.ContainsFunc(heads, func(r image.Rectangle) bool { return r.Min.X == x.room.Min.X }) {
+				t.Fatalf("%d px: cell %q at x %d drawn under no header", w, x.s, x.room.Min.X)
+			}
+		}
 	}
 }
