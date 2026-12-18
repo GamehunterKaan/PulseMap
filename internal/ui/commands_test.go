@@ -142,7 +142,7 @@ func TestRenderCommandListAndNoCapture(t *testing.T) {
 			h.press("P", key.ModShortcut|key.ModShift)
 			h.typeText("pane")
 			h.press(key.NameDownArrow, 0)
-			checkRender(t, "command_list", p, h.screenshot())
+			checkGraphRender(t, "command_list", p, h.screenshot())
 
 			h = newHarness(t, p, "", image.Pt(800, 500), 0)
 			checkRender(t, "no_capture", p, h.screenshot())

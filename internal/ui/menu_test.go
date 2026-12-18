@@ -360,11 +360,11 @@ func TestRenderMenus(t *testing.T) {
 			i := slices.IndexFunc(p.doc.lines, func(l detailLine) bool { return l.kind == selConversations })
 			h.rightClick(detailsLineAt(t, h, p, i))
 			h.press(key.NameDownArrow, 0)
-			checkRender(t, "menu_item", pal, h.screenshot())
+			checkGraphRender(t, "menu_item", pal, h.screenshot())
 			h.press(key.NameEscape, 0)
 			h.v.filterBar.setText("udp")
 			h.rightClick(f32.Pt(float32(h.v.filterBar.at.X+40), float32(h.v.filterBar.at.Y)/2))
-			checkRender(t, "menu_field", pal, h.screenshot())
+			checkGraphRender(t, "menu_field", pal, h.screenshot())
 		})
 	}
 }
@@ -414,7 +414,7 @@ func TestFieldSelectionVisible(t *testing.T) {
 			if n < 200 {
 				t.Errorf("%d pixels of the selection colour in the field", n)
 			}
-			checkRender(t, "filter_selection", pal, img)
+			checkGraphRender(t, "filter_selection", pal, img)
 		})
 	}
 }

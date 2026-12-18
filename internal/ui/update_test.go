@@ -181,12 +181,12 @@ func TestRenderUpdateStrip(t *testing.T) {
 			dir := t.TempDir()
 			f.use(h, dir, "1.0.0")
 			h.frame()
-			checkRender(t, "update_question", pal, h.screenshot())
+			checkGraphRender(t, "update_question", pal, h.screenshot())
 			h.clickButton(&h.v.upd.yes)
 			answered(t, h)
 			h.r.Queue(pointer.Event{Kind: pointer.Move, Source: pointer.Mouse, Position: f32.Pt(640, 400)}) // off the buttons
 			h.frame()
-			checkRender(t, "update_notice", pal, h.screenshot())
+			checkGraphRender(t, "update_notice", pal, h.screenshot())
 		})
 	}
 }

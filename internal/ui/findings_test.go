@@ -347,9 +347,9 @@ func TestRenderFindings(t *testing.T) {
 		t.Run(pal.Name, func(t *testing.T) {
 			h, p := findingsHarness(t, pal, image.Pt(1280, 800))
 			h.click(findingAt(t, h, p, 1), 0)
-			checkRender(t, "findings", pal, h.screenshot())
+			checkGraphRender(t, "findings", pal, h.screenshot())
 			h.press(key.NameEnd, key.ModShortcut) // the cursor to the last row: the context finding
-			checkRender(t, "findings_end", pal, h.screenshot())
+			checkGraphRender(t, "findings_end", pal, h.screenshot())
 		})
 	}
 }

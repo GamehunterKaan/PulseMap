@@ -295,7 +295,7 @@ func TestRenderExportNotice(t *testing.T) {
 			h.v.hooks.findWireshark = func() (string, []string) { return "", []string{"App Paths", `%ProgramFiles%\Wireshark`, "PATH"} }
 			h.run("Open in Wireshark")
 			h.waitExport()
-			checkRender(t, "export_not_found", p, h.screenshot())
+			checkGraphRender(t, "export_not_found", p, h.screenshot())
 		})
 	}
 }

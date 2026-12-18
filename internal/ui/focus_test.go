@@ -131,7 +131,7 @@ func TestRenderFocusRing(t *testing.T) {
 		t.Run(p.Name, func(t *testing.T) {
 			h := newHarness(t, p, "../../testdata/small.pcap", image.Pt(800, 500), 0.5)
 			h.press(key.NameF6, 0)
-			checkRender(t, "focus_timeline", p, h.screenshot())
+			checkGraphRender(t, "focus_timeline", p, h.screenshot())
 		})
 	}
 }

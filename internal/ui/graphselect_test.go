@@ -128,7 +128,7 @@ func TestRenderGraphSelected(t *testing.T) {
 			h.click(busiest(t, h), 0)
 			h.r.Queue(pointer.Event{Kind: pointer.Leave, Source: pointer.Mouse}) // no hover in the picture
 			h.frame()
-			checkRender(t, "graph_selected", p, h.screenshot())
+			checkGraphRender(t, "graph_selected", p, h.screenshot())
 		})
 	}
 }
@@ -204,13 +204,13 @@ func TestRenderGraphFolded(t *testing.T) {
 		t.Run(p.Name, func(t *testing.T) {
 			h := newHarness(t, p, "../../testdata/net-small.pcapng", image.Pt(1000, 640), 0.5)
 			checkFolding(t, &h.v.graph)
-			checkRender(t, "graph_folded", p, h.screenshot())
+			checkGraphRender(t, "graph_folded", p, h.screenshot())
 			r := graphRect(t, h)
 			h.scroll(f32.Pt(float32(r.Min.X+r.Max.X)/2, float32(r.Min.Y+r.Max.Y)/2), 2)
 			h.v.graph.hovering = false // no tooltip from the wheel's pointer in the picture
 			h.frame()
 			checkFolding(t, &h.v.graph)
-			checkRender(t, "graph_folded_zoomed", p, h.screenshot())
+			checkGraphRender(t, "graph_folded_zoomed", p, h.screenshot())
 		})
 	}
 }
@@ -349,7 +349,7 @@ func TestRenderGraphOpened(t *testing.T) {
 			h.scroll(at, 3)
 			g.hovering = false
 			h.frame()
-			checkRender(t, "graph_opened", p, h.screenshot())
+			checkGraphRender(t, "graph_opened", p, h.screenshot())
 
 			defer func(n int) { drawnMost = n }(drawnMost)
 			drawnMost = 20
@@ -366,7 +366,7 @@ func TestRenderGraphOpened(t *testing.T) {
 			g.hovering = false
 			h.frame()
 			h.frame()
-			checkRender(t, "graph_opened_part", p, h.screenshot())
+			checkGraphRender(t, "graph_opened_part", p, h.screenshot())
 		})
 	}
 }

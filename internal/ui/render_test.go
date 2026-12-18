@@ -6,6 +6,7 @@ import (
 	"image/png"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 
@@ -121,6 +122,20 @@ func checkRender(t *testing.T, name string, p Palette, img *image.RGBA) {
 	}
 }
 
+// checkGraphRender is checkRender for a picture with the Graph laid out on a capture: drawn on
+// every architecture, compared on amd64 only. The force layout runs thousands of float steps, and
+// arm64's compiler fuses other multiply-adds than amd64's, so a capture lays out elsewhere there
+// and the Graph's property tests stand in for its pixels (D231, #34). A picture without the Graph
+// must not take this mark to pass on arm64.
+func checkGraphRender(t *testing.T, name string, p Palette, img *image.RGBA) {
+	t.Helper()
+	if runtime.GOARCH != "amd64" {
+		t.Logf("render %s-%s: the Graph lays out differently on %s, not compared (D231)", name, p.Name, runtime.GOARCH)
+		return
+	}
+	checkRender(t, name, p, img)
+}
+
 var palettes = []Palette{DarkPalette, LightPalette}
 
 // TestRenderGraphAndTimeline: the default layout with a capture.
@@ -128,7 +143,7 @@ func TestRenderGraphAndTimeline(t *testing.T) {
 	for _, p := range palettes {
 		t.Run(p.Name, func(t *testing.T) {
 			h := newHarness(t, p, "../../testdata/small.pcap", image.Pt(1000, 640), 0.5)
-			checkRender(t, "graph_timeline", p, h.screenshot())
+			checkGraphRender(t, "graph_timeline", p, h.screenshot())
 		})
 	}
 }
@@ -143,7 +158,7 @@ func TestRenderDockDrag(t *testing.T) {
 			if !h.v.dockUI.drag.dragging {
 				t.Fatal("not dragging")
 			}
-			checkRender(t, "dock_drag", p, h.screenshot())
+			checkGraphRender(t, "dock_drag", p, h.screenshot())
 		})
 	}
 }
@@ -285,7 +300,7 @@ func TestRenderDefaultLayout(t *testing.T) {
 			h := newHarness(t, p, "../../testdata/small.pcap", image.Pt(1280, 800), 0.5)
 			h.v.dock = newDock()
 			h.frame()
-			checkRender(t, "default_layout", p, h.screenshot())
+			checkGraphRender(t, "default_layout", p, h.screenshot())
 		})
 	}
 }

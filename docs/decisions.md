@@ -1733,3 +1733,17 @@ and hover text. The bar's time no longer changes width as the playhead crosses a
 Amends D121(1). *The price:* long captures show a leading "0:" and milliseconds where they
 were dropped.
 
+**D231. The Graph's pixels are compared on x64 only (the advisor, 2026-12-18; the product owner's
+go-ahead).** #34: on arm64 every render picture with the Graph laid out on a capture differed from
+x64's references by 20,000 to 145,000 pixels (max 232 to 255 of 255), the nodes placed elsewhere;
+pictures without it differed by at most 8 of 255 at edges, under checkRender's rule. References
+made on x64 with `GOAMD64=v3` (fused multiply-adds) matched arm64 no better, nor did removing
+`math.Hypot` (assembly on amd64) from the force layout: arm64's compiler fuses other expressions,
+and the layout's thousands of steps magnify the difference (probe runs 50255267723,
+50256400491). *Decision:* one comparison rule and one set of references on both architectures
+(more than 24 of 255 in a channel is a bad pixel, at most 0.5 % of them). A picture with the Graph
+laid out on a capture is marked at its call site (`checkGraphRender`): drawn everywhere, compared
+on amd64 only. The Graph's property tests run on both. An unmarked picture that fails on arm64 is
+a failure, never a reason to mark it. The arm64 CI job runs the full gate, `-NoUiTests` gone.
+*The price:* the arm64 job no longer proves the Graph's pixels, and one capture lays out
+differently on arm64 and x64 (each is still deterministic on its own).

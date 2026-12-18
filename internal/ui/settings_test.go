@@ -39,7 +39,7 @@ func TestRenderSettings(t *testing.T) {
 	for _, pal := range []Palette{DarkPalette, LightPalette} {
 		t.Run(pal.Name, func(t *testing.T) {
 			h, _ := openSettings(t, pal, image.Pt(1280, 800))
-			checkRender(t, "settings", pal, h.screenshot())
+			checkGraphRender(t, "settings", pal, h.screenshot())
 		})
 	}
 }
@@ -411,7 +411,7 @@ func TestSettingsKeyboard(t *testing.T) {
 			if !k.open {
 				t.Fatal("Enter didn't open the thresholds")
 			}
-			checkRender(t, "settings_keyboard", pal, h.screenshot())
+			checkGraphRender(t, "settings_keyboard", pal, h.screenshot())
 			vs := k.vals[0]
 			h.press(key.NameTab, 0)
 			has(&vs.ed, "the first threshold")

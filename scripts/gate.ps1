@@ -1,12 +1,10 @@
 # The gate: must pass before any push that changes more than docs (CLAUDE.md, D26).
-# Usage: pwsh scripts/gate.ps1 [-Scope all|engine] [-FuzzTime 5s] [-NoUiTests]
+# Usage: pwsh scripts/gate.ps1 [-Scope all|engine] [-FuzzTime 5s]
 #   all    : everything (Windows)
 #   engine : engine, detection and generator only (Linux CI; the UI needs cgo there, D5)
-#   -NoUiTests : skip internal/ui's tests, whose pixel references are x64's (the arm64 runner, D161)
 param(
     [ValidateSet('all', 'engine')][string]$Scope = 'all',
-    [string]$FuzzTime = '5s',
-    [switch]$NoUiTests
+    [string]$FuzzTime = '5s'
 )
 $ErrorActionPreference = 'Stop'
 Set-Location (Split-Path -Parent $PSScriptRoot)
@@ -22,7 +20,6 @@ function Invoke-Step([string]$Name, [scriptblock]$Body) {
 
 $pkgs = @(if ($Scope -eq 'engine') { './internal/engine/...', './internal/detect/...', './cmd/pmgen/...' } else { './...' })
 $dirs = @(go list -f '{{.Dir}}' @pkgs 2>$null)
-$testPkgs = @(if ($NoUiTests) { go list @pkgs | Where-Object { $_ -notmatch '/internal/ui(/|$)' } } else { $pkgs })
 
 Invoke-Step 'gofmt' {
     $bad = if ($dirs) { gofmt -l @dirs } else { @() }
@@ -34,10 +31,10 @@ Invoke-Step 'go vet' { go vet @pkgs }
 # -race needs cgo and a C compiler (lessons: "Go tooling"); CI runners have one, this machine may not.
 # Go has no race detector on windows/arm64: that runner tests without it, the x64 one with it.
 if ((Get-Command gcc -ErrorAction SilentlyContinue) -and -not ($IsWindows -and (go env GOARCH) -eq 'arm64')) {
-    Invoke-Step 'go test -race' { $env:CGO_ENABLED = '1'; go test -race -count=1 @testPkgs; $env:CGO_ENABLED = '0' }
+    Invoke-Step 'go test -race' { $env:CGO_ENABLED = '1'; go test -race -count=1 @pkgs; $env:CGO_ENABLED = '0' }
 } else {
     Write-Host '   (no gcc, or windows/arm64: running tests without -race; CI on x64 runs them with -race)' -ForegroundColor Yellow
-    Invoke-Step 'go test' { go test -count=1 @testPkgs }
+    Invoke-Step 'go test' { go test -count=1 @pkgs }
 }
 $env:CGO_ENABLED = '0'
 

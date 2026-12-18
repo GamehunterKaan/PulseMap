@@ -291,7 +291,7 @@ func TestRenderGraphZoomHover(t *testing.T) {
 			h.scroll(at, 3)
 			at = busiest(t, h)
 			h.pointer(pointer.Move, at.X+2, at.Y+2)
-			checkRender(t, "graph_zoom_hover", p, h.screenshot())
+			checkGraphRender(t, "graph_zoom_hover", p, h.screenshot())
 		})
 	}
 }
@@ -382,7 +382,7 @@ func TestRenderGraphDense(t *testing.T) {
 			if len(g.subOrder) == 0 {
 				t.Fatal("no subnet shaded")
 			}
-			checkRender(t, "graph_dense", p, h.screenshot())
+			checkGraphRender(t, "graph_dense", p, h.screenshot())
 		})
 	}
 }
@@ -510,7 +510,7 @@ func TestRenderGraphFiltered(t *testing.T) {
 			h.waitFilter()
 			h.press(key.NameEscape, 0)
 			checkFolding(t, &h.v.graph)
-			checkRender(t, "graph_filtered", p, h.screenshot())
+			checkGraphRender(t, "graph_filtered", p, h.screenshot())
 		})
 	}
 }

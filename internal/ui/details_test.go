@@ -292,7 +292,7 @@ func TestRenderDetails(t *testing.T) {
 			h.v.selectOnly(selEndpoints, uint32(busy.Endpoint))
 			h.frame()
 			h.frame()
-			checkRender(t, "details_endpoint", pal, h.screenshot())
+			checkGraphRender(t, "details_endpoint", pal, h.screenshot())
 		})
 	}
 }

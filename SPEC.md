@@ -916,8 +916,9 @@ by hand (D172).
 ## 12. Platforms and build (D5)
 
 - Windows 10 22H2 and Windows 11, x64 and arm64 (spike S6: Gio cross-builds to arm64 without cgo).
-  CI runs the gate on an arm64 Windows runner as well as an x64 one, without `internal/ui`'s
-  render-referenced tests until #34 is settled (D161).
+  CI runs the full gate on an arm64 Windows runner as well as an x64 one (D161). Render checks
+  use the same references and rule on both; a picture with the Graph laid out on a capture is
+  compared on x64 only, since the force layout places nodes differently on arm64 (D231).
 - Current Go release (1.27 today). Always `CGO_ENABLED=0` on Windows.
 - Built with Gio's `noopengl` tag (D168): the release, the gate and CI. Gio's OpenGL fallback
   would load ANGLE's DLLs from the exe's folder; Direct3D 11 draws without it. The gate fails if

@@ -173,7 +173,7 @@ func TestRenderTimelineZoomed(t *testing.T) {
 			span := h.v.capture.Span()
 			h.v.placeWindow(span.Start+(span.End-span.Start)*2/5, (span.End-span.Start)/5)
 			h.frame()
-			checkRender(t, "timeline_zoomed", p, h.screenshot())
+			checkGraphRender(t, "timeline_zoomed", p, h.screenshot())
 		})
 	}
 }

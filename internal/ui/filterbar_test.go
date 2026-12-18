@@ -115,12 +115,12 @@ func TestRenderFilterBar(t *testing.T) {
 			h := newHarness(t, p, "../../testdata/small.pcap", image.Pt(1000, 640), 0.5)
 			h.press("F", key.ModShortcut)
 			h.typeFilter("tcp and hots 10.0.0.1")
-			checkRender(t, "filter_error", p, h.screenshot())
+			checkGraphRender(t, "filter_error", p, h.screenshot())
 			h.v.filterBar.setText("udp")
 			h.press(key.NameReturn, 0)
 			h.waitFilter()
 			h.press(key.NameEscape, 0)
-			checkRender(t, "filter_applied", p, h.screenshot())
+			checkGraphRender(t, "filter_applied", p, h.screenshot())
 		})
 	}
 }
@@ -368,7 +368,7 @@ func TestRenderFilterPending(t *testing.T) {
 			h := newHarness(t, p, "../../testdata/small.pcap", image.Pt(1000, 640), 0.5)
 			h.v.filterBar.setText("udp")
 			h.frame()
-			checkRender(t, "filter_pending", p, h.screenshot())
+			checkGraphRender(t, "filter_pending", p, h.screenshot())
 		})
 	}
 }

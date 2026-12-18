@@ -148,7 +148,9 @@ session the same afternoon.
   rasterized pixels exactly; `x/image/vector`'s float32 curve and line setup rounds differently on
   arm64, moving edge pixels by up to 2 of 255, so master's arm64 CI went red (#37). Compare
   generated images with a small tolerance. `GOAMD64=v3 go test` fuses on amd64 too and reproduces
-  it on this machine.
+  that edge rounding here, but not arm64's Graph layout: each architecture's compiler fuses
+  different expressions, and the force layout's thousands of steps magnify the difference (#34,
+  D231). Measure arm64 on arm64.
 
 ### PowerShell (the gate)
 - **`$x = if (...) { @('a') } else { @('b') }` gives a string, not an array**: PowerShell unrolls

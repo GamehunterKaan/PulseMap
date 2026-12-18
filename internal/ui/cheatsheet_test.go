@@ -61,7 +61,7 @@ func TestRenderFilterCheatSheet(t *testing.T) {
 			h.press("F", key.ModShortcut)
 			h.typeFilter("host 10.0.0.1 and port")
 			h.press(key.NameF1, 0)
-			checkRender(t, "filter_cheat_sheet", p, h.screenshot())
+			checkGraphRender(t, "filter_cheat_sheet", p, h.screenshot())
 		})
 	}
 }
