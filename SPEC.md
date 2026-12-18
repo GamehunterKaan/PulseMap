@@ -872,11 +872,12 @@ by hand (D172).
 
 ## 11. Operations and distribution
 
-- **Releases** (D10, D161): GitHub Releases, built by `.github/workflows/release.yml` on a `v*`
-  tag: the gate, then `scripts/package.ps1` zips `pulsemap.exe`, `LICENSE` and `README.md` for
+- **Releases** (D10, D161, D169): GitHub Releases, built by `.github/workflows/release.yml` on a `v*`
+  tag: CI's gate as its own jobs and, at the same time, `scripts/package.ps1`, which zips `pulsemap.exe`, `LICENSE` and `README.md` for
   amd64 and arm64 as `PulseMap-<version>-windows-<arch>.zip`, windowed (`-H=windowsgui`, D197(3)),
   the version stamped into the exe (`-X main.version`, logged at launch), with `SHA256SUMS.txt`,
-  into a draft release the product owner publishes; a tag with a `-` (`v1.0.0-rc.1`) makes a prerelease. Run by hand, the workflow
+  into a draft release, made only once the gate and both MSI tests pass, which the product owner
+  publishes; a tag with a `-` (`v1.0.0-rc.1`) makes a prerelease. Run by hand, the workflow
   is a dry run that keeps the zips as the run's artifact and publishes nothing. `go install`.
   Unsigned until code signing is decided (Q-3).
 - **MSI** (D163, D200, D202): per machine, built with WiX 5.0.2 for x64 and arm64 and published

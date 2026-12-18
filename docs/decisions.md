@@ -1271,6 +1271,19 @@ ANGLE's DLLs beside the exe, which PulseMap doesn't ship; Direct3D 11 draws ever
 *The price:* a plain `go build` or `go install` still compiles the fallback, so such a build
 isn't what ships; the tag is one more thing every build command must carry.
 
+**D169. The release workflow runs CI's gate beside the build, not before it (track B, 2026-12-18).**
+Asked for by the product owner through the main session; amends D161(1). *Why:* the build job ran
+the full gate one step after another before packaging: on run 50292481544 it took 14 m 58 s, about
+11 minutes of it the gate, while CI's gate, split into parallel jobs (D242), takes about 3.
+*Decision:* (1) `ci.yml` can be called (`workflow_call`; its `paths-ignore` filters only pushes and
+pull requests), and `release.yml`'s `gate` job calls it, so its jobs run at the same time as the
+build, packaging and the x64 MSI test, and the arm64 MSI test after them. (2) The build job no
+longer runs the gate. (3) The draft release needs the gate, the build and the arm64 MSI test, so a
+red gate still blocks a release; a dry run shows the gate's result and publishes nothing. *The
+price:* the run uses several runners at once, and a red gate no longer stops the packaging and MSI
+tests from running. Dry run on master before: 14 m 58 s for the build job alone (about 15 minutes
+in all); after: 3 m 21 s in all on run 50304877922 (3ab2ba7): build 137 s, the gate's jobs 86 to 197 s at the same time, the arm64 MSI test 33 s.
+
 **D180. How detection reads a flow's facts (track D, 2026-12-17; confirmed in D211).**
 Provisional (advisor), on D196's per-flow facts; to be tuned on real captures (D148(9)).
 *Decision:* (1) A flow's opener is the side that alone sent a SYN without ACK; with no SYN either
