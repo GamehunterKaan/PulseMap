@@ -186,6 +186,9 @@ session the same afternoon.
 - **`[string]` of a function's empty output is `$null`, not `''`**: a function that outputs nothing
   gives `$got` AutomationNull, `[string]$got` stays `$null`, and `$null -ne ''` is true, so
   test-msi failed with "handler is '', want ''" (track B, D250). Compare `"$got"` instead.
+- **A function named like a built-in alias never runs**: `function Del { }` loses to `del`
+  (Remove-Item), and the call fails with "A positional parameter cannot be found" (track B's spike,
+  #52). Name helpers Verb-Noun (`Remove-RegKey`).
 
 ### Windows Installer (the MSI)
 
@@ -197,6 +200,15 @@ session the same afternoon.
   processes, not the log. Also: `/l*v` buffers its log, so a check right after msiexec returns can
   read it short; use `/l*v!`. And `ARPPRODUCTICON` is published as the product's `ProductIcon`
   (`Installer.ProductInfo`), not as the Uninstall key's `DisplayIcon`.
+- **A ProgID in an extension's `OpenWithProgids` takes its double-click from the existing
+  handler.** With no user choice, Windows resolves the HKCR default only while it is the one
+  handler it knows for the extension: it records the first default it resolves (HKCU
+  `FileExts\<ext>\OpenWithProgids`), and a second handler arriving later, in `OpenWithProgids` or as
+  a changed default, leaves the extension undecided (`AssocQueryString` says "Unknown"; the owner's
+  shell opened PulseMap over Wireshark). Last-write times don't matter. `Capabilities` plus
+  `RegisteredApplications` alone list an app among Open with's recommended ones, without that
+  (#52, spike `spikes/assoc`). test-msi checked keys and passed; test what Windows resolves
+  (`scripts/assoc-query.ps1`).
 
 ### Across tracks
 - **An added field can break another track's tests.** Track B compared whole

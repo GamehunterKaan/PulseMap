@@ -1,14 +1,18 @@
 # Installs a PulseMap MSI, checks it, upgrades it with PulseMap running, refuses the downgrade and
 # uninstalls with PulseMap running, then checks nothing is left (D163).
 # Needs an elevated shell: CI's runners are. Never run it where a PulseMap install matters.
-# Usage: pwsh scripts/test-msi.ps1 -Msi <x.msi> -Next <one patch newer.msi> [-Logs msi-logs]
+# With -Previous, an older build is installed first and -Msi upgrades it: an existing handler it
+# took must open its files again (D260).
+# Usage: pwsh scripts/test-msi.ps1 -Msi <x.msi> -Next <one patch newer.msi> [-Previous <older.msi>] [-Logs msi-logs]
 param(
     [Parameter(Mandatory)][string]$Msi,
     [Parameter(Mandatory)][string]$Next,
+    [string]$Previous,
     [string]$Logs = 'msi-logs'
 )
 $ErrorActionPreference = 'Stop'
 $Msi, $Next = (Resolve-Path $Msi).Path, (Resolve-Path $Next).Path
+if ($Previous) { $Previous = (Resolve-Path $Previous).Path }
 New-Item -ItemType Directory -Force $Logs | Out-Null
 $dir = Join-Path $env:ProgramFiles 'PulseMap'
 $exe = Join-Path $dir 'pulsemap.exe'
@@ -105,6 +109,7 @@ function Test-Installed([string]$Version) {
 $hklm = [Microsoft.Win32.RegistryKey]::OpenBaseKey('LocalMachine', 'Registry64')
 $exts = '.pcap', '.pcapng'
 $standIn = 'PulseMapTest.StandIn'
+$later = 'PulseMapTest.Later'
 function Get-RegValue([string]$Key, [string]$Name = '') {
     $k = $hklm.OpenSubKey($Key)
     if ($k) { try { $k.GetValue($Name) } finally { $k.Dispose() } }
@@ -125,19 +130,31 @@ function Test-OpenWith {
         if ((Get-RegValue $key) -ne $want[$key]) { throw "test-msi: HKLM\$key is '$(Get-RegValue $key)', want '$($want[$key])'" }
     }
     foreach ($ext in $exts) {
-        if (-not (Test-RegValueNames "Software\Classes\$ext\OpenWithProgids" 'PulseMap.Capture')) { throw "test-msi: $ext's OpenWithProgids lacks PulseMap.Capture" }
+        # Not in the extension's OpenWithProgids: a second handler there leaves an extension with
+        # no user choice undecided, and the shell opened PulseMap instead of its handler (#52).
+        if (Test-RegValueNames "Software\Classes\$ext\OpenWithProgids" 'PulseMap.Capture') { throw "test-msi: $ext's OpenWithProgids names PulseMap.Capture" }
         if (-not (Test-RegValueNames 'Software\Classes\Applications\pulsemap.exe\SupportedTypes' $ext)) { throw "test-msi: SupportedTypes lacks $ext" }
         if ((Get-RegValue 'Software\PulseMap\Capabilities\FileAssociations' $ext) -ne 'PulseMap.Capture') { throw "test-msi: Capabilities\FileAssociations\$ext isn't PulseMap.Capture" }
     }
     if ((Get-RegValue 'Software\RegisteredApplications' 'PulseMap') -ne 'Software\PulseMap\Capabilities') { throw 'test-msi: RegisteredApplications\PulseMap is missing or wrong' }
 }
 
-# The extensions' own handlers (D250), HKLM's default values: $null for none.
-function Test-Handlers([string]$When, [hashtable]$Want) {
+# The extensions' own handlers (D250), HKLM's default values ($null for none), and what Windows
+# makes of them: the ProgID a double-click opens, and whether Open with recommends PulseMap. A
+# $null handler must not resolve to PulseMap. Keys alone passed while Windows opened PulseMap (#52).
+function Test-Handlers([string]$When, [hashtable]$Want, [switch]$Installed) {
     foreach ($ext in $exts) {
         $got = Get-RegValue "Software\Classes\$ext"
         # "$x": a missing key gives no output, which [string] leaves $null.
         if ("$got" -ne "$($Want[$ext])") { throw "test-msi: $When, $ext's handler is '$got', want '$($Want[$ext])'" }
+        $resolved, $recommended = & pwsh -NoProfile -File (Join-Path $PSScriptRoot 'assoc-query.ps1') $ext
+        if ($Want[$ext] ? $resolved -ne $Want[$ext] : $resolved -eq 'PulseMap.Capture') {
+            throw "test-msi: $When, a double-click on $ext opens '$resolved', want '$($Want[$ext] ?? 'anything but PulseMap')'"
+        }
+        if ($Installed.IsPresent -ne (($recommended -split ',') -contains 'pulsemap.exe')) {
+            throw "test-msi: $When, Open with recommends '$recommended' for $ext"
+        }
+        Write-Host "test-msi: $When, $ext opens with $resolved; Open with recommends $recommended"
     }
 }
 # No handler: no default value, and the key itself gone where it holds nothing else.
@@ -198,8 +215,17 @@ foreach ($ext in $exts) {
     $saved[$ext] = @{ Existed = $k.GetValueNames() -contains ''; Value = $k.GetValue('') }
     $k.Dispose()
 }
+# The stand-ins are real ProgIDs, so Windows resolves them; .pcap's is resolved once before
+# install, as a handler in use would have been.
+foreach ($id in $standIn, $later) {
+    $k = $hklm.CreateSubKey("Software\Classes\$id\shell\open\command")
+    $k.SetValue('', "`"$env:windir\System32\where.exe`" `"%1`"")
+    $k.Dispose()
+}
 Set-Handler '.pcap' $standIn
 Set-Handler '.pcapng' $null
+$resolved = (& pwsh -NoProfile -File (Join-Path $PSScriptRoot 'assoc-query.ps1') '.pcap')[0]
+if ($resolved -ne $standIn) { throw "test-msi: before install .pcap opens '$resolved', not $standIn" }
 $pcapngKeyGone = -not ($k = $hklm.OpenSubKey('Software\Classes\.pcapng'))
 if ($k) { $k.Dispose() }
 # The handler searches are secure properties: under UAC the elevated server drops any other
@@ -211,10 +237,15 @@ foreach ($n in 'PCAP_HKLM', 'PCAP_HKCU', 'PCAPNG_HKLM', 'PCAPNG_HKCU') {
 $taken = @{ '.pcap' = $standIn; '.pcapng' = 'PulseMap.Capture' }
 
 try {
+    if ($Previous) {
+        $null = Invoke-Msiexec i $Previous
+        $was = (& pwsh -NoProfile -File (Join-Path $PSScriptRoot 'assoc-query.ps1') '.pcap')[0]
+        Write-Host "test-msi: $(Get-MsiVersion $Previous) installed first; with it .pcap opens with $was; $v upgrades it"
+    }
     $null = Invoke-Msiexec i $Msi
     Test-Installed $v
     Test-OpenWith
-    Test-Handlers 'after install' $taken
+    Test-Handlers 'after install' $taken -Installed
     Write-Host "test-msi: $v installed, on PATH, in Add/Remove Programs, under Open with, the exe runs; .pcapng taken, .pcap's handler kept"
 
     # With PulseMap open, the upgrade completes without a reboot and leaves the open copy running:
@@ -240,7 +271,7 @@ try {
     }
     Write-Host "test-msi: the open copy runs on as $oldVersion; started again it is $newVersion"
     Test-OpenWith
-    Test-Handlers 'after the upgrade' $taken
+    Test-Handlers 'after the upgrade' $taken -Installed
     Test-OpenCapture
     Write-Host "test-msi: upgraded to $vNext, one entry"
 
@@ -257,23 +288,25 @@ try {
     if ($pending = Get-PendingRenames) { throw "test-msi: the uninstall left renames for the next restart: $pending" }
     Test-OpenWithGone
     Test-Handlers 'after uninstall' @{ '.pcap' = $standIn; '.pcapng' = $null }
+    # Where PulseMap took .pcapng, its key may stay, empty (D260): it resolves as no key does.
     if ($pcapngKeyGone -and ($k = $hklm.OpenSubKey('Software\Classes\.pcapng'))) {
-        $left = "$($k.GetValueNames() -join ',') / $($k.GetSubKeyNames() -join ',')"; $k.Dispose()
-        throw "test-msi: uninstall left an HKLM .pcapng key that wasn't there before: $left"
+        $left = "$($k.GetValueNames() -join ',') / $($k.GetSubKeyNames() -join ',')"; $empty = $k.ValueCount -eq 0 -and $k.SubKeyCount -eq 0; $k.Dispose()
+        if (-not $empty) { throw "test-msi: uninstall left values in an HKLM .pcapng key that wasn't there before: $left" }
     }
     Write-Host 'test-msi: uninstalled; .pcapng has no handler again, .pcap keeps its own'
 
     # A handler another program sets after PulseMap's survives PulseMap's uninstall.
     $null = Invoke-Msiexec i $Msi
-    Test-Handlers 'after installing again' $taken
-    Set-Handler '.pcapng' 'PulseMapTest.Later'
+    Test-Handlers 'after installing again' $taken -Installed
+    Set-Handler '.pcapng' $later
     $null = Invoke-Msiexec x $Msi
     Test-OpenWithGone
-    Test-Handlers 'after uninstalling again' @{ '.pcap' = $standIn; '.pcapng' = 'PulseMapTest.Later' }
+    Test-Handlers 'after uninstalling again' @{ '.pcap' = $standIn; '.pcapng' = $later }
     Write-Host 'test-msi: a handler set after install is kept through uninstall'
 } finally {
     Get-App | Stop-Process -Force -ErrorAction SilentlyContinue
     foreach ($ext in $exts) { Set-Handler $ext $(if ($saved[$ext].Existed) { $saved[$ext].Value } else { $null }) }
+    foreach ($id in $standIn, $later) { $hklm.DeleteSubKeyTree("Software\Classes\$id", $false) }
 }
 if (Test-Path $dir) { throw "test-msi: $dir is still there after uninstall: $(Get-ChildItem $dir -Name)" }
 if (Get-ChildItem (Join-Path $env:ProgramData 'Microsoft\Windows\Start Menu\Programs') -Filter 'PulseMap*' -ErrorAction SilentlyContinue) { throw 'test-msi: a PulseMap shortcut is still in the Start menu' }

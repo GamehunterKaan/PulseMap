@@ -1899,3 +1899,26 @@ confirmed: the update check as built, off until the first-run answer, at most da
 the open copy running the old version until it is closed, is accepted. (4) D165 confirmed: the
 proxy order, no Windows sign-in, up to 15 s before a failing check gives up. (5) D167 confirmed:
 the icon generator and the committed resource objects. *The price:* as each entry states.
+
+**D260. No OpenWithProgids entry: an existing handler keeps the double-click (track B, 2026-12-18).**
+Amends D219(2) and D250, after #52 failed the product owner's look: with the d44eb6f MSI,
+double-clicking a `.pcapng` opened PulseMap, not Wireshark, though Wireshark's ProgID was still the
+extension's default and no user choice existed. *Measured* (spike `spikes/assoc`, runs 50304792770
+and 50305938327, Windows Server 2025 x64 and Windows 11 26200 arm64, `AssocQueryStringW` and
+`SHAssocEnumHandlers`): with no user choice, Windows records the first default it resolves for an
+extension (in HKCU `FileExts\<ext>\OpenWithProgids`) and resolves the extension only while that is
+the one handler it knows. A second handler arriving later, as a ProgID in the extension's
+`OpenWithProgids` or as a changed default, leaves the extension undecided, and the shell then
+opened PulseMap. Of D219's four registrations, only the `OpenWithProgids` entry did it; rewriting
+the other handler's keys or their last-write times changes nothing. `Capabilities` with
+`RegisteredApplications` alone list PulseMap among Open with's recommended apps and keep it on the
+Default apps page. *Decision:* (1) the MSI no longer writes PulseMap into the extensions'
+`OpenWithProgids`; the ProgID, `Applications\pulsemap.exe`, `Capabilities` and
+`RegisteredApplications` stay. (2) An upgrade from a build that wrote the entry removes it, so such
+a machine's handler opens its files again. (3) D250's taking of an extension with no handler works
+only on an extension Windows has never resolved: where it has recorded a handler before, PulseMap
+as the new default leaves the extension undecided, and the user's pick in Windows' dialog decides.
+(4) `test-msi.ps1` checks what Windows resolves and what Open with recommends, not only the keys
+(`scripts/assoc-query.ps1`), and with the release workflow's `previous-run` input it upgrades an
+older build's MSI first. *The price:* PulseMap doesn't appear in an extension's own
+`OpenWithProgids`; where a handler was recorded before, D250's take shows Windows' dialog instead; where PulseMap took an extension that had no key, uninstall leaves that key empty, with no Windows Installer value under it to remove it with (it resolves as no key does, and the test accepts it empty).

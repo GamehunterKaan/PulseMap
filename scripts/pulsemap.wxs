@@ -28,18 +28,19 @@
         <Component Id="Licence">
           <File Source="$(Root)\LICENSE" Name="LICENSE.txt" KeyPath="yes" />
         </Component>
-        <!-- Open with PulseMap for .pcap and .pcapng (D219): a ProgID, the extensions' OpenWithProgids,
-             the application's SupportedTypes, Capabilities and RegisteredApplications "PulseMap"
-             (the name the "Make PulseMap the default" command opens). The extensions' own handler
-             is the custom actions' below (D250). -->
+        <!-- Open with PulseMap for .pcap and .pcapng (D219): a ProgID, the application's
+             SupportedTypes, Capabilities and RegisteredApplications "PulseMap" (the name the "Make
+             PulseMap the default" command opens), which alone put PulseMap among Open with's
+             recommended apps. Not the extensions' OpenWithProgids: with a second handler there,
+             Windows leaves an extension with no user choice undecided, and the shell opened
+             PulseMap instead of the handler it had (#52). The extensions' own handler is the
+             custom actions' below (D250). -->
         <Component Id="OpenWith">
           <RegistryKey Root="HKLM" Key="Software\Classes\PulseMap.Capture" ForceDeleteOnUninstall="yes">
             <RegistryValue Type="string" Value="Packet capture" />
             <RegistryValue Key="DefaultIcon" Type="string" Value="&quot;[#PulseMapExe]&quot;,0" />
             <RegistryValue Key="shell\open\command" Type="string" Value="&quot;[#PulseMapExe]&quot; &quot;%1&quot;" />
           </RegistryKey>
-          <RegistryValue Root="HKLM" Key="Software\Classes\.pcap\OpenWithProgids" Name="PulseMap.Capture" Type="string" Value="" />
-          <RegistryValue Root="HKLM" Key="Software\Classes\.pcapng\OpenWithProgids" Name="PulseMap.Capture" Type="string" Value="" />
           <RegistryKey Root="HKLM" Key="Software\Classes\Applications\pulsemap.exe" ForceDeleteOnUninstall="yes">
             <RegistryValue Name="FriendlyAppName" Type="string" Value="PulseMap" />
             <RegistryValue Key="SupportedTypes" Name=".pcap" Type="string" Value="" />

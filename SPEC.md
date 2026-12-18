@@ -891,9 +891,12 @@ by hand (D172).
   After an uninstall nothing is left in Program Files, the Start menu or Add/Remove Programs
   (D163(5)).
 - **File associations** (D219): the MSI registers PulseMap for `.pcap` and `.pcapng` under
-  right-click → Open with (a ProgID opening `pulsemap.exe "%1"`, the extensions'
-  `OpenWithProgids`, `RegisteredApplications`). Where no program handles an extension, PulseMap
-  becomes its handler; where one does (Wireshark), it keeps it (D250). Uninstalling removes it
+  right-click → Open with (a ProgID opening `pulsemap.exe "%1"`, `Applications\pulsemap.exe`,
+  `Capabilities` and `RegisteredApplications`; never the extensions' `OpenWithProgids`, which
+  leaves an extension's existing handler undecided, D260). Where no program handles an
+  extension, PulseMap becomes its handler (where Windows recorded a handler before, it asks the
+  user instead, D260); where one does (Wireshark), a double-click still opens
+  it (D250). Uninstalling removes it
   all, and the handler only while it is still PulseMap's. The command "Make PulseMap the default for
   captures" (command list, and a button under "Reset all to defaults" in Detection settings)
   hands `ms-settings:defaultapps?registeredAppMachine=PulseMap` to the shell (a link, not a

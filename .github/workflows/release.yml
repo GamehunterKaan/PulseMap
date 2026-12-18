@@ -9,6 +9,11 @@ on:
   push:
     tags: ['v*']
   workflow_dispatch:
+    inputs:
+      previous-run:
+        description: A run whose x64 MSI the new one upgrades in the test (D260)
+        required: false
+        default: ''
 
 permissions:
   contents: read
@@ -21,6 +26,9 @@ jobs:
 
   build:
     runs-on: windows-latest
+    permissions:
+      contents: read
+      actions: read
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -37,9 +45,19 @@ jobs:
       - name: The checksums verify with sha256sum
         shell: bash
         run: cd dist && sha256sum -c --strict SHA256SUMS.txt
+      - name: The previous build's MSI
+        if: inputs.previous-run != ''
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PREVIOUS_RUN: ${{ inputs.previous-run }}
+        run: gh run download "$env:PREVIOUS_RUN" --name dist --dir previous --repo $env:GITHUB_REPOSITORY
       - name: Install, upgrade and uninstall the x64 MSI
         shell: pwsh
-        run: ./scripts/test-msi.ps1 -Msi (Get-Item dist/*-windows-amd64.msi).FullName -Next test/amd64-next.msi
+        run: |
+          $previous = @{}
+          if ($m = Get-Item previous/*-windows-amd64.msi -ErrorAction SilentlyContinue) { $previous.Previous = $m.FullName }
+          ./scripts/test-msi.ps1 -Msi (Get-Item dist/*-windows-amd64.msi).FullName -Next test/amd64-next.msi @previous
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
