@@ -147,20 +147,19 @@ func (x *index) run(ctx context.Context, fr frameReader) {
 		defer x.mu.Unlock()
 		x.start, x.span, x.stats = start, span, stats
 		x.tail = append(x.tail, recs...)
-		x.endpoints = append(x.endpoints, newEps...)
-		x.convs = append(x.convs, newConvs...)
-		x.flows = append(x.flows, newFlows...)
-		for len(x.flowTotals) < len(x.flows) {
-			x.flowTotals = append(x.flowTotals, [2]Bucket{})
-		}
+		x.endpoints = appendCapped(x.endpoints, newEps, tableCaps.endpoints)
+		x.convs = appendCapped(x.convs, newConvs, tableCaps.conversations)
+		x.flows = appendCapped(x.flows, newFlows, tableCaps.flows)
+		x.flowTotals = growCapped(x.flowTotals, len(x.flows), tableCaps.flows)
 		for f, b := range delta {
 			t := &x.flowTotals[f&flowMask][f>>31]
 			t.Packets += b.Packets
 			t.Bytes += b.Bytes
 		}
 		clear(delta)
-		for len(x.flowTimes) < len(x.flows) { // a new flow's first packet is in this batch
-			x.flowTimes = append(x.flowTimes, FlowTime{math.MaxInt64, math.MinInt64})
+		for n := len(x.flowTimes); n < len(x.flows); n++ { // a new flow's first packet is in this batch
+			x.flowTimes = growCapped(x.flowTimes, n+1, tableCaps.flows)
+			x.flowTimes[n] = FlowTime{math.MaxInt64, math.MinInt64}
 		}
 		for _, r := range recs {
 			t := &x.flowTimes[r.flow&flowMask]
@@ -969,4 +968,26 @@ func (x *index) lanes(ctx context.Context, w Window, n int, convs []Conversation
 		return nil
 	}
 	return out
+}
+
+// appendCapped appends add to s through growCapped.
+func appendCapped[T any](s, add []T, limit int) []T {
+	n := len(s) + len(add)
+	s = growCapped(s, n, limit)
+	copy(s[n-len(add):], add)
+	return s
+}
+
+// growCapped extends s to n entries, zeroed, doubling its capacity but never past limit, the
+// table's cap. append's own growth (about 1.25 times) copies more often, each copy garbage, and
+// leaves slack at the cap; at the caps this takes about 117 MiB off indexing's peak and 36 MiB
+// off what is kept (#47).
+func growCapped[T any](s []T, n, limit int) []T {
+	if n <= cap(s) {
+		return s[:n]
+	}
+	c := max(n, min(max(2*cap(s), 256), limit))
+	t := make([]T, n, c)
+	copy(t, s)
+	return t
 }

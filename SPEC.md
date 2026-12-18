@@ -252,7 +252,10 @@ as such ("it is the capture's own host, in 85 % of its conversations") and grade
 - **Bounded tables** (D34, D75): distinct endpoints, conversations and flows are capped at 1,048,576,
   1,572,864 and 3,145,728: spike S17 measured the heap while indexing at about 138, 87 and 213
   bytes each. With M3's per-flow facts and the 40 bytes per flow of TCP state kept while indexing, the heap
-  peaks at 1.22–1.29 GiB at the caps (measured on 93ea649; D201 accepts up to about 1.3; D75's 0.9 GiB had grown to 1.08 before M3). A packet that needs a new entry past a cap
+  peaks at about 1.1 GiB at the caps (1,132–1,135 MiB) and about 108 MiB is kept after, records
+  excluded: the tables grow by doubling, never past their caps (#47, D215; spike M3-S1's case D, 8
+  interleaved rounds; 1.22–1.29 GiB and 145 MiB before). D201 accepts up to about 1.3 GiB; D75's
+  0.9 GiB had grown to 1.08 before M3. A packet that needs a new entry past a cap
   is counted in `Stats.Untracked`, not indexed and not drawn.
 - **Queries** (D65, D35 provisional): exact at any window size, except `Pulses` (below). Each
   block keeps its packet and
