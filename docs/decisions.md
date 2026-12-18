@@ -1871,4 +1871,6 @@ under `-race`. (3) The fuzz smoke runs every target at once, and only on arm64 (
 internal/update's targets run too); x64 and Linux pass `-NoFuzz`. (4) `-Part all`, the
 default, is still the whole gate in one command. *The price:* the picture tests no longer run
 under `-race`, and a fuzz target that fails only on x64 or Linux is found by the weekly fuzz
-rather than on the push.
+rather than on the push. *Added (the product owner, the same day):* a push or pull request
+that changes only `**/*.md`, `docs/**` or LICENSE starts no CI run (`paths-ignore`); no gate step
+or test reads them (only packaging, in release.yml, copies LICENSE and README.md).

@@ -19,7 +19,7 @@ checked by `go list -deps`, not by uninstalling it; everything else runs **LOCAL
 | Cadence | Who starts it | What runs | Venue | Time / cost |
 |---|---|---|---|---|
 | **Before every push** | the gate script (M0 creates it, SPEC Q-4) | format, vet, tests (with `-race` only where a C compiler exists: not this machine), a short fuzz smoke per target, builds for windows/amd64, windows/arm64, linux/amd64 (engine) | LOCAL | target under 3 minutes |
-| **Every push** | GitHub Actions | the same gate on clean runners, four jobs at once (D242): Windows x64 `-Part main` (every package but internal/ui under `-race`, internal/ui without it, pictures compared); Windows x64 `-Part ui-race` (internal/ui under `-race` without the picture and size-sweep tests); Windows arm64 full without `-race`, with the fuzz smoke (every target at once); Linux engine-only, no fuzz | CI | free (public repo) |
+| **Every push** | GitHub Actions | the same gate on clean runners, four jobs at once (D242): Windows x64 `-Part main` (every package but internal/ui under `-race`, internal/ui without it, pictures compared); Windows x64 `-Part ui-race` (internal/ui under `-race` without the picture and size-sweep tests); Windows arm64 full without `-race`, with the fuzz smoke (every target at once); Linux engine-only, no fuzz. A push of docs only (`**/*.md`, `docs/**`, LICENSE) starts no run | CI | free (public repo) |
 | **Weekly, while code changes** | the main session | fuzz each target 10 minutes | LOCAL | about 1 hour of machine time |
 | **Before a release** | the main session, then the product owner | everything above; fuzz each target 1 hour; manual visual pass of every pane in both themes | LOCAL, HW | half a day |
 

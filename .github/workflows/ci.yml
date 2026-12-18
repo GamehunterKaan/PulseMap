@@ -1,9 +1,12 @@
 # The gate on clean machines, on every push (D20, test plan "Every push"). The Windows x64 gate is
 # split in two jobs that run at once, and the fuzz smoke runs once, on arm64 (D242).
 name: ci
+# A push of docs only starts no run: no gate step or test reads them (D242).
 on:
   push:
+    paths-ignore: ['**/*.md', 'docs/**', 'LICENSE']
   pull_request:
+    paths-ignore: ['**/*.md', 'docs/**', 'LICENSE']
 
 jobs:
   windows:
