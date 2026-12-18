@@ -370,7 +370,8 @@ func TestPaneFieldsCaret(t *testing.T) {
 	spacePlays("after the Graph")
 }
 
-// The settings from the keyboard (D42, D43): Tab reaches the first kind's box, Space turns it off
+// The settings from the keyboard (D42, D43): Tab reaches the Default apps button, then the first
+// kind's box, and Space turns it off
 // and on without playing; Tab reaches Thresholds and Enter opens them; Tab reaches a field to type
 // in, then its Reset, and Enter resets it, handing the keyboard back to the field as the button
 // goes; Shift+Tab goes back; Shift+Tab from the first control
@@ -395,6 +396,8 @@ func TestSettingsKeyboard(t *testing.T) {
 				}
 			}
 
+			h.press(key.NameTab, 0)
+			has(&p.makeDefault, `"`+makeDefaultTitle+`", the first control with nothing changed (D219)`)
 			h.press(key.NameTab, 0)
 			has(&k.box, "the first kind's box")
 			h.press(key.NameSpace, 0)
@@ -430,7 +433,7 @@ func TestSettingsKeyboard(t *testing.T) {
 			has(&vs.ed, "the threshold, handed on by Reset as it goes")
 			h.press(key.NameTab, key.ModShift)
 			has(&k.fold, "Thresholds, by Shift+Tab")
-			for range 2 { // the box, then round the end: Reset all is off with nothing changed
+			for range 3 { // the box, the Default apps button, then round the end: Reset all is off with nothing changed
 				h.press(key.NameTab, key.ModShift)
 			}
 			has(&p.addRule, `"Add rule", round the end`)

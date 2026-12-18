@@ -46,17 +46,18 @@ func init() {
 
 // Settings is the detection settings pane.
 type Settings struct {
-	v        *View
-	first    int             // the first row shown: the pane scrolls by whole rows
-	origin   image.Point     // where the row being drawn starts, in the pane: for the text record
-	bar      image.Rectangle // the scroll bar's track, as last drawn
-	kinds    []*kindSetting  // in Detectors' order
-	rules    []*ruleSetting  // the watch rules, in their order
-	loaded   bool            // the fields hold the settings in effect
-	resetAll widget.Clickable
-	addRule  widget.Clickable
-	addAt    image.Rectangle // "Add rule" as last drawn, in the pane: for tests
-	small    bool            // said it is too small, last frame
+	v           *View
+	first       int             // the first row shown: the pane scrolls by whole rows
+	origin      image.Point     // where the row being drawn starts, in the pane: for the text record
+	bar         image.Rectangle // the scroll bar's track, as last drawn
+	kinds       []*kindSetting  // in Detectors' order
+	rules       []*ruleSetting  // the watch rules, in their order
+	loaded      bool            // the fields hold the settings in effect
+	resetAll    widget.Clickable
+	makeDefault widget.Clickable // opens Windows' Default apps page (D219(3))
+	addRule     widget.Clickable
+	addAt       image.Rectangle // "Add rule" as last drawn, in the pane: for tests
+	small       bool            // said it is too small, last frame
 	// A rule just added: scrolled into view next frame, and its name given the caret.
 	reveal    *ruleSetting
 	focusName bool
@@ -95,15 +96,16 @@ type valueSetting struct {
 }
 
 const (
-	settingsIntroH = unit.Dp(68)
-	settingsHeadH  = unit.Dp(34)
-	settingsKindH  = unit.Dp(40)
-	settingsValueH = unit.Dp(30) // a threshold on one line; on two in a narrow pane
-	settingsTwoH   = unit.Dp(54)
-	settingsWideDp = unit.Dp(460) // the least width for a threshold on one line
-	settingsIndent = unit.Dp(30)
-	settingsLineH  = unit.Dp(18) // a line of a wrapped warning
-	settingsFieldW = unit.Dp(72)
+	settingsIntroH    = unit.Dp(68)
+	settingsButtonRow = unit.Dp(32) // a second button under "Reset all to defaults"
+	settingsHeadH     = unit.Dp(34)
+	settingsKindH     = unit.Dp(40)
+	settingsValueH    = unit.Dp(30) // a threshold on one line; on two in a narrow pane
+	settingsTwoH      = unit.Dp(54)
+	settingsWideDp    = unit.Dp(460) // the least width for a threshold on one line
+	settingsIndent    = unit.Dp(30)
+	settingsLineH     = unit.Dp(18) // a line of a wrapped warning
+	settingsFieldW    = unit.Dp(72)
 )
 
 // settingsFewestDp is the size below which the pane says it is too small (#39): as high as its
@@ -117,7 +119,7 @@ func (s *Settings) stop()               {}
 // typing reports whether one of the pane's controls has the keyboard: a field's caret, or a
 // button reached by Tab, which Space and Enter press instead of the window's shortcuts (D43).
 func (s *Settings) typing(gtx layout.Context) bool {
-	if gtx.Focused(&s.resetAll) || gtx.Focused(&s.addRule) {
+	if gtx.Focused(&s.resetAll) || gtx.Focused(&s.makeDefault) || gtx.Focused(&s.addRule) {
 		return true
 	}
 	for _, k := range s.kinds {
@@ -250,6 +252,9 @@ func (s *Settings) layout(gtx layout.Context, th *Theme) {
 	}
 	changed := false
 	// A button that goes once pressed hands the keyboard on, so Tab goes on from there.
+	if s.makeDefault.Clicked(gtx) {
+		s.v.makeDefault()
+	}
 	if s.resetAll.Clicked(gtx) {
 		s.load(detect.Config{Watch: s.v.prefs.settings.Findings.Watch})
 		changed = true
@@ -313,8 +318,9 @@ func (s *Settings) layout(gtx layout.Context, th *Theme) {
 	if len(cfg.Off) > 0 || len(cfg.Thresholds) > 0 {
 		introTags = []event.Tag{&s.resetAll}
 	}
+	introTags = append(introTags, &s.makeDefault)
 	bw := gtx.Dp(tableBarW)
-	introH := gtx.Dp(settingsIntroH) + (len(s.lines(gtx, th, settingsIntro, size.X-bw-2*gtx.Dp(12)))-1)*gtx.Dp(settingsLineH)
+	introH := gtx.Dp(settingsIntroH) + gtx.Dp(settingsButtonRow) + (len(s.lines(gtx, th, settingsIntro, size.X-bw-2*gtx.Dp(12)))-1)*gtx.Dp(settingsLineH)
 	rows := []row{{introH, func(gtx layout.Context) { s.intro(gtx, th) }, introTags}}
 	two := size.X-bw < gtx.Dp(settingsWideDp)
 	valueH := gtx.Dp(settingsValueH)
@@ -559,13 +565,16 @@ func (s *Settings) scrollEvents(gtx layout.Context, size image.Point, n, last in
 // settingsIntro says how the settings apply: an instruction, so wrapped whole, never shortened (#48).
 const settingsIntro = "Detection runs again a second after your last change. Saved in settings.json."
 
-// intro says how the settings apply, and holds "Reset all to defaults".
+// intro says how the settings apply, and holds "Reset all to defaults" and, under it, the
+// command that opens Windows' Default apps page (D219(3)).
 func (s *Settings) intro(gtx layout.Context, th *Theme) {
 	w, pad := gtx.Constraints.Max.X, gtx.Dp(12)
 	n := len(s.lines(gtx, th, settingsIntro, w-2*pad))
 	s.wrapped(gtx, th, settingsIntro, pad, pad, w-2*pad, th.TextMuted)
 	cfg := s.v.prefs.settings.Findings.Config
-	s.button(gtx, th, &s.resetAll, "Reset all to defaults", pad, pad+gtx.Dp(28)+(n-1)*gtx.Dp(settingsLineH), len(cfg.Off) > 0 || len(cfg.Thresholds) > 0)
+	y := pad + gtx.Dp(28) + (n-1)*gtx.Dp(settingsLineH)
+	s.button(gtx, th, &s.resetAll, "Reset all to defaults", pad, y, len(cfg.Off) > 0 || len(cfg.Thresholds) > 0)
+	s.button(gtx, th, &s.makeDefault, makeDefaultTitle, pad, y+gtx.Dp(settingsButtonRow), true)
 }
 
 // heading is a family's title, under a divider.

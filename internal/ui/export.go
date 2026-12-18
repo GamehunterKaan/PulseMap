@@ -69,6 +69,7 @@ type exportHooks struct {
 	// The update check's (D210): the check, opening a release page, dismissing a release.
 	checkUpdate   func(ctx context.Context, dir, version string) (updates.Release, bool, error)
 	openURL       func(url string) error
+	shellOpen     func(uri string) error // the Default apps page (D219)
 	dismissUpdate func(dir, version string) error
 }
 
@@ -87,6 +88,7 @@ func defaultExportHooks() exportHooks {
 		handoffDir:    handoffDir(),
 		checkUpdate:   updates.Check,
 		openURL:       openURL,
+		shellOpen:     shellOpen,
 		dismissUpdate: updates.Dismiss,
 	}
 }

@@ -21,11 +21,17 @@ func openURL(url string) error {
 	if !releaseLink(url) {
 		return fmt.Errorf("not a release page: %q", url)
 	}
+	return shellOpen(url)
+}
+
+// shellOpen hands uri to the shell's "open" verb, as a file to open, never as a command line: a
+// link opens in its handler (a browser, the Settings app), nothing is run.
+func shellOpen(uri string) error {
 	verb, err := syscall.UTF16PtrFromString("open")
 	if err != nil {
 		return err
 	}
-	file, err := syscall.UTF16PtrFromString(url)
+	file, err := syscall.UTF16PtrFromString(uri)
 	if err != nil {
 		return err
 	}

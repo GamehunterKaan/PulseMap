@@ -82,6 +82,7 @@ func (v *View) buildCommands() []command {
 		command{title: "Shrink pane", run: func() { v.resizeFocused(-1) }, ok: anyPane},
 		command{title: "Reset layout", run: func() { v.dock.Reset() }},
 		command{title: "Save filter as watch rule", run: v.saveFilterAsRule, ok: v.canSaveFilterAsRule},
+		command{title: makeDefaultTitle, run: v.makeDefault},
 		command{title: "Clear index cache", run: v.clearCache, ok: func() bool { return v.cache != nil && !v.clearing }},
 		command{title: "Theme: follow Windows", run: func() { v.setTheme("follow") }, ok: func() bool { return v.prefs.settings.Theme != "follow" }},
 		command{title: "Theme: dark", run: func() { v.setTheme("dark") }, ok: func() bool { return v.prefs.settings.Theme != "dark" }},
