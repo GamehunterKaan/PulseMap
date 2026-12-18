@@ -1072,6 +1072,59 @@ func TestGraphLabelsAvoidRings(t *testing.T) {
 	}
 }
 
+// The one selected endpoint keeps its label, across edges on a plate if need be, and where it has
+// none no other label sits in its places to read as its name (D240): net-small with its findings,
+// the strongest picked as the visual pass has it, the Graph swept across pane sizes.
+func TestGraphSelectedKeepsLabel(t *testing.T) {
+	h := detectedIn(t, "../../testdata/net-small.pcapng", DarkPalette, image.Pt(1280, 800))
+	p := h.v.panes[PaneFindings].(*Findings)
+	if len(p.shown) == 0 {
+		t.Fatal("no findings on net-small")
+	}
+	p.pick(0, true)
+	g := &h.v.graph
+	var texts []shownText
+	textLog = &texts
+	t.Cleanup(func() { textLog = nil })
+	labelled, sizes := 0, 0
+	check := func(where string) {
+		texts = texts[:0]
+		h.frame()
+		sizes++
+		grades := g.ringGrades()
+		for i := range int32(len(g.cut.nodes)) {
+			if !g.visible(i) || g.nodeStr[i] != selected {
+				continue
+			}
+			name := g.cut.name[i]
+			if slices.ContainsFunc(texts, func(s shownText) bool { return s.s == name }) {
+				labelled++
+				continue
+			}
+			sz, gap, c := g.labelSz[name], g.ringOut(i, grades, 1)+3, g.scr[i]
+			for _, x := range []float32{c.X + gap, c.X - gap - float32(sz.X)} {
+				at := f32.Pt(x, c.Y-float32(sz.Y)/2).Round()
+				place := image.Rectangle{Min: at, Max: at.Add(sz)}
+				for _, l := range g.labels[1:] { // the legend is g.labels[0]
+					if l.Overlaps(place.Inset(-1)) {
+						t.Errorf("%s: the selected %s has no label, and another is at %v, in its place", where, name, l)
+					}
+				}
+			}
+		}
+	}
+	check("the default layout") // where nodes leave 10.0.0.11 no room, beside 10.1.10.6
+	if labelled != 0 {
+		t.Error("the selected endpoint labelled in the default layout: it no longer tests its places kept clear")
+	}
+	labelled, sizes = 0, 0
+	sweepGraph(h, check)
+	t.Logf("the selected endpoint labelled at %d of %d sizes", labelled, sizes)
+	if labelled < 37 {
+		t.Errorf("the selected endpoint labelled at %d of %d sizes, want 37 or more", labelled, sizes)
+	}
+}
+
 // sweepGraph docks the Graph beside the Findings pane over the Timeline at a range of sizes and
 // calls check with each one's name once the fit has eased in.
 func sweepGraph(h *harness, check func(where string)) {

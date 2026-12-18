@@ -1758,3 +1758,14 @@ frames fit the frame budget on the weaker GPU (the Intel UHD) as well as the RTX
 headless and then checked in a real window (D194). *The price:* captures with more than 500
 endpoints keep folding at today's level until then.
 
+**D240. The selected endpoint keeps its label, across edges if need be (the product owner,
+2026-12-18; amends D78).** The M4 visual pass found the selected Fan-in endpoint on net-small
+without a label, and a neighbour's label beside it reading as its name (#49). Edges, not other
+labels, left it no room: it was labelled at 27 of 39 Graph sizes, and at 10 another label sat
+where its own would go. Options measured (spike `spikes/m4-graph/zz_sel_test.go.txt`): A, its
+label may cross edges on a plate of the background colour (37 of 39, none misread); B, also above
+or below it (no gain); C, where it gets no label, no other label takes its two places (27 of 39, 2
+misread); A + C (37 of 39, none misread, and the default layout, where nodes block it, shows no
+neighbour's label beside it). *Decision:* A + C, for the one selected endpoint (a selection of
+several, or a folded node, keeps D78's rule). *The price:* its label hides the edges under it,
+and where it can't be placed a neighbour may lose its label.

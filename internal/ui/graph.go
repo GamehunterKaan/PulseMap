@@ -19,6 +19,7 @@ import (
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/op/clip"
+	"gioui.org/op/paint"
 	"gioui.org/unit"
 	"gioui.org/widget/material"
 
@@ -156,6 +157,8 @@ type Graph struct {
 	edgeLayer  stillLayer // the dim edges
 	ringLayer  stillLayer // the nodes' rings and the rests' discs
 	discLayer  stillLayer // the nodes' discs inside them and the rests' dots
+
+	labelOrder []int32 // the nodes in the order their labels are placed
 }
 
 // graphData is one count of what the Graph draws. It is never changed once counted.
@@ -2167,11 +2170,33 @@ func (g *Graph) drawLabels(gtx layout.Context, th *Theme) {
 		r := box.Inset(-pad)
 		return box.In(bounds) && !overlaps(g.labels, r) && !overlaps(g.nodeRects, r) && !g.inked.any(r)
 	}
+	freeOfEdges := func(box image.Rectangle) bool { // the selected endpoint's label may cross edges (D240)
+		r := box.Inset(-pad)
+		return box.In(bounds) && !overlaps(g.labels, r) && !overlaps(g.nodeRects, r)
+	}
 	g.drawSubnetLabels(gtx, th, free)
 	lg := gtx
 	lg.Constraints = layout.Constraints{Max: g.size}
+	// The one selected endpoint is labelled first, and may cross edges on a plate; if it still has
+	// no room, no other label takes its places, so none reads as its name (D240).
+	one := int32(-1)
+	for id := range int32(len(g.cut.nodes)) {
+		if g.visible(id) && g.nodeStr[id] == selected {
+			if one >= 0 || len(g.cut.nodes[id].members) != 1 {
+				one = -1
+				break
+			}
+			one = id
+		}
+	}
+	g.labelOrder = append(g.labelOrder[:0], one)
+	for id := range int32(len(g.cut.nodes)) { // then busiest first
+		if id != one {
+			g.labelOrder = append(g.labelOrder, id)
+		}
+	}
 	placed := 0
-	for id := range int32(len(g.cut.nodes)) { // busiest first
+	for _, id := range g.labelOrder {
 		if placed == labelMost {
 			break
 		}
@@ -2189,21 +2214,33 @@ func (g *Graph) drawLabels(gtx layout.Context, th *Theme) {
 		}
 		c, r := g.scr[id], g.ringOut(id, grades, dp)
 		gap := r + 3*dp
-		for _, at := range []image.Point{ // right of the node, else left of it
-			f32.Pt(c.X+gap, c.Y-float32(sz.Y)/2).Round(),
-			f32.Pt(c.X-gap-float32(sz.X), c.Y-float32(sz.Y)/2).Round(),
-		} {
-			box := image.Rectangle{Min: at, Max: at.Add(sz)}
-			if !free(box) {
+		places := [2]image.Rectangle{ // right of the node, else left of it
+			{Min: f32.Pt(c.X+gap, c.Y-float32(sz.Y)/2).Round()},
+			{Min: f32.Pt(c.X-gap-float32(sz.X), c.Y-float32(sz.Y)/2).Round()},
+		}
+		done := false
+		for _, box := range places {
+			box.Max = box.Min.Add(sz)
+			if !free(box) && (id != one || !freeOfEdges(box)) {
 				continue
 			}
 			g.labels = append(g.labels, box)
-			off := op.Offset(at).Push(gtx.Ops)
+			if id == one {
+				plate := box.Inset(-pad)
+				paint.FillShape(gtx.Ops, th.Background, clip.UniformRRect(plate, pad).Op(gtx.Ops))
+			}
+			off := op.Offset(box.Min).Push(gtx.Ops)
 			l.Layout(lg)
 			off.Pop()
 			logText(g.cut.name[id], g.cut.name[id], box, bounds)
 			placed++
+			done = true
 			break
+		}
+		if id == one && !done {
+			for _, box := range places {
+				g.nodeRects = append(g.nodeRects, image.Rectangle{Min: box.Min, Max: box.Min.Add(sz)})
+			}
 		}
 	}
 }
