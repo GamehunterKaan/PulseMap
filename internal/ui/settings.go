@@ -674,7 +674,7 @@ func (s *Settings) valueRow(gtx layout.Context, th *Theme, vs *valueSetting, two
 	}
 	if note != "" { // a warning: under the field, on as many lines as it needs
 		nx := pad + gtx.Dp(settingsIndent)
-		s.wrapped(gtx, th, "! "+note, nx, y+gtx.Dp(30), w-pad-nx, th.Playhead)
+		s.wrapped(gtx, th, "! "+note, nx, y+gtx.Dp(30), w-pad-nx, th.WarmText)
 	}
 	c := th.TextMuted
 	if v != vs.t.Default || note != "" {

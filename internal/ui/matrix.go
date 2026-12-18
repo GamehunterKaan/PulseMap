@@ -424,11 +424,11 @@ func (p *Matrix) draw(gtx layout.Context, th *Theme, d *matrixData) {
 		tc := th.TextMuted
 		switch p.s.strength(selEndpoints, uint32(id)) {
 		case selected:
-			tc = warm
+			tc = th.WarmText
 			w := gtx.Dp(2.5)
 			bars = append(bars, image.Rect(g.Min.X-w, g.Min.Y+i*cs, g.Min.X, g.Min.Y+i*cs+cs), image.Rect(g.Min.X+i*cs, g.Min.Y-w, g.Min.X+i*cs+cs, g.Min.Y))
 		case carriesSelected:
-			tc = withAlpha(warm, 0xb0)
+			tc = th.WarmText // opaque: at any alpha it falls under 4.5:1 in light (#48); the selected keep their bars
 		}
 		at := image.Pt(g.Min.X-gap-sz.X, g.Min.Y+i*cs+(cs-sz.Y)/2)
 		textAt(gtx, th, at, s, tc)

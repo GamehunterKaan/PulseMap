@@ -284,7 +284,7 @@ func (f *filterBar) Layout(gtx layout.Context, th *Theme, v *View) layout.Dimens
 		// The "!" mark: the second cue besides the border's colour (D16).
 		mark = gtx.Dp(16)
 		l := material.Label(th.M, unit.Sp(14), "!")
-		l.Color = th.Playhead
+		l.Color = th.WarmText
 		l.Font.Weight = 700
 		off := op.Offset(image.Pt(w-mark-gtx.Dp(2), gtx.Dp(5))).Push(gtx.Ops)
 		l.Layout(gtx)

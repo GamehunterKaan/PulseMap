@@ -780,6 +780,9 @@ dir       = "src" | "dst"
 - Colour-blind-safe palette; colour never carries meaning alone.
 - Accessible in v1 means (D43): the palette above, a second cue besides colour, full keyboard
   control and readable contrast. No screen readers and no Windows contrast themes in v1.
+  Text in the warm accent (labels of selected and connected items, warnings) is drawn opaque in a
+  darker warm text colour where the accent itself is too light: at least 4.5:1 on the
+  background, the surface and the selection's tints, in both themes (#48).
 - Every action reachable from the keyboard: every action is a command in the command list
   (Ctrl+Shift+P), which the keyboard opens and drives (D42).
 - **Keyboard** (D69): one pane has focus, shown by a warm 2 dp ring; a press anywhere in a pane

@@ -369,7 +369,7 @@ func (p *Lanes) draw(gtx layout.Context, th *Theme, d *lanesData, k, pad int) {
 		mids = append(mids, image.Rect(pl.Min.X, mid, pl.Max.X, mid+1))
 		tc, mc := th.Text, th.TextMuted
 		if st != notSelected {
-			tc, mc = warm, withAlpha(warm, 0xc0)
+			tc, mc = th.WarmText, th.WarmText // opaque: 4.5:1 on the tint in light too (#48)
 		}
 		fitText(gtx, th, image.Pt(pad, y+gtx.Dp(2)), p.name(l.Conv), p.names, tc)
 		fitText(gtx, th, image.Pt(pad, y+gtx.Dp(17)), fmt.Sprintf("↑ %s   ↓ %s packets", countText(d.sums[li][0]), countText(d.sums[li][1])), p.names, mc)

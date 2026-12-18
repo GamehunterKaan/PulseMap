@@ -238,7 +238,7 @@ func (s *Settings) ruleRow(gtx layout.Context, th *Theme, r *ruleSetting, wide b
 	r.filterAt = s.field(gtx, th, &r.filter, "Filter: host 10.0.0.1 and tcp port 443", image.Rect(pad, y+gtx.Dp(3), w-pad, y+gtx.Dp(27)), r.err)
 	switch msg, warn := r.message(); {
 	case warn: // what to fix: on as many lines as it needs
-		s.wrapped(gtx, th, msg, pad, y+gtx.Dp(31), w-2*pad, th.Playhead)
+		s.wrapped(gtx, th, msg, pad, y+gtx.Dp(31), w-2*pad, th.WarmText)
 	case msg != "": // a hint: shortened if it must be
 		s.text(gtx, th, msg, pad, y+gtx.Dp(31), w-2*pad, 12, th.TextMuted, false)
 	}
