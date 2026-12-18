@@ -19,6 +19,9 @@ jobs:
         # SPEC Q-2: report whether the GPU-less runner could render, rather than fail on it.
         shell: pwsh
         run: go test -tags noopengl -count=1 -run TestRenderGraphAndTimeline -v ./internal/ui | Select-String -Pattern 'RUN|PASS|FAIL|SKIP'
+      - name: Render bad pixels (one run, to set the allowance)
+        shell: pwsh
+        run: go test -tags noopengl -count=1 -v ./internal/ui | Select-String -Pattern 'bad pixels|not compared'
 
   windows-arm64:
     # SPEC §12: the arm64 build runs its tests on arm64, not only cross-built (D161). Render
@@ -32,6 +35,9 @@ jobs:
       - name: Gate (full)
         shell: pwsh
         run: ./scripts/gate.ps1 -Scope all
+      - name: Render bad pixels (one run, to set the allowance)
+        shell: pwsh
+        run: go test -tags noopengl -count=1 -v ./internal/ui | Select-String -Pattern 'bad pixels|not compared'
 
   linux-engine:
     runs-on: ubuntu-latest

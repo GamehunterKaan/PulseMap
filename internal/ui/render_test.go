@@ -124,7 +124,9 @@ func checkRender(t *testing.T, name string, p Palette, img *image.RGBA) {
 		return
 	}
 	want := readPNG(t, ref)
-	if diff, bad := compare(img, want); bad > len(img.Pix)/4/200 {
+	diff, bad := compare(img, want)
+	t.Logf("render %s-%s: %d bad pixels", name, p.Name, bad)
+	if bad > len(img.Pix)/4/200 {
 		out := filepath.Join(os.TempDir(), "pulsemap-"+name+"-"+p.Name+".png")
 		writePNG(t, out, img)
 		t.Fatalf("%d pixels differ (max channel diff %d); got %s", bad, diff, out)
