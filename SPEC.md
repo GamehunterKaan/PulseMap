@@ -1010,10 +1010,14 @@ C (the Findings window) and B (M4, in parallel).
   defaults tuned; results recorded.
 - [x] Every acceptance box checked from `cmd/pulsemap` or by hand, not on a package's tests alone.
 
-### M4: v1.0 release
+### M4: v1.0 release (D213)
 Logs and crash dialog, opt-in update check, MSI and winget, release workflow on a version tag,
-arm64, README, a logo and app icon (#37), a long fuzz run, a manual visual pass. If time allows, cheaper Graph drawing past 500
-endpoints (#6, D86).
+arm64, README, a logo and app icon (#37), a long fuzz run; every DLL loaded from System32 only
+(#35); the render checks passing on arm64 (#34); a filter cheat sheet (#42); the Graph legend
+clear of nodes (#43); a leaner flow table measured (#32); an automated visual pass of every pane
+and menu in both themes plus the product owner's minute on the release candidate. If time allows,
+cheaper Graph drawing past 1,000 endpoints (#6, D86). Tracks B (release), C (window), D (Graph
+drawing) and A (engine).
 
 ### Later
 Live capture via Npcap if installed (D22); `stats --json`; stdin input; protocol breakdown;

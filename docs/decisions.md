@@ -1666,3 +1666,18 @@ within minutes; every track now pushes only through the unpiped gate chain. *Lef
 it went:* the filter cheat sheet (#42), the Graph legend over nodes at middle sizes (#43), #6 and
 the M4 decisions (D160–D167) → M4.
 
+**D213. M4's scope and tracks (the product owner, 2026-12-18).** Round M4-P1. *Decision:* (1) M4
+adds #35 (every DLL PulseMap loads by name from System32 only), #34 (the render checks passing on
+arm64), #42 (a filter cheat sheet), #43 (the Graph legend clear of nodes) and #32 (a leaner flow
+table measured, landed only if it saves enough to matter); #6 stays "if time allows". (2) The
+manual visual pass becomes an automated one: a PNG of every pane and menu in both themes, reviewed
+by the main session, plus the product owner's one-minute look on the release candidate. (3) The
+cheat sheet opens as a popup from a "?" button at the filter field's right end, from F1 while the
+field has the caret, and from a "Filter cheat sheet" command; it lists the keywords (`host`, `net`,
+`port`, `proto`, `finding`, `and`, `or`, `not`, parentheses) with examples. (4) Tracks by
+directory: B, release (`cmd/pulsemap`, `.github`, `scripts`, README; D160–D169); C, the window
+(`internal/ui` but the Graph's drawing files; D230–D239); D, Graph drawing (`internal/ui/graph*.go`
+and its spikes, for M4 only; D240–D249); A, the engine (D220–D229). The main session continues
+from D214, below D220, then from D250. *The price:* two tracks write in `internal/ui`, kept apart
+by file; the visual pass rests on headless renders and one minute in a real window.
+
