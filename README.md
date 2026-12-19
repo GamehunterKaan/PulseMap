@@ -13,10 +13,10 @@ what you pick to Wireshark.
 PulseMap reads pcap and pcapng files, works offline, needs nothing else installed and has no
 network listener.
 
-**Status:** v1.0 is not released yet: every v1 feature is in, and the M4 milestone prepares the
-release. The design is
-in [SPEC.md](SPEC.md) and the reasons behind it in [docs/decisions.md](docs/decisions.md). The
-earlier Python version is kept at the `python-final` tag.
+**Status:** v1.0 is out; see the [Releases page](https://github.com/GamehunterKaan/PulseMap/releases).
+The design is in [SPEC.md](SPEC.md) and the reasons behind it in
+[docs/decisions.md](docs/decisions.md). The earlier Python version is kept at the `python-final`
+tag.
 
 ![The Graph with findings ringed, Findings and Details beside it, the Timeline below](docs/images/graph-findings-dark.png)
 *The Graph: who talks to whom, with findings ringed; Findings and Details on the right, the
