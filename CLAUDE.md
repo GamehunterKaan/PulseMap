@@ -6,7 +6,8 @@ and learners; a from-scratch remake of an earlier Python version. The Python ver
 `python-final` tag (D50).
 
 **Status:** M0 done (D57); M1 done (D87); M2 done (D195); M3, Findings (anomaly
-detection), done (D212), 2026-12-18; M4 is the v1.0 release (D148, D149). Update this paragraph when the status
+detection), done (D212), 2026-12-18; M4, the v1.0 release, done (D254): v1.0.0 released
+2026-12-19. Later work is the "After v1.0" milestone. Update this paragraph when the status
 changes.
 
 ## Read first

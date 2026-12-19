@@ -1908,6 +1908,23 @@ one. *Why:* winget's moderators clear Validation-Executable-Error by running the
 command-line program its version. *The price:* one more flag; it ships with the next release, so
 1.0.0's winget submission doesn't have it.
 
+**D254. M4 is done; v1.0.0 is released (the product owner, 2026-12-20).** Every acceptance box in
+#29 holds but winget, which the product owner moved to After v1.0 (#63): its pull request
+(microsoft/winget-pkgs#511472) waits for Microsoft's moderators. *What M4 covered:* logs and the
+crash dialog (D18), the opt-in update check (D19, D199, D210), the MSI and zip for x64 and arm64 and
+the winget manifest from the release workflow on a version tag (#30, D169, D219, D250, D260, D261),
+arm64 builds and render checks (D231), the logo and icon (#37), every DLL from System32 (#35, D168,
+D230), the filter cheat sheet (#42), the Graph legend (#43, D214), per-flow slices without double
+copies (#47, D215), cheaper Graph drawing (#6, D217), README screenshots, and a CI split to about 3
+minutes with docs-only pushes skipped (D241, D242, D251). *Where it was checked:* LOCAL and CI on
+every push; the release run 50492325883 on v1.0.0 (2323ff8), including install, upgrade and
+uninstall of both MSIs; the 1-hour fuzz of all 12 targets; the final visual pass of every pane and
+menu in both themes on 1b5241e, reviewed by the main session; the product owner's release minute
+(#52's double-click, Open with, the icon, the crash box, no console). *Reviews:* the provisional
+decisions (round M4-R2, D252: all confirmed); the test-plan audit at close (gaps run and logged: the
+release minute, the long fuzz, `winget validate`, `package.ps1` locally). *Released:* v1.0.0,
+published 2026-12-19; v1.0.1 adds `pulsemap --version` (D253).
+
 **D260. No OpenWithProgids entry: an existing handler keeps the double-click (track B, 2026-12-18).**
 Amends D219(2) and D250, after #52 failed the product owner's look: with the d44eb6f MSI,
 double-clicking a `.pcapng` opened PulseMap, not Wireshark, though Wireshark's ProgID was still the
