@@ -889,9 +889,8 @@ by hand (D172).
   restart Windows; a PulseMap left open keeps running the old version (from its moved exe, which
   Windows deletes at the next restart) until it is closed, and the next start runs the new one.
   After an uninstall nothing is left in Program Files, the Start menu or Add/Remove Programs
-  (D163(5)), except that where a restart was already pending, an uninstall with PulseMap open
-  leaves its open `pulsemap.exe` in place until the next restart deletes it (msiexec exits 3010,
-  D261).
+  (D163(5)), except that an uninstall with PulseMap open may leave its open `pulsemap.exe` in
+  place until the next restart deletes it (msiexec exits 3010, D261).
 - **File associations** (D219): the MSI registers PulseMap for `.pcap` and `.pcapng` under
   right-click → Open with (a ProgID opening `pulsemap.exe "%1"`, `Applications\pulsemap.exe`,
   `Capabilities` and `RegisteredApplications`; never the extensions' `OpenWithProgids`, which

@@ -282,9 +282,9 @@ try {
 
     # Uninstalled with PulseMap open (still the copy from before the upgrade), it is removed
     # without a reboot; the open copy runs on until closed, its moved exe deleted at the next restart.
-    # Where a restart is already pending (an earlier step's moved-aside file), Windows Installer
-    # instead leaves the open exe in place, deleted at the next restart, and exits 3010 (D261):
-    # then everything else must be gone and the exe named for deletion.
+    # Windows Installer may instead leave the open exe in place, deleted at the next restart, and
+    # exit 3010 (D261; seen on arm64 with v1.0.0): then everything else must be gone and the exe
+    # named for deletion.
     if (-not (Get-App)) { $null = Start-App }
     $code = Invoke-Msiexec x $Next -MayReboot
     Write-Outcome 'uninstall' $code
@@ -294,7 +294,7 @@ try {
         if (($left -join ',') -ne 'pulsemap.exe' -or -not ($pending -like "*$exe")) {
             throw "test-msi: the uninstall with PulseMap open exited 3010, leaving '$($left -join ', ')' with renames for the next restart: $pending"
         }
-        Write-Host 'test-msi: a restart was already pending, so the open pulsemap.exe stays until the next one (D261)'
+        Write-Host 'test-msi: the open pulsemap.exe stays until the next restart, everything else is gone (D261)'
         # The rest reinstalls into the same folder: close the open copy, whose exe would be in use.
         Get-App | Stop-Process -Force
         for ($t = 0; $t -lt 20 -and (Get-App); $t++) { Start-Sleep -Milliseconds 500 }

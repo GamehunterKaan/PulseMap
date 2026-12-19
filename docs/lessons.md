@@ -209,12 +209,13 @@ session the same afternoon.
   `RegisteredApplications` alone list an app among Open with's recommended ones, without that
   (#52, spike `spikes/assoc`). test-msi checked keys and passed; test what Windows resolves
   (`scripts/assoc-query.ps1`).
-- **A restart already pending changes what an uninstall does with an open exe.** Without one,
-  Windows Installer moves the in-use `pulsemap.exe` to `C:\Config.Msi` and exits 0; with one
-  (`MsiSystemRebootPending = 1` in the log, e.g. left by an earlier upgrade's moved-aside `.rbf`),
-  it leaves the exe in place, schedules its deletion ("Info 1903") and exits 3010. Dozens of dry
-  runs never hit it; the v1.0.0 run did, on arm64 (D261). Look for that property before reading
-  3010 as a bug.
+- **An uninstall may either move an open exe aside or leave it for the restart.** In every dry
+  run Windows Installer moved the in-use `pulsemap.exe` to `C:\Config.Msi` ("Deleting file
+  C:\Config.Msi\<n>.rbf") and exited 0; in the v1.0.0 run, twice on arm64, it left it in place
+  ("Deleting file C:\Program Files\PulseMap\pulsemap.exe. Must reboot") and exited 3010 (D261). Same
+  runner image, and `MsiSystemRebootPending = 1` at the uninstall in both, so a pending restart
+  isn't the cause; what differed was the version (1.0.0/1.0.1 against 0.0.x), and the cause wasn't
+  found. Expect either outcome.
 
 ### Across tracks
 - **An added field can break another track's tests.** Track B compared whole
