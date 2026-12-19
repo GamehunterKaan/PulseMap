@@ -1922,3 +1922,16 @@ as the new default leaves the extension undecided, and the user's pick in Window
 (`scripts/assoc-query.ps1`), and with the release workflow's `previous-run` input it upgrades an
 older build's MSI first. *The price:* PulseMap doesn't appear in an extension's own
 `OpenWithProgids`; where a handler was recorded before, D250's take shows Windows' dialog instead; where PulseMap took an extension that had no key, uninstall leaves that key empty, with no Windows Installer value under it to remove it with (it resolves as no key does, and the test accepts it empty).
+
+**D261. An uninstall with PulseMap open may leave its exe until the next restart (track B, 2026-12-19).**
+Amends D163(5)'s "finishes without a reboot (exit 0)". The v1.0.0 release run 50491134885 failed in
+the arm64 MSI test: the upgrade before had scheduled the deletion of a moved-aside file
+(`C:\Config.Msi\*.rbf`) for the next restart, so the uninstall started with
+`MsiSystemRebootPending = 1`. Windows Installer then didn't move the open `pulsemap.exe` aside, as
+in every earlier run, but left it in place, scheduled its deletion for the next restart ("Info
+1903") and exited 3010. *Decision:* (1) this is Windows Installer's own behaviour and is accepted:
+with a restart already pending, uninstalling with PulseMap open may leave `pulsemap.exe` (and its
+folder) until the next restart; everything else is gone. (2) `test-msi.ps1` accepts 3010 for that
+uninstall only, and only when nothing but `pulsemap.exe` is left in PulseMap's folder and
+PendingFileRenameOperations names it; 3010 fails every other step. *The price:* on such a machine
+PulseMap's folder outlives the uninstall until the restart.

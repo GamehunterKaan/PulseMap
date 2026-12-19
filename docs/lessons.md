@@ -209,6 +209,12 @@ session the same afternoon.
   `RegisteredApplications` alone list an app among Open with's recommended ones, without that
   (#52, spike `spikes/assoc`). test-msi checked keys and passed; test what Windows resolves
   (`scripts/assoc-query.ps1`).
+- **A restart already pending changes what an uninstall does with an open exe.** Without one,
+  Windows Installer moves the in-use `pulsemap.exe` to `C:\Config.Msi` and exits 0; with one
+  (`MsiSystemRebootPending = 1` in the log, e.g. left by an earlier upgrade's moved-aside `.rbf`),
+  it leaves the exe in place, schedules its deletion ("Info 1903") and exits 3010. Dozens of dry
+  runs never hit it; the v1.0.0 run did, on arm64 (D261). Look for that property before reading
+  3010 as a bug.
 
 ### Across tracks
 - **An added field can break another track's tests.** Track B compared whole

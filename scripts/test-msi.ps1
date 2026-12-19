@@ -18,11 +18,12 @@ $dir = Join-Path $env:ProgramFiles 'PulseMap'
 $exe = Join-Path $dir 'pulsemap.exe'
 $step = 0
 
-function Invoke-Msiexec([string]$Action, [string]$Package, [switch]$MustFail) {
+# 3010 (done, restart needed) counts as success only with -MayReboot (D261).
+function Invoke-Msiexec([string]$Action, [string]$Package, [switch]$MustFail, [switch]$MayReboot) {
     $script:step++
     $script:log = Join-Path $Logs "$step-$Action-$(Split-Path -Leaf $Package).log"
     $p = Start-Process msiexec.exe -ArgumentList "/$Action", "`"$Package`"", '/qn', '/norestart', '/l*v!', "`"$log`"" -Wait -PassThru
-    $ok = $p.ExitCode -in 0, 3010
+    $ok = $p.ExitCode -eq 0 -or ($MayReboot -and $p.ExitCode -eq 3010)
     if ($ok -eq [bool]$MustFail) { throw "test-msi: msiexec /$Action $(Split-Path -Leaf $Package) exited $($p.ExitCode) (log: $log)" }
     $p.ExitCode
 }
@@ -281,11 +282,23 @@ try {
 
     # Uninstalled with PulseMap open (still the copy from before the upgrade), it is removed
     # without a reboot; the open copy runs on until closed, its moved exe deleted at the next restart.
+    # Where a restart is already pending (an earlier step's moved-aside file), Windows Installer
+    # instead leaves the open exe in place, deleted at the next restart, and exits 3010 (D261):
+    # then everything else must be gone and the exe named for deletion.
     if (-not (Get-App)) { $null = Start-App }
-    $code = Invoke-Msiexec x $Next
+    $code = Invoke-Msiexec x $Next -MayReboot
     Write-Outcome 'uninstall' $code
-    if ($code -ne 0) { throw "test-msi: the uninstall with PulseMap open exited $code, wanting a reboot" }
-    if ($pending = Get-PendingRenames) { throw "test-msi: the uninstall left renames for the next restart: $pending" }
+    $pending = Get-PendingRenames
+    if ($code -eq 3010) {
+        $left = @(Get-ChildItem $dir -Recurse -Name -ErrorAction SilentlyContinue)
+        if (($left -join ',') -ne 'pulsemap.exe' -or -not ($pending -like "*$exe")) {
+            throw "test-msi: the uninstall with PulseMap open exited 3010, leaving '$($left -join ', ')' with renames for the next restart: $pending"
+        }
+        Write-Host 'test-msi: a restart was already pending, so the open pulsemap.exe stays until the next one (D261)'
+        # The rest reinstalls into the same folder: close the open copy, whose exe would be in use.
+        Get-App | Stop-Process -Force
+        for ($t = 0; $t -lt 20 -and (Get-App); $t++) { Start-Sleep -Milliseconds 500 }
+    } elseif ($pending) { throw "test-msi: the uninstall left renames for the next restart: $pending" }
     Test-OpenWithGone
     Test-Handlers 'after uninstall' @{ '.pcap' = $standIn; '.pcapng' = $null }
     # Where PulseMap took .pcapng, its key may stay, empty (D260): it resolves as no key does.
