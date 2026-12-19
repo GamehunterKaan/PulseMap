@@ -1,6 +1,7 @@
 // Command pulsemap is the PulseMap desktop app (SPEC §8).
 //
 //	pulsemap [--at time] [--filter expr] [capture]
+//	pulsemap --version
 //
 // Flags may come before or after the capture.
 package main
@@ -19,6 +20,7 @@ import (
 type options struct {
 	capture, at, filter string
 	atSet, filterSet    bool
+	version             bool
 }
 
 // parseArgs reads the command line, taking flags before and after the capture (D123): Go's flag
@@ -31,9 +33,11 @@ func parseArgs(args []string) (options, error) {
 		fmt.Fprintln(os.Stderr, "usage: pulsemap [--at time] [--filter expr] [capture.pcap | capture.pcapng]")
 		fmt.Fprintln(os.Stderr, "  --at      place the playhead: seconds (90), m:ss (1:30), h:mm:ss.s, or an RFC 3339 time")
 		fmt.Fprintln(os.Stderr, "  --filter  apply a filter, such as \"tcp and host 10.0.0.1\"")
+		fmt.Fprintln(os.Stderr, "  --version print the version and exit")
 	}
 	fs.Func("at", "place the playhead", func(s string) error { o.at, o.atSet = s, true; return nil })
 	fs.Func("filter", "apply a filter", func(s string) error { o.filter, o.filterSet = s, true; return nil })
+	fs.BoolVar(&o.version, "version", false, "print the version and exit")
 	for {
 		if err := fs.Parse(args); err != nil {
 			return o, err
@@ -63,6 +67,10 @@ func main() {
 			fmt.Fprintln(os.Stderr, "pulsemap:", err)
 		}
 		os.Exit(2)
+	}
+	if o.version {
+		fmt.Println("pulsemap", version)
+		return
 	}
 	if (o.atSet || o.filterSet) && o.capture == "" {
 		fmt.Fprintln(os.Stderr, "pulsemap: --at and --filter need a capture")

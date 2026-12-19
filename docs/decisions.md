@@ -1900,6 +1900,14 @@ the open copy running the old version until it is closed, is accepted. (4) D165 
 proxy order, no Windows sign-in, up to 15 s before a failing check gives up. (5) D167 confirmed:
 the icon generator and the committed resource objects. *The price:* as each entry states.
 
+**D253. `pulsemap --version` (the product owner, 2026-12-20).** *Decision:* `pulsemap --version`
+prints `pulsemap <version>` on stdout and exits 0 without opening the window; the windowed exe
+attaches stdout to the starting terminal's console as D197(3) does stderr, keeping a redirected
+one. *Why:* winget's moderators clear Validation-Executable-Error by running the package's exe with
+`--version` (microsoft/winget-pkgs#511472, held on that label), and it is the usual way to ask a
+command-line program its version. *The price:* one more flag; it ships with the next release, so
+1.0.0's winget submission doesn't have it.
+
 **D260. No OpenWithProgids entry: an existing handler keeps the double-click (track B, 2026-12-18).**
 Amends D219(2) and D250, after #52 failed the product owner's look: with the d44eb6f MSI,
 double-clicking a `.pcapng` opened PulseMap, not Wireshark, though Wireshark's ProgID was still the

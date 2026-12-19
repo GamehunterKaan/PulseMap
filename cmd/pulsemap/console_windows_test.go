@@ -13,35 +13,51 @@ import (
 )
 
 // consoleHelperEnv, set to a windowed build's path, makes the test binary start it from its own
-// console, as a terminal would, and print what reached that console.
-const consoleHelperEnv = "PULSEMAP_TEST_CONSOLE"
+// console, as a terminal would, with the argument in consoleArgEnv, and print what reached that
+// console.
+const consoleHelperEnv, consoleArgEnv = "PULSEMAP_TEST_CONSOLE", "PULSEMAP_TEST_CONSOLE_ARG"
 
 func init() {
 	if exe := os.Getenv(consoleHelperEnv); exe != "" {
-		consoleHelper(exe)
+		consoleHelper(exe, os.Getenv(consoleArgEnv))
 		os.Exit(0)
 	}
 }
 
-// The windowed build writes stderr to the console of the terminal that started it, and keeps a
-// stderr that was redirected (D197(3), SPEC §8).
-func TestErrorReachesParentConsole(t *testing.T) {
+// fromConsole runs the windowed exe with arg as a terminal would, and returns what the helper saw.
+func fromConsole(t *testing.T, exe, arg string) string {
+	t.Helper()
+	// No standard handles are passed, and the console is the parent's. The helper runs in a
+	// console of its own with no window (CREATE_NO_WINDOW), so nothing shows on screen.
+	helper := exec.Command(os.Args[0])
+	helper.Env = append(os.Environ(), consoleHelperEnv+"="+exe, consoleArgEnv+"="+arg)
+	helper.SysProcAttr = &syscall.SysProcAttr{CreationFlags: 0x08000000}
+	out, err := helper.Output()
+	if err != nil {
+		t.Errorf("console helper: %v", err)
+	}
+	return string(out)
+}
+
+func buildWindowed(t *testing.T) string {
+	t.Helper()
 	exe := filepath.Join(t.TempDir(), "pulsemap.exe")
 	build := exec.Command("go", "build", "-ldflags=-H=windowsgui", "-o", exe, ".")
 	build.Env = append(os.Environ(), "CGO_ENABLED=0")
 	if out, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("building the windowed exe: %v\n%s", err, out)
 	}
+	return exe
+}
+
+// The windowed build writes stderr to the console of the terminal that started it, and keeps a
+// stderr that was redirected (D197(3), SPEC §8).
+func TestErrorReachesParentConsole(t *testing.T) {
+	exe := buildWindowed(t)
 	const want = "flag provided but not defined: -nope"
 
-	// From a terminal: no stderr handle is passed, and the console is the parent's. The helper
-	// runs in a console of its own with no window (CREATE_NO_WINDOW), so nothing shows on screen.
-	helper := exec.Command(os.Args[0])
-	helper.Env = append(os.Environ(), consoleHelperEnv+"="+exe)
-	helper.SysProcAttr = &syscall.SysProcAttr{CreationFlags: 0x08000000}
-	out, err := helper.Output()
-	if err != nil || !strings.Contains(string(out), "exit 2\n") || !strings.Contains(string(out), want) {
-		t.Errorf("from a console: %v, saw:\n%s", err, out)
+	if out := fromConsole(t, exe, "--nope"); !strings.Contains(out, "exit 2\n") || !strings.Contains(out, want) {
+		t.Errorf("from a console, saw:\n%s", out)
 	}
 
 	// Redirected: stderr goes where it was sent, not to a console.
@@ -53,12 +69,25 @@ func TestErrorReachesParentConsole(t *testing.T) {
 	}
 }
 
-// consoleHelper starts exe with --nope and no standard handles, waits for it, and prints its exit
+// --version prints the version on stdout and exits 0, from a terminal and redirected, without
+// opening the window.
+func TestVersion(t *testing.T) {
+	exe := buildWindowed(t)
+	if out := fromConsole(t, exe, "--version"); !strings.Contains(out, "exit 0\n") || !strings.Contains(out, "pulsemap dev") {
+		t.Errorf("from a console, saw:\n%s", out)
+	}
+	out, err := exec.Command(exe, "--version").Output()
+	if err != nil || string(out) != "pulsemap dev\n" {
+		t.Errorf("redirected: %v, stdout %q", err, out)
+	}
+}
+
+// consoleHelper starts exe with arg and no standard handles, waits for it, and prints its exit
 // code and the text of this process's console.
-func consoleHelper(exe string) {
+func consoleHelper(exe, arg string) {
 	k32 := syscall.NewLazyDLL("kernel32.dll")
 	readChars := k32.NewProc("ReadConsoleOutputCharacterW")
-	_, h, err := syscall.StartProcess(exe, []string{exe, "--nope"}, &syscall.ProcAttr{Files: []uintptr{0, 0, 0}})
+	_, h, err := syscall.StartProcess(exe, []string{exe, arg}, &syscall.ProcAttr{Files: []uintptr{0, 0, 0}})
 	if err != nil {
 		fmt.Println("start:", err)
 		return

@@ -20,6 +20,9 @@ func TestParseArgs(t *testing.T) {
 	if _, err := parseArgs([]string{"a.pcap", "b.pcap"}); err == nil {
 		t.Error("two captures accepted")
 	}
+	if o, err := parseArgs([]string{"--version"}); err != nil || !o.version {
+		t.Errorf("--version: %+v, %v", o, err)
+	}
 	if _, err := parseArgs([]string{"--nope", "a.pcap"}); err == nil {
 		t.Error("an unknown flag accepted")
 	}

@@ -828,6 +828,9 @@ dir       = "src" | "dst"
   shortcut it opens no console. The log keeps everything either way.
   Flags go before or after the capture; two captures, an unknown flag, or `--at`/`--filter`
   without a capture exit with code 2.
+- `pulsemap --version`: print `pulsemap <version>` on stdout and exit 0, without opening the window
+  (D253). Started from a terminal, the windowed exe attaches stdout to that console as it does
+  stderr; a redirected stdout is kept.
 - Later: `pulsemap stats <capture> --json` (headless statistics) and `-` for a pcap stream on stdin.
 
 ## 9. Settings and files

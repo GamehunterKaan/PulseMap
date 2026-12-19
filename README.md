@@ -82,6 +82,7 @@ pulsemap [--at time] [--filter expr] [capture.pcap | capture.pcapng]
   error shown in the filter field, nothing filtered.
 - Flags may come before or after the capture. Two captures, an unknown flag, or `--at` or `--filter`
   without a capture exit with code 2.
+- `pulsemap --version` prints the version and exits.
 
 PulseMap is a windowed program: started from a terminal it prints its messages there, after the
 prompt has returned, and only a waiting start (`Start-Process -Wait`, `start /wait`) sees its exit
