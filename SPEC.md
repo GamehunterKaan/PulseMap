@@ -1072,7 +1072,7 @@ C (the Findings window) and B (M4, in parallel).
   defaults tuned; results recorded.
 - [x] Every acceptance box checked from `cmd/pulsemap` or by hand, not on a package's tests alone.
 
-### M4: v1.0 release (D213)
+### M4: v1.0 release (D213): done (D254)
 Logs and crash dialog, opt-in update check, MSI and winget, release workflow on a version tag,
 arm64, README, a logo and app icon (#37), a long fuzz run; every DLL loaded from System32 only
 (#35); the render checks passing on arm64 (#34); a filter cheat sheet (#42); the Graph legend
