@@ -214,8 +214,8 @@ session the same afternoon.
   C:\Config.Msi\<n>.rbf") and exited 0; in the v1.0.0 run, twice on arm64, it left it in place
   ("Deleting file C:\Program Files\PulseMap\pulsemap.exe. Must reboot") and exited 3010 (D261). Same
   runner image, and `MsiSystemRebootPending = 1` at the uninstall in both, so a pending restart
-  isn't the cause; what differed was the version (1.0.0/1.0.1 against 0.0.x), and the cause wasn't
-  found. Expect either outcome.
+  isn't the cause, nor is the version: a dry run with MSIs versioned 1.0.0/1.0.1 like the tag
+  (50491839528) moved it aside and exited 0. Not reproduced; expect either outcome.
 
 ### Across tracks
 - **An added field can break another track's tests.** Track B compared whole
