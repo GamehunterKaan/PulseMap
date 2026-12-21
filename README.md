@@ -4,6 +4,10 @@
 
 <p align="center"><em>Every packet, in motion</em></p>
 
+<p align="center"><img src="docs/images/pulsemap-in-motion.webp" alt="A botnet capture's 4,241 endpoints around one busy host, packets streaming along every edge, then flattening into PulseMap's window" width="960"></p>
+
+<p align="center"><sub>322,248 real packets from one capture. The 3D view was made for this clip; the app's Graph is flat.</sub></p>
+
 A native Windows desktop app that shows how traffic moves in a packet capture: who talks to whom,
 when, how much, and what stands out. It is for network engineers, security analysts and learners
 who want the overview of a capture and a quick way around it. It points out what looks unusual
@@ -28,7 +32,7 @@ Timeline and its window below.*
 ![Lanes, one row per conversation](docs/images/lanes-dark.png)
 *Lanes: each busy conversation's packets over time, each direction on its own side.*
 
-The screenshots show the Neris botnet capture from the
+The clip and the screenshots show the Neris botnet capture from the
 [CTU-13 dataset](https://www.stratosphereips.org/datasets-ctu13) (Stratosphere Laboratory, Czech
 Technical University in Prague).
 
