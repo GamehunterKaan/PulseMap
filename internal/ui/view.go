@@ -525,6 +525,7 @@ func (v *View) Close() {
 	if v.capture != nil && stopped {
 		v.capture.Close()
 	}
+	v.prefs.flush(v.dock)
 }
 
 // stopDetect stops detection on the current capture; its findings stay served.

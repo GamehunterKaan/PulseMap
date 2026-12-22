@@ -1997,3 +1997,12 @@ WinHTTP returned. No input that causes one is known, and the proxy script runs i
 service, so the lookup isn't moved to a process of its own. (5) `HTTPS_PROXY` may hold a name and
 password, which Go sends to that proxy; no others are ever sent. *The price:* turning the check off
 and on again within one launch shows an answer that came while it was off only at the next launch.
+
+**D311. A save changes only what that copy changed in settings.json (track D, 2026-12-22).**
+Two open PulseMaps each wrote their whole copy, read at their start, so one lost the other's watch
+rules and thresholds (#81). *Decision:* a save takes a lock shared by the user's PulseMaps (a named
+mutex, waited for at most 2 s), rereads the file and applies this copy's changes since its last
+save: the theme, the Lanes scale, and each threshold, kind switched off and watch rule by itself.
+Saves run on their own goroutine, as the layout's do; closing waits for them. An open copy doesn't
+pick up another's changes until it starts again. `layout.json` stays whole: the last copy to change
+it wins. *The price:* a rule edited in both copies is kept twice, once as each left it.

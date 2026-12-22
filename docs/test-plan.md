@@ -389,3 +389,5 @@ Unit tests on hand-built tables (`internal/detect`); the per-kind tests on pmgen
 |---|---|---|
 | Resuming with Space after 5 s without a frame goes on from where it paused, at 1× (`TestResumeAfterPause`) | #79 | **LOCAL**; CI |
 | Timeline: zooming, Shift+wheel and the strip put the window anywhere, off the playhead too, and it stays (`TestTimelineWindowStaysWherePut`); playing leaves it there and it follows again once the playhead comes into it or crosses it, or on a seek; playing again from the end (`TestTimelineFollowsAgain`) | #80, D310 | **LOCAL**; CI |
+| Two copies with one settings.json: each one's theme, thresholds, kinds and watch rules survive the other's saves, and what one takes out goes (`TestTwoCopiesKeepEachOthersSettings`); 24 saves at the same moment all kept (`TestSettingsSavedAtOnce`, seen to fail without the lock); a save never holds the frame, and closing waits for it (`TestSettingsSavedOffTheFrame`) | #81, #97, D311 | **LOCAL**; CI |
+| A settings or layout file with a field of the wrong type gives the defaults, not the fields read before it (`TestDamagedFileGivesDefaults`) | #97, SPEC §9 | **LOCAL**; CI |

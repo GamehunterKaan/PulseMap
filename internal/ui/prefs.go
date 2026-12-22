@@ -145,12 +145,13 @@ func ConfigDir() (string, error) {
 }
 
 // readPrefs reads dir/name into v. A missing file is not a problem. A file that can't be read
-// or has another version is moved aside to name.bad, logged once, and v keeps its defaults.
-func readPrefs(dir, name string, v any, version func() int) {
+// or has another version is moved aside to name.bad and logged once. False: use the defaults, not
+// v, which may hold part of a damaged file.
+func readPrefs(dir, name string, v any, version func() int) bool {
 	path := filepath.Join(dir, name)
 	b, err := os.ReadFile(path)
 	if os.IsNotExist(err) {
-		return
+		return false
 	}
 	if err == nil {
 		dec := json.NewDecoder(bytes.NewReader(b))
@@ -163,6 +164,7 @@ func readPrefs(dir, name string, v any, version func() int) {
 		log.Printf("pulsemap: %s can't be used (%v); using the default, the file is kept as %s.bad", path, err, name)
 		_ = os.Rename(path, path+".bad")
 	}
+	return err == nil
 }
 
 // loadLayout reads layout.json from dir: the default layout if it is missing or bad. Every pane
@@ -170,8 +172,7 @@ func readPrefs(dir, name string, v any, version func() int) {
 func loadLayout(dir string) (*Dock, windowState) {
 	var f layoutFile
 	d := newDock()
-	readPrefs(dir, layoutName, &f, func() int { return f.Version })
-	if f.Version != prefsVersion {
+	if !readPrefs(dir, layoutName, &f, func() int { return f.Version }) {
 		return d, windowState{}
 	}
 	seen := map[PaneKind]bool{}
@@ -253,8 +254,41 @@ func writeAtomic(dir, name string, data []byte) error {
 	return err
 }
 
-// prefs saves the layout shortly after it changes and at exit (D68). Writes run on one
-// goroutine, so a slow disk never holds a frame and two writes never race.
+// latest hands values to one goroutine that writes them, so a slow disk never holds a frame and
+// two writes never race. A value put while an older one waits replaces it.
+type latest[T any] struct {
+	next chan T
+	done chan struct{}
+}
+
+func newLatest[T any](write func(T)) latest[T] {
+	l := latest[T]{make(chan T, 1), make(chan struct{})}
+	go func() {
+		defer close(l.done)
+		for v := range l.next {
+			write(v)
+		}
+	}()
+	return l
+}
+
+// put is called by the frame goroutine only.
+func (l latest[T]) put(v T) {
+	select {
+	case <-l.next: // drop an older one still queued
+	default:
+	}
+	l.next <- v
+}
+
+// stop waits for what was put to be written.
+func (l latest[T]) stop() {
+	close(l.next)
+	<-l.done
+}
+
+// prefs saves the layout shortly after it changes and at exit (D68), and the settings when one
+// changes.
 type prefs struct {
 	dir      string // "" in tests: nothing is read or written
 	window   windowState
@@ -263,8 +297,8 @@ type prefs struct {
 	saved     []byte // the layout as last written
 	pending   []byte // a changed layout waiting to settle
 	changedAt time.Time
-	writes    chan []byte
-	done      chan struct{}
+	layouts   latest[[]byte]
+	changes   latest[settingsFile]
 }
 
 // settleTime is how long a layout must stay unchanged before it is written: a splitter drag
@@ -274,15 +308,19 @@ const settleTime = time.Second
 func (p *prefs) start(dir string, d *Dock) {
 	p.dir = dir
 	p.saved = layoutData(d, p.window)
-	p.writes, p.done = make(chan []byte, 1), make(chan struct{})
-	go func() {
-		defer close(p.done)
-		for b := range p.writes {
-			if err := writeAtomic(p.dir, layoutName, b); err != nil {
-				log.Printf("pulsemap: saving the layout: %v", err)
-			}
+	p.layouts = newLatest(func(b []byte) {
+		if err := writeAtomic(dir, layoutName, b); err != nil {
+			log.Printf("pulsemap: saving the layout: %v", err)
 		}
-	}()
+	})
+	was := p.settings.clone() // as this copy last read or saved them
+	p.changes = newLatest(func(now settingsFile) {
+		if err := saveSettings(dir, was, now); err != nil {
+			log.Printf("pulsemap: saving settings: %v", err)
+			return // the next save brings this change too
+		}
+		was = now
+	})
 }
 
 // tick compares the layout with what was written and hands a settled change to the writer. While
@@ -304,56 +342,121 @@ func (p *prefs) tick(now time.Time, d *Dock) (wake time.Time) {
 	case !bytes.Equal(b, p.pending):
 		p.pending, p.changedAt = b, now
 	case now.Sub(p.changedAt) >= settleTime:
-		select {
-		case <-p.writes: // drop an older write still queued; this one is newer
-		default:
-		}
-		p.writes <- b
+		p.layouts.put(b)
 		p.saved, p.pending = b, nil
 	}
 	return
 }
 
-// flush writes the layout now and waits for the writer: at exit.
+// flush writes the layout now and waits for it and the settings to be written: at exit.
 func (p *prefs) flush(d *Dock) {
 	if p.dir == "" {
 		return
 	}
 	if b := layoutData(d, p.window); !bytes.Equal(b, p.saved) {
-		select {
-		case <-p.writes:
-		default:
-		}
-		p.writes <- b
+		p.layouts.put(b)
 	}
-	close(p.writes)
-	<-p.done
+	p.layouts.stop()
+	p.changes.stop()
 	p.dir = ""
 }
 
-// saveSettings writes settings.json at once; settings change rarely, by command.
+// saveSettings saves what changed in the settings, off the frame; they change rarely, by command.
 func (p *prefs) saveSettings() {
-	if p.dir == "" {
-		return
+	if p.dir != "" {
+		p.changes.put(p.settings.clone())
 	}
-	b, _ := json.MarshalIndent(p.settings, "", "  ")
-	if err := writeAtomic(p.dir, settingsName, append(b, '\n')); err != nil {
-		log.Printf("pulsemap: saving settings: %v", err)
+}
+
+func (s settingsFile) clone() settingsFile {
+	s.Findings.Config = clone(s.Findings.Config)
+	return s
+}
+
+// saveSettings writes to dir/settings.json what differs between was and now, and leaves the rest
+// as the file has it: another copy of PulseMap may have changed that since this one read it (#81).
+func saveSettings(dir string, was, now settingsFile) error {
+	defer lockSettings()()
+	if file, ok := readSettings(dir); ok {
+		now = mergeSettings(file, was, now)
 	}
+	b, _ := json.MarshalIndent(now, "", "  ")
+	return writeAtomic(dir, settingsName, append(b, '\n'))
+}
+
+// mergeSettings is file with the changes that turn was into now: each setting, threshold, kind
+// switched off and watch rule by itself.
+func mergeSettings(file, was, now settingsFile) settingsFile {
+	if now.Theme != was.Theme {
+		file.Theme = now.Theme
+	}
+	if now.LanesScale != was.LanesScale {
+		file.LanesScale = now.LanesScale
+	}
+	f, w, n := &file.Findings, was.Findings, now.Findings
+	f.Off = mergeList(f.Off, w.Off, n.Off)
+	f.Watch = mergeList(f.Watch, w.Watch, n.Watch)
+	for kind, vals := range w.Thresholds {
+		for key := range vals {
+			if _, ok := n.Thresholds[kind][key]; !ok {
+				delete(f.Thresholds[kind], key)
+			}
+		}
+	}
+	for kind, vals := range n.Thresholds {
+		for key, v := range vals {
+			if old, ok := w.Thresholds[kind][key]; ok && old == v {
+				continue
+			}
+			if f.Thresholds == nil {
+				f.Thresholds = map[string]map[string]float64{}
+			}
+			if f.Thresholds[kind] == nil {
+				f.Thresholds[kind] = map[string]float64{}
+			}
+			f.Thresholds[kind][key] = v
+		}
+	}
+	f.Normalize()
+	return file
+}
+
+// mergeList is file with what now added to was at its end and without what now took out of it;
+// now itself, in its order, when nobody else changed the file.
+func mergeList[T comparable](file, was, now []T) []T {
+	if slices.Equal(file, was) {
+		return now
+	}
+	out := slices.DeleteFunc(slices.Clone(file), func(x T) bool { return slices.Contains(was, x) && !slices.Contains(now, x) })
+	for _, x := range now {
+		if !slices.Contains(was, x) && !slices.Contains(out, x) {
+			out = append(out, x)
+		}
+	}
+	return out
 }
 
 // loadSettings reads settings.json from dir: the defaults if it is missing or bad.
 func loadSettings(dir string) settingsFile {
-	var s settingsFile
-	readPrefs(dir, settingsName, &s, func() int { return s.Version })
-	if s.Version != prefsVersion {
+	defer lockSettings()()
+	s, ok := readSettings(dir)
+	if !ok {
 		return defaultSettings()
+	}
+	return s
+}
+
+// readSettings reads settings.json from dir with the lock held; false if it is missing or bad.
+func readSettings(dir string) (settingsFile, bool) {
+	var s settingsFile
+	if !readPrefs(dir, settingsName, &s, func() int { return s.Version }) {
+		return s, false
 	}
 	if s.Theme != "dark" && s.Theme != "light" {
 		s.Theme = "follow"
 	}
 	s.LanesScale = lanesScale(s.LanesScale)
-	return s
+	return s, true
 }
 
 // UseConfigDir reads the layout and settings from dir and keeps them saved there from now on.

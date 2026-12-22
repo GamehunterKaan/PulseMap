@@ -5,9 +5,13 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
+
+	"github.com/GamehunterKaan/PulseMap/internal/detect"
 )
 
 func TestLayoutRoundTrip(t *testing.T) {
@@ -109,8 +113,9 @@ func TestSettings(t *testing.T) {
 	if s := loadSettings(dir); s.Theme != "follow" {
 		t.Fatal(s)
 	}
-	p := prefs{dir: dir, settings: settingsFile{Version: 1, Theme: "light"}}
-	p.saveSettings()
+	if err := saveSettings(dir, defaultSettings(), settingsFile{Version: 1, Theme: "light"}); err != nil {
+		t.Fatal(err)
+	}
 	if s := loadSettings(dir); s.Theme != "light" {
 		t.Fatal(s)
 	}
@@ -122,6 +127,7 @@ func TestSettings(t *testing.T) {
 	lv := NewView(NewTheme(DarkPalette))
 	lv.UseConfigDir(dir)
 	lv.setLanesScale("log")
+	lv.prefs.flush(lv.dock)
 	if s := loadSettings(dir); s.LanesScale != "log" {
 		t.Fatal(s)
 	}
@@ -168,14 +174,150 @@ func TestFindingsSettingsFile(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(dir, settingsName+".bad")); err == nil {
 		t.Fatal("a bad findings entry moved the whole file aside")
 	}
-	p := prefs{dir: dir, settings: s}
-	p.saveSettings()
+	if err := saveSettings(dir, defaultSettings(), s); err != nil {
+		t.Fatal(err)
+	}
 	if back := loadSettings(dir); !reflect.DeepEqual(back, s) {
 		t.Fatalf("saved %+v, read back %+v", s, back)
 	}
-	p.settings.Findings = findingsSettings{}
-	p.saveSettings()
+	none := s
+	none.Findings = findingsSettings{}
+	if err := saveSettings(dir, s, none); err != nil {
+		t.Fatal(err)
+	}
 	if b, _ := os.ReadFile(filepath.Join(dir, settingsName)); strings.Contains(string(b), "findings") {
 		t.Fatalf("no overrides still wrote findings:\n%s", b)
+	}
+}
+
+// eventually waits for the settings writer: settings are saved off the frame.
+func eventually(t *testing.T, what string, ok func() bool) {
+	t.Helper()
+	for deadline := time.Now().Add(10 * time.Second); !ok(); time.Sleep(time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal(what)
+		}
+	}
+}
+
+// Two PulseMaps share settings.json (#81): each saves only what it changed, so one's watch rules,
+// thresholds and theme survive the other's saves, whatever each read at its start.
+func TestTwoCopiesKeepEachOthersSettings(t *testing.T) {
+	dir := t.TempDir()
+	open := func() *View {
+		v := NewView(NewTheme(DarkPalette))
+		v.UseConfigDir(dir)
+		return v
+	}
+	save := func(v *View, c detect.Config) {
+		v.setFindingsConfig(c)
+		now := time.Unix(0, 0)
+		v.settleFindings(now)
+		v.settleFindings(now.Add(settleTime))
+	}
+	saved := func(what string, ok func(settingsFile) bool) {
+		t.Helper()
+		eventually(t, what, func() bool { return ok(loadSettings(dir)) })
+	}
+	rule := func(name string) detect.WatchRule {
+		return detect.WatchRule{Name: name, Filter: "udp", Grade: "high"}
+	}
+	ports := func(n float64) map[string]map[string]float64 {
+		return map[string]map[string]float64{"scan.port": {"ports": n}}
+	}
+	a, b := open(), open()
+	save(a, detect.Config{Off: []string{"scan.port"}, Watch: []detect.WatchRule{rule("a1"), rule("a2")}, Thresholds: ports(50)})
+	saved("a's settings", func(s settingsFile) bool { return len(s.Findings.Watch) == 2 })
+	b.setTheme("light")
+	saved("b's theme", func(s settingsFile) bool { return s.Theme == "light" })
+	if f := loadSettings(dir).Findings; len(f.Watch) != 2 || len(f.Off) != 1 || f.Thresholds["scan.port"]["ports"] != 50 {
+		t.Fatalf("b's theme change left a's findings settings as %+v", f)
+	}
+	// Both add a rule, and b sets another threshold of the same kind.
+	save(b, detect.Config{Watch: []detect.WatchRule{rule("b1")}, Thresholds: map[string]map[string]float64{"scan.port": {"seconds": 30}}})
+	saved("b's rule", func(s settingsFile) bool { return slices.Contains(s.Findings.Watch, rule("b1")) })
+	s := loadSettings(dir)
+	if f := s.Findings; len(f.Watch) != 3 || len(f.Off) != 1 || f.Thresholds["scan.port"]["ports"] != 50 || f.Thresholds["scan.port"]["seconds"] != 30 {
+		t.Fatalf("after both added a rule: %+v", f)
+	}
+	// a takes out one rule of its own and its threshold; what b set stays.
+	save(a, detect.Config{Off: []string{"scan.port"}, Watch: []detect.WatchRule{rule("a2")}})
+	saved("a's rule taken out", func(s settingsFile) bool { return !slices.Contains(s.Findings.Watch, rule("a1")) })
+	s = loadSettings(dir)
+	if f := s.Findings; s.Theme != "light" || !slices.Equal(f.Watch, []detect.WatchRule{rule("a2"), rule("b1")}) ||
+		!reflect.DeepEqual(f.Thresholds, map[string]map[string]float64{"scan.port": {"seconds": 30}}) {
+		t.Fatalf("after a took out a rule and its threshold: %+v", s)
+	}
+	a.prefs.flush(a.dock)
+	b.prefs.flush(b.dock)
+}
+
+// Copies saving at the same moment wait for each other: no change is lost (#81).
+func TestSettingsSavedAtOnce(t *testing.T) {
+	dir := t.TempDir()
+	const n = 24
+	var wg sync.WaitGroup
+	for i := range n {
+		wg.Go(func() {
+			now := defaultSettings()
+			now.Findings.Watch = []detect.WatchRule{{Name: strconv.Itoa(i), Filter: "udp", Grade: "low"}}
+			if err := saveSettings(dir, defaultSettings(), now); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	wg.Wait()
+	if got := len(loadSettings(dir).Findings.Watch); got != n {
+		t.Fatalf("%d copies saved a rule each at once: %d kept", n, got)
+	}
+}
+
+// Saving settings never holds the frame (#97): while another copy has the file, the change waits
+// off it, and only the newest is written; closing waits for it.
+func TestSettingsSavedOffTheFrame(t *testing.T) {
+	dir := t.TempDir()
+	v := NewView(NewTheme(DarkPalette))
+	v.UseConfigDir(dir)
+	held, release := make(chan struct{}), make(chan struct{})
+	go func() {
+		unlock := lockSettings()
+		close(held)
+		<-release
+		unlock()
+	}()
+	<-held
+	start := time.Now()
+	v.setTheme("dark")
+	v.setTheme("light")
+	v.setLanesScale("log")
+	if d := time.Since(start); d > time.Second {
+		t.Fatalf("saving held the frame %v", d)
+	}
+	if _, err := os.Stat(filepath.Join(dir, settingsName)); !os.IsNotExist(err) {
+		t.Fatalf("written while another copy holds the file (%v)", err)
+	}
+	close(release)
+	v.prefs.flush(v.dock)
+	if s := loadSettings(dir); s.Theme != "light" || s.LanesScale != "log" {
+		t.Fatalf("saved %+v", s)
+	}
+}
+
+// A file with one field of the wrong type is damaged: the defaults are used, not the fields read
+// before it (#97, SPEC §9).
+func TestDamagedFileGivesDefaults(t *testing.T) {
+	dir := t.TempDir()
+	for _, bad := range []string{`{"version":1,"theme":"light","lanesScale":5}`, `{"version":1,"theme":"light"`} {
+		os.WriteFile(filepath.Join(dir, settingsName), []byte(bad), 0o600)
+		if s := loadSettings(dir); !reflect.DeepEqual(s, defaultSettings()) {
+			t.Errorf("%s read as %+v", bad, s)
+		}
+		if b, _ := os.ReadFile(filepath.Join(dir, settingsName+".bad")); string(b) != bad {
+			t.Errorf("%s not kept as .bad: %s", bad, b)
+		}
+	}
+	os.WriteFile(filepath.Join(dir, layoutName), []byte(`{"version":1,"dock":{"split":"rows","frac":"x","a":{"tabs":["flows"]},"b":{"tabs":["graph"]}},"closed":["matrix"],"window":{"width":900,"height":700}}`), 0o600)
+	if d, w := loadLayout(dir); str(d.Root) != defaultStr || w != (windowState{}) {
+		t.Errorf("a damaged layout gave %s, window %v", str(d.Root), w)
 	}
 }

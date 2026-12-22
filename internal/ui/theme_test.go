@@ -20,9 +20,10 @@ func TestThemeFollowsSetting(t *testing.T) {
 		t.Fatal("didn't follow Windows to light")
 	}
 	h.run("Theme: dark")
-	if h.v.th.Name != DarkPalette.Name || loadSettings(dir).Theme != "dark" {
-		t.Fatalf("Theme: dark gave %s, saved %q", h.v.th.Name, loadSettings(dir).Theme)
+	if h.v.th.Name != DarkPalette.Name {
+		t.Fatalf("Theme: dark gave %s", h.v.th.Name)
 	}
+	eventually(t, "Theme: dark wasn't saved", func() bool { return loadSettings(dir).Theme == "dark" })
 	h.v.system.Store(2)
 	h.v.system.Store(1)
 	h.frame()
