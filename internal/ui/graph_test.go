@@ -413,7 +413,7 @@ func TestGraphEdgesFadeByInkInPane(t *testing.T) {
 		if want := fade(in); abs32(got-want) > 0.01 {
 			t.Errorf("%d notches: edges keep %.3f of their alpha, want %.3f by the ink in the pane", notches, got, want)
 		}
-		if notches == 12 && fade(in) < 1.3*fade(all) {
+		if notches == 12 && fade(in)-fade(all) < 0.05 { // five times the tolerance above
 			t.Errorf("12 notches: %.3f by the ink in the pane, %.3f by all of it: the case tests little", fade(in), fade(all))
 		}
 		h.scroll(mid, 4)
