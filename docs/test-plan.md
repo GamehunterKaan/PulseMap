@@ -313,6 +313,7 @@ Unit tests on hand-built tables (`internal/detect`); the per-kind tests on pmgen
 | A SYN carrying data or FIN completes nothing by itself: 10 openers judged from their packets less their SYNs and RSTs, the engine's count stopped at 255 included (`TestSYNWithDataIsNotCompleted`); through the engine, a flood of SYNs with 120 bytes is one as with none, and 30 refused SYNs with data are failed, not reset-heavy (`TestSYNsWithData`) | #68, D180(3) | **LOCAL**; CI |
 | 250 dead hosts swept with three SYNs each beside 25 answered connections: no `context.one-way`, the sweep stays high (`TestDeadHostsAreNotOneWay`); a one-way capture's scan is still graded down (`TestCaptureWideDetectors`) | #69 | **LOCAL**; CI |
 | `spike.conversation` switched off: the endpoints' spikes one conversation makes show as `spike.endpoint`, not nowhere; switched on they fold as before (`TestSpikeFoldsOnlyIntoAKindSwitchedOn`) | #70, D208(3) | **LOCAL**; CI |
+| DNS-port volume with 20,000 sources over the threshold on 200,000 flows takes one pass (5 s allowed; a pass a source took over 10 s), each source with its own flows, whichever side was seen first (`TestDNSVolumeManySources`) | #71 | **LOCAL**; CI |
 
 ### M3 track C: the Findings window
 

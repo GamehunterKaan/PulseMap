@@ -2,6 +2,7 @@ package detect
 
 import (
 	"fmt"
+	"slices"
 	"testing"
 	"time"
 
@@ -176,5 +177,41 @@ func TestLongLived(t *testing.T) {
 	whole := in.span.End - in.span.Start
 	if v, _ := numOf(got[0], nShare); v <= 900_000 || v != ppm(int64(whole-2*time.Minute), int64(whole)) {
 		t.Errorf("share %d ppm of %v", v, whole)
+	}
+}
+
+// Thousands of DNS sources over the threshold cost one pass over the flows, not one each (20,000
+// passes over these 200,000 flows took over 10 s), and each has exactly its own flows (#71).
+func TestDNSVolumeManySources(t *testing.T) {
+	const sources, flows = 20_000, 200_000
+	in := &input{endpoints: make([]engine.Endpoint, sources+2), flows: make([]engine.Flow, flows), totals: make([][2]engine.Bucket, flows),
+		times: make([]engine.FlowTime, flows), facts: make([]engine.FlowFacts, flows)}
+	const server, other = sources, sources + 1
+	for i := range in.flows {
+		fl := &in.flows[i]
+		*fl = engine.Flow{ID: engine.FlowID(i), Proto: engine.ProtoUDP, A: other, B: server, APort: 9, BPort: 9}
+		switch src := engine.EndpointID(i % sources); i / sources {
+		case 0: // the source asks
+			fl.A, fl.BPort = src, 53
+			in.totals[i][0] = engine.Bucket{Packets: 100 + int64(src), Bytes: 250 * (100 + int64(src))}
+		case 1: // seen from the server's answer first
+			fl.A, fl.APort, fl.B = server, 53, src
+			in.totals[i][1] = engine.Bucket{Packets: 1, Bytes: 250}
+		}
+	}
+	r := &run{in: in, s: resolve(Config{})}
+	t0 := time.Now()
+	r.dnsVolume()
+	if d := time.Since(t0); d > 5*time.Second {
+		t.Errorf("%d sources over %d flows took %v", sources, flows, d)
+	}
+	if len(r.out) < maxPerKind {
+		t.Fatalf("%d findings", len(r.out))
+	}
+	for _, f := range r.out {
+		src := engine.FlowID(f.subject.Endpoints[0])
+		if !slices.Equal(f.members, []engine.FlowID{src, src + sources}) {
+			t.Fatalf("source %d has flows %v, want its question's and its answer's", src, f.members)
+		}
 	}
 }

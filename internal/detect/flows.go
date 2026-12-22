@@ -306,19 +306,34 @@ func (r *run) dnsVolume() {
 		need, fallback = max(need, s.get(kind, "factor")*float64(med)), 0
 	}
 	size := s.get(kind, "size")
+	isBig := func(e int) bool { return pk[e] >= 100 && float64(by[e]/pk[e]) >= size }
+	flagged := map[engine.EndpointID][]engine.FlowID{} // keyed by the flagged sources only
 	for e, p := range pk {
-		if p == 0 {
-			continue
+		if p > 0 && (float64(p) >= need || isBig(e)) {
+			flagged[engine.EndpointID(e)] = nil
 		}
-		mean := by[e] / p
-		big := p >= 100 && float64(mean) >= size
-		if float64(p) < need && !big {
-			continue
+	}
+	if len(flagged) == 0 {
+		return
+	}
+	// One pass over the flows gives every flagged source its own (#71).
+	for i := range in.flows {
+		fl := &in.flows[i]
+		a, b := slices.Contains(dnsPorts, fl.BPort), slices.Contains(dnsPorts, fl.APort) // A asks, B asks
+		if ms, ok := flagged[fl.A]; ok && a {
+			flagged[fl.A] = append(ms, engine.FlowID(i))
 		}
+		if ms, ok := flagged[fl.B]; ok && b && !(a && fl.A == fl.B) {
+			flagged[fl.B] = append(ms, engine.FlowID(i))
+		}
+	}
+	for e, p := range pk {
 		id := engine.EndpointID(e)
-		ms := in.flowsWhere(func(fl engine.Flow) bool {
-			return (fl.A == id && slices.Contains(dnsPorts, fl.BPort)) || (fl.B == id && slices.Contains(dnsPorts, fl.APort))
-		})
+		ms, ok := flagged[id]
+		if !ok {
+			continue
+		}
+		mean, big := by[e]/p, isBig(e)
 		g := gradeBy(float64(p), need)
 		if big {
 			g = max(g, medium)
