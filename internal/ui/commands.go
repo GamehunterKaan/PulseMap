@@ -49,7 +49,7 @@ func (v *View) buildCommands() []command {
 		{title: "Cancel indexing", run: v.cancelIndexing, ok: v.indexing},
 		{title: "Cancel opening", run: v.cancelOpening, ok: func() bool { return v.opening != "" }},
 		{title: "Filter…", keys: []key.Filter{{Name: "F", Required: ctrl}}, run: v.filterBar.focusField, ok: hasCapture},
-		{title: "Filter cheat sheet", run: v.filterBar.showSheet},
+		{title: "Filter cheat sheet", run: v.filterBar.showSheet, ok: hasCapture},
 		{title: "Clear filter", run: v.clearFilter, ok: func() bool { return v.filter != nil }},
 		{title: "Filter to selection", run: v.filterToSelection, ok: func() bool { return v.capture != nil && v.sel.count() > 0 }, onSelection: true},
 		{title: "Exclude from filter", run: v.excludeFromFilter, ok: func() bool { return v.capture != nil && v.sel.count() > 0 }, onSelection: true},
@@ -194,18 +194,28 @@ type palette struct {
 	list        widget.List
 	rows        []int // indices into View.commands that match the search
 	sel         int
-	clicks      []widget.Clickable
+	clicks      []widget.Clickable // by index into View.commands, so a press stays its command's (#97)
 	scrim       struct{}
 }
 
 func (p *palette) show() {
-	p.open, p.focus, p.sel = true, true, 0
+	p.open, p.focus, p.sel, p.rows = true, true, 0, nil
 	p.editor.SetText("")
 }
 
-// filter keeps the available commands whose title holds every word of the search, any case.
+// chosen is the chosen row's index into View.commands; -1 for none.
+func (p *palette) chosen() int {
+	if p.sel < 0 || p.sel >= len(p.rows) {
+		return -1
+	}
+	return p.rows[p.sel]
+}
+
+// filter keeps the available commands whose title holds every word of the search, any case. The
+// chosen command stays chosen as rows come and go.
 func (p *palette) filter(cmds []command) {
 	words := strings.Fields(strings.ToLower(p.editor.Text()))
+	chosen := p.chosen()
 	p.rows = p.rows[:0]
 next:
 	for i := range cmds {
@@ -218,15 +228,18 @@ next:
 				continue next
 			}
 		}
+		if i == chosen {
+			p.sel = len(p.rows)
+		}
 		p.rows = append(p.rows, i)
 	}
 	p.sel = min(max(p.sel, 0), max(len(p.rows)-1, 0))
 }
 
-func (p *palette) run(v *View, row int) {
+func (p *palette) run(v *View, command int) {
 	p.open = false
-	if row >= 0 && row < len(p.rows) {
-		v.commands[p.rows[row]].run()
+	if command >= 0 {
+		v.commands[command].run()
 	}
 }
 
@@ -277,10 +290,14 @@ func (p *palette) Layout(gtx layout.Context, th *Theme, v *View) {
 		}
 		switch ev.(type) {
 		case widget.ChangeEvent:
-			p.sel = 0
+			p.sel, p.rows = 0, nil
 		case widget.SubmitEvent:
+			chosen := p.chosen()
 			p.filter(v.commands)
-			p.run(v, p.sel)
+			if chosen >= 0 && p.chosen() != chosen {
+				continue // it went away since it was drawn: no other runs in its place
+			}
+			p.run(v, p.chosen())
 			return
 		}
 	}
@@ -302,10 +319,10 @@ func (p *palette) Layout(gtx layout.Context, th *Theme, v *View) {
 		}
 	}
 
-	for len(p.clicks) < len(p.rows) {
-		p.clicks = append(p.clicks, widget.Clickable{})
+	if p.clicks == nil {
+		p.clicks = make([]widget.Clickable, len(v.commands))
 	}
-	for i := range p.rows {
+	for _, i := range p.rows {
 		if p.clicks[i].Clicked(gtx) {
 			p.run(v, i)
 			return
@@ -365,9 +382,10 @@ func (p *palette) Layout(gtx layout.Context, th *Theme, v *View) {
 
 func (p *palette) row(gtx layout.Context, th *Theme, v *View, i, h int) layout.Dimensions {
 	c := &v.commands[p.rows[i]]
-	return p.clicks[i].Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+	click := &p.clicks[p.rows[i]]
+	return click.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		size := image.Pt(gtx.Constraints.Max.X, h)
-		if i == p.sel || p.clicks[i].Hovered() {
+		if i == p.sel || click.Hovered() {
 			fillRect(gtx.Ops, image.Rectangle{Max: size}, th.Divider)
 		}
 		gtx.Constraints = layout.Exact(size)

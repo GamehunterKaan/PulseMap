@@ -517,6 +517,12 @@ func selectionFilter(sel *selection, eps []engine.Endpoint, convs []engine.Conve
 	var groups []string
 	terms := 0
 	add := func(n int, s string) { terms, groups = terms+n, append(groups, s) }
+	between := func(a, b string) string {
+		if a == b { // "host a and host a" is every packet of a (#97)
+			return "src host " + a + " and dst host " + a
+		}
+		return "host " + a + " and host " + b
+	}
 	switch sel.kind {
 	case selEndpoints:
 		inSubnet := map[[8]byte]int{}
@@ -549,7 +555,7 @@ func selectionFilter(sel *selection, eps []engine.Endpoint, convs []engine.Conve
 		sel.each(func(id uint32) {
 			if int(id) < len(convs) {
 				c := convs[id]
-				add(2, "host "+eps[c.A].Addr.String()+" and host "+eps[c.B].Addr.String())
+				add(2, between(eps[c.A].Addr.String(), eps[c.B].Addr.String()))
 			}
 		})
 	case selFlows:
@@ -562,7 +568,7 @@ func selectionFilter(sel *selection, eps []engine.Endpoint, convs []engine.Conve
 			a, b := eps[f.A].Addr.String(), eps[f.B].Addr.String()
 			switch {
 			case f.Proto == engine.ProtoICMP:
-				add(3, "host "+a+" and host "+b+" and icmp")
+				add(3, between(a, b)+" and icmp")
 			case f.Proto == engine.ProtoOther:
 				bad = fmt.Errorf("the filter language has no term for IP protocol %d", f.IPProto)
 			case f.APort == 0 && f.BPort == 0:

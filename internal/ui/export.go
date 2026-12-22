@@ -122,7 +122,6 @@ func (v *View) exportCommands() []command {
 	}
 }
 
-// exportView is what an export writes: the shown view, narrowed to the selection if there is one.
 // findingFrames are the picked finding's ARP frames (D191(1)): what an export adds to its packets.
 func (v *View) findingFrames() []uint64 {
 	if f := v.selectedFinding(); f != nil {
@@ -135,6 +134,7 @@ func (v *View) findingFrames() []uint64 {
 // selected, and exported, is its ARP frames alone.
 func (v *View) framesOnly() bool { return v.sel.count() == 0 && len(v.findingFrames()) > 0 }
 
+// exportView is what an export writes: the shown view, narrowed to the selection if there is one.
 func (v *View) exportView() *engine.View {
 	view := v.view()
 	if v.framesOnly() {

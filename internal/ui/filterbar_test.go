@@ -2,6 +2,7 @@ package ui
 
 import (
 	"image"
+	"net/netip"
 	"slices"
 	"testing"
 	"time"
@@ -370,5 +371,35 @@ func TestRenderFilterPending(t *testing.T) {
 			h.frame()
 			checkGraphRender(t, "filter_pending", p, h.screenshot())
 		})
+	}
+}
+
+// A conversation or an ICMP flow of an address with itself (a loopback capture) is filtered to, and
+// excluded, exactly (#97): "host a and host a" is every packet of a.
+func TestFilterToAnAddressWithItself(t *testing.T) {
+	h := newHarness(t, DarkPalette, udpCapture(t, [2]string{"127.0.0.1", "127.0.0.1"}, [2]string{"127.0.0.1", "127.0.0.53"}, [2]string{"127.0.0.53", "127.0.0.1"}), image.Pt(1280, 640), 0)
+	for _, c := range h.v.capture.Conversations() {
+		if c.A == c.B {
+			h.v.selectOnly(selConversations, uint32(c.ID))
+		}
+	}
+	for _, c := range []struct {
+		command string
+		want    int64
+	}{{"Filter to selection", 1}, {"Exclude from filter", 2}} {
+		h.v.clearFilter()
+		h.run(c.command)
+		h.waitFilter()
+		if n, ok := h.v.matched(); !ok || n != c.want {
+			t.Errorf("%s: %q matches %d packets (%v), want %d", c.command, h.v.filter, n, ok, c.want)
+		}
+	}
+
+	var sel selection
+	sel.kind = selFlows
+	sel.ids.set(0)
+	eps := []engine.Endpoint{{Addr: netip.MustParseAddr("127.0.0.1")}}
+	if expr, err := selectionFilter(&sel, eps, nil, []engine.Flow{{Proto: engine.ProtoICMP}}); err != nil || expr != "src host 127.0.0.1 and dst host 127.0.0.1 and icmp" {
+		t.Errorf("an ICMP flow with itself: %q, %v", expr, err)
 	}
 }

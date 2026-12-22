@@ -152,6 +152,8 @@ func (t *Timeline) histogram(gtx layout.Context, th *Theme) layout.Dimensions {
 		}
 		// The panes drawn before the Timeline this frame read the old window or playhead.
 		gtx.Execute(op.InvalidateCmd{})
+		win = t.s.window() // an earlier event of this frame may have moved it
+		width = win.End - win.Start
 		f := min(max(pe.Position.X/float32(size.X), 0), 1)
 		switch pe.Kind {
 		case pointer.Scroll:
@@ -166,7 +168,9 @@ func (t *Timeline) histogram(gtx layout.Context, th *Theme) layout.Dimensions {
 				t.zoomAbout(f, math.Pow(windowZoom, float64(-pe.Scroll.Y)/120))
 			}
 		default:
-			t.s.seek(win.Start + time.Duration(float64(f)*float64(width)))
+			if pe.Buttons.Contain(pointer.ButtonPrimary) {
+				t.s.seek(win.Start + time.Duration(float64(f)*float64(width)))
+			}
 		}
 	}
 	win = t.s.window()
@@ -252,6 +256,9 @@ func (t *Timeline) overviewStrip(gtx layout.Context, th *Theme) {
 		at := toT(pe.Position.X)
 		switch pe.Kind {
 		case pointer.Press:
+			if !pe.Buttons.Contain(pointer.ButtonPrimary) {
+				continue
+			}
 			if pe.Time-t.lastPress < doubleClickIn && t.lastPress != 0 {
 				t.s.wholeCapture()
 				t.grab, t.lastPress = 0, 0

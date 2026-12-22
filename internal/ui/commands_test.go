@@ -3,11 +3,14 @@ package ui
 import (
 	"image"
 	"image/draw"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"gioui.org/io/key"
+	"gioui.org/io/pointer"
 
 	"github.com/GamehunterKaan/PulseMap/internal/engine"
 )
@@ -251,4 +254,103 @@ func atOrigin(img *image.RGBA) *image.RGBA {
 	out := image.NewRGBA(image.Rectangle{Max: img.Bounds().Size()})
 	draw.Draw(out, out.Bounds(), img, img.Bounds().Min, draw.Src)
 	return out
+}
+
+// The command pressed or chosen is the one that runs, or none, though the list changes before the
+// button comes up or Enter arrives (#97): an open or indexing finishing takes its command away.
+func TestCommandListRunsWhatWasPressed(t *testing.T) {
+	open := func() (*harness, func(title string) int) {
+		h := newHarness(t, DarkPalette, "../../testdata/small.pcap", image.Pt(1280, 800), 0.5)
+		h.v.opening = "x.pcap" // "Cancel opening" is offered, above "Filter…"
+		h.press("P", key.ModShortcut|key.ModShift)
+		h.frame()
+		return h, func(title string) int {
+			for row, i := range h.v.palette.rows {
+				if h.v.commands[i].title == title {
+					return row
+				}
+			}
+			t.Fatalf("%s isn't listed", title)
+			return 0
+		}
+	}
+	h, row := open()
+	y := float32(48 + 44 + row("Filter…")*30 + 15)
+	h.pointer(pointer.Press, 640, y)
+	h.v.opening = "" // the open finished: the rows below move up
+	h.frame()
+	h.pointer(pointer.Release, 640, y)
+	h.frame()
+	if h.v.filterBar.sheet {
+		t.Fatal(`"Filter…" pressed, "Filter cheat sheet" ran`)
+	}
+
+	h, row = open()
+	h.v.palette.sel = row("Filter…")
+	h.frame()
+	h.v.opening = ""
+	h.press(key.NameReturn, 0)
+	h.frame()
+	if h.v.filterBar.sheet || !h.v.filterBar.hasCaret || h.v.palette.open {
+		t.Fatalf(`Enter on "Filter…": cheat sheet %v, caret %v`, h.v.filterBar.sheet, h.v.filterBar.hasCaret)
+	}
+
+	h, row = open()
+	h.v.palette.sel = row("Cancel opening")
+	h.frame()
+	h.v.opening = ""
+	h.press(key.NameReturn, 0)
+	h.frame()
+	if !h.v.palette.open || h.v.filterBar.hasCaret || h.v.filterBar.sheet {
+		t.Fatal("Enter on a command that has gone ran another")
+	}
+}
+
+// The next open says "Opening x…", not why the one before it failed (#97).
+func TestOpeningAfterAFailedOpen(t *testing.T) {
+	h := newHarness(t, DarkPalette, "../../testdata/small.pcap", image.Pt(1280, 640), 0)
+	h.v.Open("nope.pcap")
+	if s, _ := h.v.status(); !strings.HasPrefix(s, "Couldn't open nope.pcap") {
+		t.Fatal(s)
+	}
+	h.v.openAsync("../../testdata/small.pcapng")
+	if s, _ := h.v.status(); s != "Opening small.pcapng…" {
+		t.Error(s)
+	}
+	eventually(t, "never opened", func() bool { h.frame(); return h.v.name == "small.pcapng" })
+}
+
+// "Filter cheat sheet" needs a capture, as the field it opens under does (#97): before one it isn't
+// offered, rather than opening once a capture does.
+func TestCheatSheetNeedsACapture(t *testing.T) {
+	h := newHarness(t, DarkPalette, "", image.Pt(1280, 640), 0)
+	for i := range h.v.commands {
+		if c := &h.v.commands[i]; c.title == "Filter cheat sheet" && c.available() {
+			t.Fatal("offered with no capture open")
+		}
+	}
+}
+
+// An open capture's path doesn't depend on the working folder, which a file dialog changes while it
+// is open (#97): one given relative on the command line still exports.
+func TestRelativePathOutlivesTheWorkingFolder(t *testing.T) {
+	b, err := os.ReadFile("../../testdata/small.pcap")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(t.TempDir())
+	if err := os.WriteFile("here.pcap", b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	h := newHarness(t, DarkPalette, "", image.Pt(1000, 640), 0)
+	h.v.openAsync("here.pcap")
+	eventually(t, "never opened", func() bool { h.frame(); return h.v.capture != nil && h.v.capture.Progress().Done })
+	t.Chdir(t.TempDir())
+	dst := filepath.Join(t.TempDir(), "out.pcap")
+	h.v.hooks.pickSave = func(uintptr, string) (string, error) { return dst, nil }
+	h.run("Export shown packets…")
+	h.waitExport()
+	if n := h.v.capture.Stats().IP; packetsIn(t, dst) != n {
+		t.Fatalf("exported %d of %d packets: %q", packetsIn(t, dst), n, h.v.notice.text)
+	}
 }

@@ -205,6 +205,61 @@ func TestTimelineWindowStaysWherePut(t *testing.T) {
 	}
 }
 
+// Two wheel events in one frame both count, and a click after one seeks in the window it made (#97).
+func TestTimelineEventsInOneFrame(t *testing.T) {
+	h := newHarness(t, DarkPalette, "../../testdata/small.pcap", image.Pt(1000, 640), 0.5)
+	span := h.v.capture.Span()
+	all := span.End - span.Start
+	_, act := timelineAreas(t, h)
+	at := f32.Pt(float32(act.Min.X+act.Dx()/4), float32(act.Min.Y+act.Dy()/2))
+	wheel := pointer.Event{Kind: pointer.Scroll, Source: pointer.Mouse, Position: at, Scroll: f32.Pt(0, 120), Modifiers: key.ModShift}
+	h.v.setWindow(engine.Window{Start: span.Start + all/4, End: span.Start + all/2})
+	h.frame()
+	w := h.v.window()
+	h.r.Queue(wheel, wheel)
+	h.frame()
+	if moved, want := h.v.window().Start-w.Start, 2*((w.End-w.Start)/10); moved != want {
+		t.Fatalf("two notches in one frame moved the window %v, want %v", moved, want)
+	}
+	wheel.Modifiers = 0
+	wheel.Scroll.Y = -480
+	h.r.Queue(wheel, pointer.Event{Kind: pointer.Press, Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Position: at})
+	h.frame()
+	w = h.v.window()
+	if want := w.Start + (w.End-w.Start)/4; h.v.playhead-want > all/1000 || want-h.v.playhead > all/1000 {
+		t.Fatalf("a click after a zoom in one frame: playhead %v, want %v in %v", h.v.playhead, want, w)
+	}
+}
+
+// Only the primary button seeks and moves the window (#97), as in every other pane.
+func TestTimelinePrimaryButtonOnly(t *testing.T) {
+	h := newHarness(t, DarkPalette, "../../testdata/small.pcap", image.Pt(1000, 640), 0.5)
+	span := h.v.capture.Span()
+	all := span.End - span.Start
+	h.v.setWindow(engine.Window{Start: span.Start + all*4/10, End: span.Start + all*6/10})
+	h.frame()
+	ov, act := timelineAreas(t, h)
+	w, playhead := h.v.window(), h.v.playhead
+	for _, b := range []pointer.Buttons{pointer.ButtonSecondary, pointer.ButtonTertiary} {
+		for _, r := range []image.Rectangle{ov, act} {
+			y := float32(r.Min.Y + r.Dy()/2)
+			for i, x := range []float32{0.1, 0.2, 0.3} {
+				k := pointer.Move
+				if i == 0 {
+					k = pointer.Press
+				}
+				h.r.Queue(pointer.Event{Kind: k, Source: pointer.Mouse, Buttons: b, Position: f32.Pt(float32(r.Min.X)+x*float32(r.Dx()), y)})
+				h.frame()
+			}
+			h.r.Queue(pointer.Event{Kind: pointer.Release, Source: pointer.Mouse, Position: f32.Pt(float32(r.Min.X), y)})
+			h.frame()
+			if h.v.window() != w || h.v.playhead != playhead {
+				t.Fatalf("button %v on %v: window %v, playhead %v; want %v, %v", b, r, h.v.window(), h.v.playhead, w, playhead)
+			}
+		}
+	}
+}
+
 // Playing leaves a window the user moved off the playhead where it is, and follows again once the
 // playhead has come into it, even if it crosses the whole window between two frames, or on a seek
 // (the product owner's answer to #80, D310).

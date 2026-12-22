@@ -2046,6 +2046,12 @@ Saves run on their own goroutine, as the layout's do; closing waits for them. An
 pick up another's changes until it starts again. `layout.json` stays whole: the last copy to change
 it wins. *The price:* a rule edited in both copies is kept twice, once as each left it.
 
+**D312. A packet from an address to itself counts once for its endpoint (track D, 2026-12-22).**
+An endpoint's totals in Details and the Matrix counted such a packet (a loopback capture's) twice, as
+sent and as received; the Graph, the conversation, the capture and an export count it once (#97).
+*Decision:* once everywhere: an endpoint's packets are those it sent or received. *The price:* its
+sent and its received packets, were they shown apart, would add up to more than its total.
+
 **D300. A menu too tall for the window scrolls (track C, 2026-12-22).** #77: Findings' Kinds menu can
 have 48 lines of 26 dp and lost its end below a window's edge. *Decision:* a menu shows as many whole
 entries as the window has room for; the wheel (three entries a notch) and ↑ ↓ scroll it, and a bar at

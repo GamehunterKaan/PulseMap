@@ -110,7 +110,7 @@ func (p *player) indexing() bool {
 type View struct {
 	th      *Theme
 	shared         // the capture, playback, filter, window, selection and window totals (shared.go)
-	message string // the last error, shown in the bar until the next capture opens
+	message string // the last error, shown in the bar until another open starts
 	notice  notice // a passing message in the bar, such as an export's result
 
 	export   exportJob   // export.go
@@ -215,6 +215,11 @@ func (v *View) Open(path string) error {
 
 // openAsync opens path on another goroutine, so a slow disk never stalls a frame (D62).
 func (v *View) openAsync(path string) {
+	// An open file dialog changes the working folder, and an export opens the capture's path again.
+	if abs, err := filepath.Abs(path); err == nil {
+		path = abs
+	}
+	v.message = ""
 	v.opening = filepath.Base(path)
 	v.openGen++
 	gen := v.openGen
@@ -421,11 +426,12 @@ func (v *View) Frame(gtx layout.Context) layout.Dimensions {
 		}
 	}
 	v.wasTyping = v.typing(gtx)
+	menuKey := v.menuKey.Swap(false) // pressed over the command list or a menu, it does nothing
 	if !v.palette.open && !v.menu.open {
 		// Window-wide shortcuts; while the command list is open its search box takes the keys,
 		// and while the filter field has the caret it takes all but Ctrl chords, F6 and F10 (S6).
 		v.shortcuts(gtx, v.wasTyping)
-		if v.menuKey.Swap(false) {
+		if menuKey {
 			v.openFocusedMenu(v.wasTyping)
 		}
 	}
@@ -553,7 +559,6 @@ func (v *View) Close() {
 	v.prefs.flush(v.dock)
 }
 
-// stopDetect stops detection on the current capture; its findings stay served.
 // setFindingsConfig makes c the findings settings; 1 s after the last change they are saved and
 // detection reruns (S3), not on every keystroke.
 func (v *View) setFindingsConfig(c detect.Config) {
@@ -591,6 +596,7 @@ func (v *View) servedRules() []detect.WatchRule {
 	return cfg.Watch
 }
 
+// stopDetect stops detection on the current capture; its findings stay served.
 func (v *View) stopDetect() {
 	if v.detect != nil {
 		v.detect.Stop()

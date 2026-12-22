@@ -569,9 +569,11 @@ func countWindow(in deriveIn) *windowTotals {
 		c := &conv[f.Conv]
 		c[0].Packets, c[0].Bytes = c[0].Packets+fromA.Packets, c[0].Bytes+fromA.Bytes
 		c[1].Packets, c[1].Bytes = c[1].Packets+fromB.Packets, c[1].Bytes+fromB.Bytes
-		for _, e := range [2]engine.EndpointID{f.A, f.B} {
-			ep[e].Packets += fa.Packets
-			ep[e].Bytes += fa.Bytes
+		ep[f.A].Packets += fa.Packets
+		ep[f.A].Bytes += fa.Bytes
+		if f.B != f.A { // an address with itself: each packet once (D312)
+			ep[f.B].Packets += fa.Packets
+			ep[f.B].Bytes += fa.Bytes
 		}
 	}
 	for id, b := range conv {

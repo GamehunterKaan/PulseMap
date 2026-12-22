@@ -80,3 +80,26 @@ func TestBarCountsTheOpenCapture(t *testing.T) {
 		}
 	}
 }
+
+// The Menu key does nothing while the command list or a menu is open, and nothing later when it
+// closes (#97).
+func TestMenuKeyWhileTheListIsOpen(t *testing.T) {
+	h := newHarness(t, DarkPalette, "../../testdata/small.pcap", image.Pt(1280, 640), 0)
+	h.v.dock = newDock()
+	h.v.dock.Show(PaneFlows)
+	h.v.focus = PaneFlows
+	h.frame()
+	h.press("P", key.ModShortcut|key.ModShift)
+	h.v.menuKey.Store(true)
+	h.frame()
+	h.press(key.NameEscape, 0)
+	h.frame()
+	if h.v.palette.open || h.v.menu.open {
+		t.Fatalf("after Escape: list %v, menu %v", h.v.palette.open, h.v.menu.open)
+	}
+	h.v.menuKey.Store(true)
+	h.frame()
+	if !h.v.menu.open {
+		t.Fatal("the Menu key opens no menu")
+	}
+}

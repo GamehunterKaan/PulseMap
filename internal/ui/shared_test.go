@@ -324,3 +324,18 @@ func TestSharedCancelsStaleCount(t *testing.T) {
 		t.Fatal("a cancelled count replaced the shown one")
 	}
 }
+
+// A packet an address sends to itself is one packet of that endpoint, as it is of the conversation
+// and the capture (D312).
+func TestEndpointWithItselfCountedOnce(t *testing.T) {
+	h := newHarness(t, DarkPalette, udpCapture(t, [2]string{"127.0.0.1", "127.0.0.1"}, [2]string{"127.0.0.1", "127.0.0.53"}, [2]string{"127.0.0.1", "127.0.0.1"}), image.Pt(800, 500), 0)
+	for _, e := range h.v.totals().endpoints {
+		addr, want := h.v.capture.Endpoints()[e.Endpoint].Addr.String(), int64(3)
+		if addr == "127.0.0.53" {
+			want = 1
+		}
+		if e.Packets != want {
+			t.Errorf("%s: %d packets, want %d", addr, e.Packets, want)
+		}
+	}
+}
