@@ -62,10 +62,11 @@ func main() {
 	}
 	detachConsole := attachConsole()
 	o, err := parseArgs(os.Args[1:])
+	if err == flag.ErrHelp {
+		return // the usage is printed
+	}
 	if err != nil {
-		if err != flag.ErrHelp {
-			fmt.Fprintln(os.Stderr, "pulsemap:", err)
-		}
+		fmt.Fprintln(os.Stderr, "pulsemap:", err)
 		os.Exit(2)
 	}
 	if o.version {

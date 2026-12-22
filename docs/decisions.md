@@ -2123,3 +2123,8 @@ on an advisory the app's code can reach. It isn't part of the gate, where a new 
 an unrelated push red. *Checked:* no advisory left, both architectures build with `CGO_ENABLED=0`,
 the exe names the same DLLs as before. *The price:* a red weekly run is seen only by whoever looks
 at it or gets GitHub's mail; the exe is 80 KB larger.
+
+**D335. `pulsemap --help` exits 0 (the main session, 2026-12-22; provisional).** From #99. *Decision:*
+`-h` and `--help` print the usage on stderr, as before, and exit 0 instead of 2; a mistake still
+exits 2. *Why:* asking for help isn't a mistake, it matches `--version` (D253), and it is the usual
+convention. The product owner may still overrule it.

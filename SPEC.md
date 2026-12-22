@@ -850,6 +850,7 @@ dir       = "src" | "dst"
 - `pulsemap --version`: print `pulsemap <version>` on stdout and exit 0, without opening the window
   (D253). Started from a terminal, the windowed exe attaches stdout to that console as it does
   stderr; a redirected stdout is kept.
+- `pulsemap --help` or `-h`: print the usage on stderr and exit 0, without opening the window (D335).
 - Later: `pulsemap stats <capture> --json` (headless statistics) and `-` for a pcap stream on stdin.
 
 ## 9. Settings and files

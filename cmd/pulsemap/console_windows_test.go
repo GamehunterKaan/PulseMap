@@ -82,6 +82,25 @@ func TestVersion(t *testing.T) {
 	}
 }
 
+// -h and --help print the usage on stderr, where mistakes print it too, and exit 0; a mistake
+// exits 2 (D335).
+func TestHelp(t *testing.T) {
+	exe := buildWindowed(t)
+	const usage = "usage: pulsemap "
+	if out := fromConsole(t, exe, "--help"); !strings.Contains(out, "exit 0\n") || !strings.Contains(out, usage) {
+		t.Errorf("--help from a console, saw:\n%s", out)
+	}
+	for arg, want := range map[string]int{"-h": 0, "--help": 0, "--nope": 2} {
+		var stderr bytes.Buffer
+		cmd := exec.Command(exe, arg)
+		cmd.Stderr = &stderr
+		cmd.Run()
+		if got := cmd.ProcessState.ExitCode(); got != want || !strings.Contains(stderr.String(), usage) {
+			t.Errorf("%s: exit %d, want %d; stderr %q", arg, got, want, stderr.String())
+		}
+	}
+}
+
 // consoleHelper starts exe with arg and no standard handles, waits for it, and prints its exit
 // code and the text of this process's console.
 func consoleHelper(exe, arg string) {
