@@ -68,8 +68,14 @@ func (p graphPane) reset() {
 
 func (p graphPane) stop() { p.v.graph.stop() }
 
-// menuAt is the item at pt for a right-click menu (D141): see Graph.itemAt.
-func (p graphPane) menuAt(pt image.Point) (menuItem, bool) { return p.v.graph.itemAt(layout.FPt(pt)) }
+// menuAt is the item at pt for a right-click menu (D141): see Graph.itemAt. A pane too small for
+// the graph draws none.
+func (p graphPane) menuAt(pt image.Point) (menuItem, bool) {
+	if p.v.graph.small {
+		return menuItem{}, false
+	}
+	return p.v.graph.itemAt(layout.FPt(pt))
+}
 
 // menuFocused: the Graph has no keyboard cursor, so Shift+F10 opens no menu on it.
 func (p graphPane) menuFocused() (menuItem, image.Point, bool) {

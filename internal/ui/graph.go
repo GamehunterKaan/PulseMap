@@ -1344,10 +1344,18 @@ func (c *graphCut) traffic(n int32) nodeTraffic {
 		return t
 	}
 	d, in := c.data, c.inside[n] // counted once, though each of its conversations has both ends inside
+	var self [2]int64            // an endpoint's own with itself, in its total once
+	for _, ci := range d.loops {
+		if c.nodeOf(d.convs[ci].A) == n {
+			self[0], self[1] = self[0]+d.convPacks[ci], self[1]+d.convBytes[ci]
+		}
+	}
 	for _, id := range c.members(n) {
 		t.rest[0], t.rest[1] = t.rest[0]+d.epPackets[id], t.rest[1]+d.epBytes[id]
 	}
-	t.rest[0], t.rest[1], t.within = t.rest[0]-2*in[0], t.rest[1]-2*in[1], in
+	for i := range self {
+		t.rest[i], t.within[i] = t.rest[i]-2*in[i]-self[i], in[i]+self[i]
+	}
 	if c.tip == nil {
 		c.tip = map[int32]nodeTraffic{}
 	}
@@ -1412,7 +1420,7 @@ func (g *Graph) recut() {
 // unfold opens folded node n, whatever its traffic (D142); it reports whether it did.
 func (g *Graph) unfold(n int32) bool {
 	c := g.cut
-	if c == nil || n < 0 || int(n) >= len(c.nodes) || c.tree[n] < 0 || c.size[n] < 2 {
+	if c == nil || n < 0 || int(n) >= len(c.nodes) || !g.canUnfold(n) {
 		return false
 	}
 	g.opened = append(g.opened, c.nodes[n].prefix)
@@ -1449,9 +1457,11 @@ func (g *Graph) eachSelected(f func(int32) bool) bool {
 	return did
 }
 
-// canUnfold reports whether node n is folded and can be opened.
+// canUnfold reports whether node n is folded and can be opened: an IPv4 address and its
+// IPv4-mapped IPv6 form share a node with no parts.
 func (g *Graph) canUnfold(n int32) bool {
-	return g.cut.tree[n] >= 0 && g.cut.size[n] > 1
+	t := g.cut.tree[n]
+	return t >= 0 && len(g.cut.data.order.tree[t].kids) > 0
 }
 
 // canFold reports whether node n is part of a subnet the user opened.
@@ -2491,7 +2501,7 @@ func (g *Graph) itemAt(p f32.Point) (menuItem, bool) {
 		}
 		it := menuItem{kind: selEndpoints, text: pfx.String()}
 		for _, ep := range g.eps {
-			if pfx.Contains(ep.Addr) {
+			if pfx.Contains(ep.Addr.Unmap()) {
 				it.ids = append(it.ids, uint32(ep.ID))
 			}
 		}

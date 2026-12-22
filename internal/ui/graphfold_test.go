@@ -9,6 +9,7 @@ import (
 	"net/netip"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -762,5 +763,73 @@ func (c *eager) draw() {
 		c.edges[e].bytes += d.convBytes[i]
 		c.edges[e].convs++
 		c.convEdge[i] = e
+	}
+}
+
+// A pane too small for the graph offers no menu on what it doesn't draw (#98).
+func TestGraphTooSmallHasNoMenu(t *testing.T) {
+	h := newHarness(t, DarkPalette, "../../testdata/net-small.pcapng", image.Pt(1000, 640), 0.5)
+	g, p := &h.v.graph, graphPane{h.v}
+	at := g.scr[0].Round()
+	if _, ok := p.menuAt(at); !ok {
+		t.Fatal("no menu on the busiest node")
+	}
+	h.size = image.Pt(1000, 200)
+	h.frame()
+	if !g.small {
+		t.Fatal("the pane isn't too small")
+	}
+	if it, ok := p.menuAt(at); ok {
+		t.Fatalf("a menu on %q, which isn't drawn", it.text)
+	}
+}
+
+// What an endpoint sends itself is traffic within the node it is folded in, not with the rest of
+// the capture (#98).
+func TestGraphTooltipSelfTraffic(t *testing.T) {
+	defer func(n int) { drawnMost = n }(drawnMost)
+	drawnMost = 2
+	path := filepath.Join(t.TempDir(), "self.pcap")
+	lo := func(i byte) netip.Addr { return netip.AddrFrom4([4]byte{127, 0, 0, i}) }
+	writeUDP(t, path, 103, func(i int) (src, dst netip.Addr, at time.Duration) {
+		at = time.Duration(i) * time.Millisecond
+		switch {
+		case i < 90:
+			return lo(1), lo(1), at
+		case i < 100:
+			return lo(1), lo(2), at
+		}
+		return lo(2), netip.MustParseAddr("192.0.2.1"), at
+	})
+	h := newHarness(t, DarkPalette, path, image.Pt(1000, 640), 0.5)
+	g := &h.v.graph
+	g.hovering, g.hover = true, g.scr[0]
+	tip := g.hovered(h.gtx(), h.v.th)
+	if len(tip) != 3 || !strings.HasPrefix(tip[1], "3 packets") || !strings.HasPrefix(tip[2], "100 packets") {
+		t.Fatalf("tooltip %q, want 3 packets with the rest and 100 within", tip)
+	}
+}
+
+// An IPv4 address and its IPv4-mapped IPv6 form are two endpoints with one place in the folding
+// (#98): their node offers no Unfold, there being nothing to open it into, and a click on their
+// subnet's name takes both.
+func TestGraphMappedTwin(t *testing.T) {
+	g := &Graph{graphData: &graphData{eps: []engine.Endpoint{
+		{ID: 0, Addr: netip.MustParseAddr("10.0.0.1")}, {ID: 1, Addr: netip.MustParseAddr("::ffff:10.0.0.1")},
+		{ID: 2, Addr: netip.MustParseAddr("10.0.0.2")}}}}
+	g.order = foldTree(g.eps, []int64{5, 5, 1})
+	twin := int32(slices.IndexFunc(g.order.tree, func(n foldTreeNode) bool { return n.prefix.IsSingleIP() && len(n.members) == 2 }))
+	if twin < 0 {
+		t.Fatal("no node of the two")
+	}
+	n := g.order.tree[twin].foldNode
+	g.cut = &graphCut{data: g.graphData, nodes: []foldNode{n}, size: []int32{2}, tree: []int32{twin}, prefix: []string{"10.0.0.0/24"}}
+	if g.canUnfold(0) || g.unfold(0) {
+		t.Errorf("%v offers Unfold", n.prefix)
+	}
+	g.s, g.snap = &shared{}, &layoutSnap{}
+	g.subLabels = append(g.subLabels, subnetLabel{r: image.Rect(0, 0, 50, 10)})
+	if it, _ := g.itemAt(f32.Pt(5, 5)); !slices.Equal(it.ids, []uint32{0, 1, 2}) {
+		t.Errorf("the subnet's name takes endpoints %v, want all three", it.ids)
 	}
 }

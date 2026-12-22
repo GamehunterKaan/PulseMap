@@ -695,7 +695,7 @@ dir       = "src" | "dst"
     zoom about the pointer; "Fit to view" fits again, and so does a filter set or cleared (#41).
   - Hovering an endpoint rings it and shows its address with packets and bytes over the capture;
     hovering a folded node shows its packets and bytes with the rest of the capture and within
-    it; hovering an edge shows "A ↔ B" with its totals and, when it sums more than one, the
+    it, what an endpoint sends itself included; hovering an edge shows "A ↔ B" with its totals and, when it sums more than one, the
     number of conversations.
   - Labels (addresses, or a folded node's name) go right of the busiest nodes, else left, only where a label and
     2 dp around it touch no node, finding ring, edge, other label, the legend or the note (D78,
