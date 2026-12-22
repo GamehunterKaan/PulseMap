@@ -48,8 +48,17 @@ func packetsIn(t *testing.T, path string) int64 {
 	return c.Stats().IP
 }
 
-// shownPackets is what the shared count says is shown, of the selection if there is one.
+// shownPackets is what the shared count says is shown, of the selection if there is one. It waits
+// for the count of what is indexed now, which may run off the frame.
 func shownPackets(h *harness) (n int64) {
+	h.t.Helper()
+	counted := func() bool {
+		tot := h.v.totals()
+		return tot != nil && tot.done && tot.filter == h.v.filter && tot.changes == h.v.view().Changes()
+	}
+	if !counted() {
+		eventually(h.t, "what is shown was never counted", func() bool { h.frame(); return counted() })
+	}
 	tot := h.v.totals()
 	for _, fa := range tot.flows {
 		f := h.v.capture.Flows()[fa.Flow]
