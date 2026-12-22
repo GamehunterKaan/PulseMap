@@ -324,7 +324,7 @@ func (m *contextMenu) Layout(gtx layout.Context, th *Theme) {
 
 	r := m.place(size, image.Pt(w, m.shown*rowH+2*pad))
 	fillRect(gtx.Ops, r, th.Surface)
-	frame(gtx.Ops, r, gtx.Dp(1), th.Divider)
+	frame(gtx.Ops, r, gtx.Dp(1), th.Border)
 	area = clip.Rect(r).Push(gtx.Ops)
 	event.Op(gtx.Ops, &m.panel) // its own presses don't reach the scrim
 	event.Op(gtx.Ops, &m.keys)  // the keys' target while it is open

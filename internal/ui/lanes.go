@@ -318,7 +318,7 @@ func (p *Lanes) caption(gtx layout.Context, th *Theme, d *lanesData, k int) {
 			fillRect(gtx.Ops, r, th.Divider)
 			tc = th.Text
 		}
-		frame(gtx.Ops, r, max(gtx.Dp(1), 1), th.Divider)
+		frame(gtx.Ops, r, max(gtx.Dp(1), 1), th.Border)
 		fitText(gtx, th, image.Pt(r.Min.X+gtx.Dp(8), r.Min.Y+(r.Dy()-sz.Y)/2), sc.chip, sz.X, tc)
 		p.chips[i] = r
 		x = r.Max.X + gtx.Dp(6)

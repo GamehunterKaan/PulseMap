@@ -804,8 +804,13 @@ dir       = "src" | "dst"
   "Theme: dark" and "Theme: light", saved in `settings.json`.
 - Colour-blind-safe palette; colour never carries meaning alone.
 - Accessible in v1 means (D43): the palette above, a second cue besides colour, full keyboard
-  control and readable contrast. No screen readers and no Windows contrast themes in v1.
-  Text in the warm accent (labels of selected and connected items, warnings) is drawn opaque in a
+  control and readable contrast. No screen readers in v1.
+- A Windows contrast theme is followed live while the setting is "Follow Windows" (D340, #101):
+  its window, text, disabled-text and link colours, and its highlight as the warm accent; outlines
+  and rules take the text's colour. A colour that doesn't read on its window colour is moved
+  towards its text colour until text is 4.5:1 and lines and marks 3:1. Protocol colours stay, the
+  dark or the light set, whichever stands out more. "Theme: dark" and "Theme: light" keep their own.
+- Text in the warm accent (labels of selected and connected items, warnings) is drawn opaque in a
   darker warm text colour where the accent itself is too light: at least 4.5:1 on the
   background, the surface and the selection's tints, in both themes (#48). The selection's tints
   are set per theme, light's stronger than dark's, since Gio blends in linear light (D232).

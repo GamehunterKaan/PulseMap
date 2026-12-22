@@ -47,6 +47,9 @@ const (
 	wmContextMenu  = 0x007B
 	wmKeyDown      = 0x0100
 	wmSysKeyDown   = 0x0104
+	wmSysColor     = 0x0015     // WM_SYSCOLORCHANGE
+	wmSetting      = 0x001A     // WM_SETTINGCHANGE
+	wmTheme        = 0x031A     // WM_THEMECHANGED
 	keyboardLParam = 0xFFFFFFFF // MAKELPARAM(−1, −1)
 )
 
@@ -74,6 +77,10 @@ func menuKeyWndProc(hwnd, msg, wParam, lParam uintptr) uintptr {
 	}
 	if (msg == wmKeyDown || msg == wmSysKeyDown) && v != nil {
 		v.keyDown.Store(true) // Gio routes keys to their handlers; the notice only needs to know one came
+		v.redraw()
+	}
+	if (msg == wmSysColor || msg == wmSetting || msg == wmTheme) && v != nil {
+		v.readSystem() // a contrast theme set, changed or cleared (D340)
 		v.redraw()
 	}
 	r, _, _ := procCallWindowProc.Call(prev, hwnd, msg, wParam, lParam)

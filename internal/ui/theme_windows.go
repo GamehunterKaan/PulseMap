@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"image/color"
 	"syscall"
 	"unsafe"
 
@@ -18,6 +19,8 @@ var (
 	createEventW            = kernel32.NewProc("CreateEventW")
 	dwmapi                  = windows.NewLazySystemDLL("dwmapi.dll")
 	dwmSetWindowAttribute   = dwmapi.NewProc("DwmSetWindowAttribute")
+	systemParametersInfoW   = user32.NewProc("SystemParametersInfoW")
+	getSysColor             = user32.NewProc("GetSysColor")
 )
 
 const (
@@ -85,6 +88,25 @@ func watchRegKey(key string, changed func()) bool {
 func systemDark() bool {
 	v, ok := readRegDWORD(personalizeKey, "AppsUseLightTheme")
 	return ok && v == 0
+}
+
+// systemContrast is the colours of the Windows contrast theme in use, or nil without one (D340).
+func systemContrast() *sysColors {
+	hc := struct { // HIGHCONTRASTW
+		size, flags uint32
+		scheme      *uint16
+	}{}
+	hc.size = uint32(unsafe.Sizeof(hc))
+	const spiGetHighContrast, hcfHighContrastOn = 0x42, 0x1
+	if r, _, _ := systemParametersInfoW.Call(spiGetHighContrast, uintptr(hc.size), uintptr(unsafe.Pointer(&hc)), 0); r == 0 || hc.flags&hcfHighContrastOn == 0 {
+		return nil
+	}
+	c := func(index uintptr) color.NRGBA {
+		v, _, _ := getSysColor.Call(index) // 0x00bbggrr
+		return color.NRGBA{R: uint8(v), G: uint8(v >> 8), B: uint8(v >> 16), A: 0xff}
+	}
+	// COLOR_WINDOW, COLOR_WINDOWTEXT, COLOR_HIGHLIGHT, COLOR_GRAYTEXT, COLOR_HOTLIGHT
+	return &sysColors{Window: c(5), WindowText: c(8), Highlight: c(13), GrayText: c(17), HotLight: c(26)}
 }
 
 // watchSystemTheme calls changed when the Windows app theme may have changed.

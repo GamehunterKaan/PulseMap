@@ -585,7 +585,7 @@ func (s *Settings) intro(gtx layout.Context, th *Theme) {
 // heading is a family's title, under a divider.
 func (s *Settings) heading(gtx layout.Context, th *Theme, title string) {
 	w, pad := gtx.Constraints.Max.X, gtx.Dp(12)
-	fillRect(gtx.Ops, image.Rect(pad, gtx.Dp(8), w-pad, gtx.Dp(9)), th.Divider)
+	fillRect(gtx.Ops, image.Rect(pad, gtx.Dp(8), w-pad, gtx.Dp(9)), th.Border)
 	s.text(gtx, th, title, pad, gtx.Dp(14), w-2*pad, 13, th.Text, true)
 }
 
@@ -665,7 +665,7 @@ func (s *Settings) valueRow(gtx layout.Context, th *Theme, vs *valueSetting, two
 	vs.fieldAt = field.Add(s.origin)
 	v, note := vs.value()
 	fillRect(gtx.Ops, field, th.Surface)
-	border, bw := th.Divider, max(gtx.Dp(1), 1)
+	border, bw := th.Border, max(gtx.Dp(1), 1)
 	switch {
 	case note != "":
 		border, bw = th.Playhead, gtx.Dp(2)

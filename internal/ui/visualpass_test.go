@@ -6,6 +6,7 @@ import (
 	"image/png"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -25,8 +26,16 @@ func TestVisualPass(t *testing.T) {
 		captures = append(captures, c)
 	}
 	out := os.Getenv("PULSEMAP_CHECK_PNG")
+	pals := slices.Clone(palettes[:])
+	if out != "" { // and in Windows' contrast themes (D340)
+		for name, s := range contrastThemes {
+			p := contrastPalette(s)
+			p.Name = "observatory-contrast-" + name
+			pals = append(pals, p)
+		}
+	}
 	for _, capture := range captures {
-		for _, pal := range palettes {
+		for _, pal := range pals {
 			h := detectedIn(t, capture, pal, image.Pt(1280, 800))
 			name := strings.TrimSuffix(filepath.Base(capture), filepath.Ext(capture))
 			shot := func(step string) {

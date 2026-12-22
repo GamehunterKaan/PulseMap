@@ -272,9 +272,9 @@ contains your capture's path and what PulseMap logged about it, so look it over 
   shape (TCP circle, UDP square, ICMP diamond, other triangle), and the legend names them.
 - Everything works from the keyboard. Ctrl+Shift+P lists every command with its shortcut; F6
   moves between panes, Ctrl+Tab between tabs, and the arrows go to the focused pane.
-- Dark and light themes, with readable contrast, follow the Windows setting.
-- Not in v1: screen readers get nothing from PulseMap's window, and Windows contrast themes are
-  not followed.
+- Dark and light themes, with readable contrast, follow the Windows setting, and so do Windows
+  contrast themes.
+- Not in v1: screen readers get nothing from PulseMap's window.
 
 ## Not in v1
 

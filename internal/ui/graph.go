@@ -3064,7 +3064,7 @@ func box(gtx layout.Context, th *Theme, at image.Point, rows []string, mark func
 		logText(s, s, image.Rect(x, y, x+ws[i], y+rowH), r)
 	}
 	fillRect(gtx.Ops, r, withAlpha(th.Surface, 235))
-	frame(gtx.Ops, r, max(gtx.Dp(1), 1), th.Divider)
+	frame(gtx.Ops, r, max(gtx.Dp(1), 1), th.Border)
 	off := op.Offset(at).Push(gtx.Ops)
 	text.Add(gtx.Ops)
 	if mark != nil {

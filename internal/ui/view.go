@@ -164,7 +164,8 @@ type View struct {
 	// The Windows app theme, read by a registry watcher (D73): 0 unknown (not following, as
 	// in tests), 1 light, 2 dark.
 	system   atomic.Int32
-	titleBar int // the title bar's state as last set, same coding
+	contrast atomic.Pointer[sysColors] // the contrast theme's colours, nil without one (D340)
+	titleBar int                       // the title bar's state as last set, same coding
 
 	// Detection on the open capture (D190(1)); nil with none. Tests set noDetect, so findings come
 	// only from the stand-ins they set.
@@ -344,43 +345,46 @@ func (v *View) Title() string {
 
 // followSystem starts following the Windows app theme: the window calls it once.
 func (v *View) followSystem() {
-	read := func() {
-		if systemDark() {
-			v.system.Store(2)
-		} else {
-			v.system.Store(1)
-		}
-	}
-	read()
-	watchSystemTheme(func() { read(); v.redraw() })
+	v.readSystem()
+	watchSystemTheme(func() { v.readSystem(); v.redraw() })
 }
 
-// applyTheme picks the palette the setting asks for (D73) and keeps the title bar in step.
+// readSystem reads Windows' app theme and contrast theme.
+func (v *View) readSystem() {
+	v.contrast.Store(systemContrast())
+	if systemDark() {
+		v.system.Store(2)
+	} else {
+		v.system.Store(1)
+	}
+}
+
+// applyTheme picks the palette the setting asks for (D73, D340) and keeps the title bar in step.
 func (v *View) applyTheme() {
-	want := v.th.dark()
+	p := v.th.Palette
 	switch v.prefs.settings.Theme {
 	case "dark":
-		want = true
+		p = DarkPalette
 	case "light":
-		want = false
+		p = LightPalette
 	default:
-		if s := v.system.Load(); s != 0 {
-			want = s == 2
+		if c := v.contrast.Load(); c != nil {
+			p = contrastPalette(*c)
+		} else if s := v.system.Load(); s == 2 {
+			p = DarkPalette
+		} else if s == 1 {
+			p = LightPalette
 		}
 	}
-	if want != v.th.dark() {
-		p := LightPalette
-		if want {
-			p = DarkPalette
-		}
+	if p != v.th.Palette {
 		v.th = v.th.with(p)
 	}
 	bar := 1
-	if want {
+	if p.dark() {
 		bar = 2
 	}
 	if bar != v.titleBar && v.owner != 0 {
-		setTitleBarDark(v.owner, want)
+		setTitleBarDark(v.owner, p.dark())
 		v.titleBar = bar
 	}
 }

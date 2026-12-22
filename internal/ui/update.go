@@ -119,7 +119,7 @@ func (v *View) updateFrame(gtx layout.Context, y int) int {
 	st := op.Offset(image.Pt(0, y)).Push(gtx.Ops)
 	defer st.Pop()
 	fillRect(gtx.Ops, image.Rect(0, 0, w, h), th.Surface)
-	fillRect(gtx.Ops, image.Rect(0, h-max(gtx.Dp(1), 1), w, h), th.Divider)
+	fillRect(gtx.Ops, image.Rect(0, h-max(gtx.Dp(1), 1), w, h), th.Border)
 	pad, by := gtx.Dp(12), (h-gtx.Dp(24))/2
 	x := w - pad
 	for i := len(btns) - 1; i >= 0; i-- {

@@ -249,7 +249,7 @@ func (f *filterBar) Layout(gtx layout.Context, th *Theme, v *View) layout.Dimens
 		}
 	}
 	pending := f.pending(v)
-	border := th.Divider
+	border := th.Border
 	switch {
 	case f.err != nil:
 		border = th.Playhead
@@ -454,7 +454,7 @@ func (f *filterBar) drawSheet(gtx layout.Context, th *Theme) {
 	h := pad + rowH*(len(cheatSheet)+2) + gtx.Dp(6) + pad
 	r := image.Rectangle{Max: image.Pt(w, h)}
 	fillRect(gtx.Ops, r, th.Surface)
-	frame(gtx.Ops, r, gtx.Dp(1), th.Divider)
+	frame(gtx.Ops, r, gtx.Dp(1), th.Border)
 	at := func(c op.CallOp, x, y int) {
 		o := op.Offset(image.Pt(x, y)).Push(gtx.Ops)
 		c.Add(gtx.Ops)

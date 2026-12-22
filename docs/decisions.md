@@ -2128,3 +2128,15 @@ at it or gets GitHub's mail; the exe is 80 KB larger.
 `-h` and `--help` print the usage on stderr, as before, and exit 0 instead of 2; a mistake still
 exits 2. *Why:* asking for help isn't a mistake, it matches `--version` (D253), and it is the usual
 convention. The product owner may still overrule it.
+
+**D340. Windows contrast themes are followed (the product owner, 2026-12-22).** From #101; ends
+that part of D43. *Decision:* while the theme setting is "Follow Windows", PulseMap takes its
+background, text, border and selection colours from the contrast theme in use, live; protocol
+colours stay, in the dark or light set that reads better; "Theme: dark" and "Theme: light" still
+override it. *Rejected:* a high-contrast palette of our own, which ignores the colours the person
+chose; leaving it out. *How (the main session):* `SystemParametersInfoW` says whether one is on,
+`GetSysColor` gives its colours, and the window's own messages (WM_SYSCOLORCHANGE, WM_SETTINGCHANGE,
+WM_THEMECHANGED) say when to read them again. A colour too close to the window's is moved towards
+the text's, since anyone can edit a contrast theme. A new palette colour, Border, is the divider's
+in our two themes, so they look as before. *The price:* selected rows keep the theme's text colour
+over a tint of its highlight instead of the highlight's own text and fill.

@@ -5,7 +5,6 @@ import (
 	"image"
 	"image/color"
 	"io"
-	"math"
 	"slices"
 	"strings"
 	"testing"
@@ -435,22 +434,6 @@ func TestRenderMenus(t *testing.T) {
 			checkGraphRender(t, "menu_field", pal, h.screenshot())
 		})
 	}
-}
-
-// contrast is WCAG 2's contrast ratio between two opaque colours.
-func contrast(a, b color.NRGBA) float64 {
-	lum := func(c color.NRGBA) float64 {
-		ch := func(v uint8) float64 {
-			x := float64(v) / 255
-			if x <= 0.03928 {
-				return x / 12.92
-			}
-			return math.Pow((x+0.055)/1.055, 2.4)
-		}
-		return 0.2126*ch(c.R) + 0.7152*ch(c.G) + 0.0722*ch(c.B)
-	}
-	la, lb := lum(a)+0.05, lum(b)+0.05
-	return max(la, lb) / min(la, lb)
 }
 
 // Selected text in a text field stands out (#19's hand check): the selection is 3:1 against the

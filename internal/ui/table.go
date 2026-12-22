@@ -171,7 +171,7 @@ func (t *table) layout(gtx layout.Context, th *Theme, tv tableView) {
 	// Header.
 	t.text.prepare(th, gtx.Sp(12))
 	fillRect(gtx.Ops, image.Rect(0, 0, size.X, hh), th.Surface)
-	fillRect(gtx.Ops, image.Rect(0, hh-gtx.Dp(1), size.X, hh), th.Divider)
+	fillRect(gtx.Ops, image.Rect(0, hh-gtx.Dp(1), size.X, hh), th.Border)
 	x := -t.left
 	named := t.named[:0] // the columns whose header is drawn: only they draw cells (#48)
 	for i, c := range t.cols {

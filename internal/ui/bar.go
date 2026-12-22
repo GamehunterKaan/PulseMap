@@ -57,7 +57,7 @@ func (b *bar) Layout(gtx layout.Context, th *Theme, v *View) int {
 	h := gtx.Dp(barDp)
 	w := gtx.Constraints.Max.X
 	fillRect(gtx.Ops, image.Rect(0, 0, w, h), th.Surface)
-	fillRect(gtx.Ops, image.Rect(0, h-gtx.Dp(1), w, h), th.Divider)
+	fillRect(gtx.Ops, image.Rect(0, h-gtx.Dp(1), w, h), th.Border)
 	bg := gtx
 	bg.Constraints = layout.Exact(image.Pt(w, h-gtx.Dp(1)))
 	cl := clip.Rect(image.Rectangle{Max: bg.Constraints.Max}).Push(gtx.Ops)

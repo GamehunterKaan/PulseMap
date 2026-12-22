@@ -581,12 +581,12 @@ func (p *Findings) toolbar(gtx layout.Context, th *Theme) {
 	copy(p.controlAt[:], at)
 	p.toolH = h
 	fillRect(gtx.Ops, image.Rect(0, 0, size.X, h), th.Surface)
-	fillRect(gtx.Ops, image.Rect(0, h-1, size.X, h), th.Divider)
+	fillRect(gtx.Ops, image.Rect(0, h-1, size.X, h), th.Border)
 
 	field := image.Rect(pad, pad, size.X-pad, pad+dp(26))
 	p.searchAt = field
 	fillRect(gtx.Ops, field, th.Background)
-	border := th.Divider
+	border := th.Border
 	if p.typing(gtx) {
 		border = th.NodeStroke
 	}

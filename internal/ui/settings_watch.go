@@ -269,7 +269,7 @@ func (s *Settings) field(gtx layout.Context, th *Theme, ed *widget.Editor, hint 
 		return image.Rectangle{}
 	}
 	fillRect(gtx.Ops, box, th.Surface)
-	border, bw := th.Divider, max(gtx.Dp(1), 1)
+	border, bw := th.Border, max(gtx.Dp(1), 1)
 	switch {
 	case err != nil:
 		border, bw = th.Playhead, gtx.Dp(2)

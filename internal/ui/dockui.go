@@ -120,7 +120,7 @@ func (u *dockUI) node(gtx layout.Context, th *Theme, d *Dock, n *dockNode, r ima
 	changed = u.node(gtx, th, d, b, rb, pane) || changed
 
 	// The splitter; the split node itself is its pointer tag.
-	fillRect(gtx.Ops, rs, th.Divider)
+	fillRect(gtx.Ops, rs, th.Border)
 	area := clip.Rect(rs).Push(gtx.Ops)
 	event.Op(gtx.Ops, n)
 	if n.Axis == SplitColumns {

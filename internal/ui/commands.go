@@ -335,7 +335,7 @@ func (p *palette) Layout(gtx layout.Context, th *Theme, v *View) {
 	h := gtx.Dp(44) + max(shown, 1)*rowH + gtx.Dp(8)
 	panel := image.Rectangle{Min: image.Pt((size.X-w)/2, gtx.Dp(48)), Max: image.Pt((size.X+w)/2, gtx.Dp(48)+h)}
 	fillRect(gtx.Ops, panel, th.Surface)
-	frame(gtx.Ops, panel, gtx.Dp(1), th.Divider)
+	frame(gtx.Ops, panel, gtx.Dp(1), th.Border)
 	// The panel takes its own presses, so they don't reach the scrim.
 	area = clip.Rect(panel).Push(gtx.Ops)
 	event.Op(gtx.Ops, &p.rows)
