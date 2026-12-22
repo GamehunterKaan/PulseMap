@@ -113,6 +113,9 @@ func (c *Capture) Export(ctx context.Context, dst string, v *View, w Window, opt
 		want[f>>6] |= 1 << (f & 63)
 		last = max(last, f)
 	}
+	if c.x.closed.Load() { // perhaps while packets were marked: some may be missing (#94)
+		return ExportResult{}, errExportClosed
+	}
 	if last == 0 {
 		return ExportResult{}, errors.New("export: no packets to export")
 	}
@@ -162,7 +165,7 @@ func (c *Capture) settle(ctx context.Context, v *View) error {
 	for {
 		switch {
 		case c.x.closed.Load():
-			return errors.New("export: the capture is closed")
+			return errExportClosed
 		case v.released():
 			return errors.New("export: the view was released")
 		case v.Progress().Done:
@@ -180,7 +183,10 @@ func (c *Capture) settle(ctx context.Context, v *View) error {
 // for writing (D147(4)).
 var ErrCaptureInUse = errors.New("export: another program has the capture open for writing; close it and try again")
 
-var errIndexDamaged = errors.New("export: the index is damaged; reopen the capture")
+var (
+	errIndexDamaged = errors.New("export: the index is damaged; reopen the capture")
+	errExportClosed = errors.New("export: the capture is closed")
+)
 
 // frames marks the frame numbers of v's packets in w, one bit each, and returns the highest (0:
 // none). A frame number of 0 or above most is a damaged index. It scans with scanChunks, so
@@ -191,11 +197,7 @@ func (v *View) frames(ctx context.Context, w Window, most uint64) (want []uint64
 	fs, _ := v.mask()
 	nf := len(x.flows)
 	x.mu.RUnlock()
-	var read int
-	x.scanChunks(w, fs, nf, func(r record) bool {
-		if read++; read%blockLen == 0 && ctx.Err() != nil {
-			return false
-		}
+	x.scanChunks(ctx, w, fs, nf, func(r record) bool {
 		frame := r.frameNo()
 		if frame == 0 || frame > most {
 			err = errIndexDamaged

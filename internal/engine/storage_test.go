@@ -3,6 +3,7 @@ package engine
 import (
 	"bytes"
 	"context"
+	"errors"
 	"math/rand/v2"
 	"slices"
 	"sort"
@@ -436,6 +437,47 @@ func TestLanesAreExact(t *testing.T) {
 	cancel()
 	if got := c.Lanes(ctx, span, 10, convs); got != nil {
 		t.Fatal("a cancelled lanes query answered")
+	}
+}
+
+// readHook calls hook at each read of the index's records.
+type readHook struct {
+	backing
+	hook func()
+}
+
+func (h readHook) ReadAt(p []byte, off int64) (int, error) {
+	h.hook()
+	return h.backing.ReadAt(p, off)
+}
+
+// TestCancelledScansReadNothing: a scan notices ctx whether or not its filter matches anything: a
+// cancelled one reads no block (#66).
+func TestCancelledScansReadNothing(t *testing.T) {
+	c := openBytes(t, nPcap(3*chunkLen, 0)) // UDP
+	f, err := ParseFilter("tcp")
+	if err != nil {
+		t.Fatal(err)
+	}
+	none := c.Filter(f)
+	waitDone(t, none)
+	c.x.cache = blockCache{} // the pass filled it
+	reads := 0
+	c.x.file = readHook{c.x.file, func() { reads++ }}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	win := Window{0, c.Span().End - 1}
+	for name, v := range map[string]*View{"all": c.View, "none": none} {
+		if v.FlowActivityCtx(ctx, win) != nil || v.ConversationActivityCtx(ctx, win) != nil || v.Lanes(ctx, win, 4, []ConversationID{0}) != nil {
+			t.Errorf("%s: a cancelled scan answered", name)
+		}
+		if _, _, err := v.frames(ctx, win, 1<<20); !errors.Is(err, context.Canceled) {
+			t.Errorf("%s: a cancelled export's marking: %v", name, err)
+		}
+		if reads != 0 {
+			t.Errorf("%s: the cancelled scans read %d blocks", name, reads)
+		}
+		reads = 0
 	}
 }
 

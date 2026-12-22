@@ -664,30 +664,30 @@ func (x *index) perFlow(ctx context.Context, w Window, fs flowSet, nf int, fn fu
 		return true
 	}
 	x.mu.RUnlock()
-	read, cancelled := 0, false
-	x.scanChunks(w, fs, nf, func(r record) bool {
-		if read++; read%blockLen == 0 && ctx.Err() != nil {
-			cancelled = true
-			return false
-		}
+	return x.scanChunks(ctx, w, fs, nf, func(r record) bool {
 		fn(r.flow, Bucket{1, int64(r.size)})
 		return true
 	})
-	return !cancelled
 }
 
 // scanChunks is scan for long scans: it takes mu (read) for one sealed chunk at a time, so
 // indexing can publish and other queries run between chunks, and reads the chunks sealed
 // meanwhile and the tail under one last hold. Sealed chunks never change and the tail moves into
 // a chunk under the write lock, so every record indexed by the end is read once. Records of
-// flows from nf on, which appeared during the scan, are left out. fn runs under mu. Not under mu.
-func (x *index) scanChunks(w Window, fs flowSet, nf int, fn func(record) bool) {
+// flows from nf on, which appeared during the scan, are left out. It looks at ctx before each
+// block, whether or not fs matches anything (#66), and returns false if that ended the scan. fn
+// runs under mu. Not under mu.
+func (x *index) scanChunks(ctx context.Context, w Window, fs flowSet, nf int, fn func(record) bool) bool {
+	cancelled := false
 	want := func(r record) bool {
 		return r.off >= int64(w.Start) && r.off < int64(w.End) && int(r.flow&flowMask) < nf && fs.has(r.flow)
 	}
 	chunk := func(ci int) bool {
 		lo, hi := x.chunks[ci].overlap(w)
 		for bi := lo; bi < hi; bi++ {
+			if cancelled = ctx.Err() != nil; cancelled {
+				return false
+			}
 			for _, r := range x.readBlock(ci, bi) {
 				if want(r) && !fn(r) {
 					return false
@@ -704,21 +704,22 @@ func (x *index) scanChunks(w Window, fs flowSet, nf int, fn func(record) bool) {
 		more := ci < len(x.chunks) && chunk(ci) // fewer chunks: released
 		x.mu.RUnlock()
 		if !more {
-			return
+			return !cancelled
 		}
 	}
 	x.mu.RLock()
 	defer x.mu.RUnlock()
 	for ci := sealed; ci < len(x.chunks); ci++ {
 		if !chunk(ci) {
-			return
+			return !cancelled
 		}
 	}
 	for _, r := range x.tail {
 		if want(r) && !fn(r) {
-			return
+			break
 		}
 	}
+	return true
 }
 
 // packet expands a record with the flow table. Under mu.
@@ -946,13 +947,7 @@ func (x *index) lanes(ctx context.Context, w Window, n int, convs []Conversation
 		}
 	}
 	x.mu.RUnlock()
-	var read int
-	cancelled := false
-	x.scanChunks(w, fs, len(lane), func(r record) bool {
-		if read++; read%blockLen == 0 && ctx.Err() != nil {
-			cancelled = true
-			return false
-		}
+	x.scanChunks(ctx, w, fs, len(lane), func(r record) bool {
 		l := lane[r.flow&flowMask]
 		if l == 0 {
 			return true
@@ -966,7 +961,7 @@ func (x *index) lanes(ctx context.Context, w Window, n int, convs []Conversation
 		b.Bytes += int64(r.size)
 		return true
 	})
-	if cancelled || ctx.Err() != nil {
+	if ctx.Err() != nil {
 		return nil
 	}
 	return out

@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -176,6 +177,32 @@ func TestExportRefuses(t *testing.T) {
 }
 
 // Progress reports bytes read up to the capture's size, and a cancel mid-copy leaves no file.
+// TestExportClosedWhileMarking: a capture closed while an export marks its packets ends it with an
+// error, never a file with some of them (#94).
+func TestExportClosedWhileMarking(t *testing.T) {
+	dir := t.TempDir()
+	c := openFile(t, dir, "a.pcap", nPcap(3*chunkLen, 0))
+	c.x.mu.Lock()
+	var once sync.Once
+	c.x.file = readHook{c.x.file, func() {
+		once.Do(func() { // in the first chunk, whose scan ends before Close gets the index's lock
+			go c.Close()
+			for !c.x.closed.Load() {
+				time.Sleep(time.Millisecond)
+			}
+		})
+	}}
+	c.x.mu.Unlock()
+	dst := filepath.Join(dir, "out.pcap")
+	res, err := c.Export(context.Background(), dst, c.View, c.Span(), ExportOptions{})
+	if err == nil {
+		t.Errorf("exported %d of %d packets without an error", res.Packets, 3*chunkLen)
+	}
+	if _, err := os.Stat(dst); err == nil {
+		t.Error("a file was left")
+	}
+}
+
 func TestExportProgressAndCancel(t *testing.T) {
 	dir := t.TempDir()
 	b := flowCapture(t)
