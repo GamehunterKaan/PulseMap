@@ -113,3 +113,42 @@ func TestSpanAtTheLimit(t *testing.T) {
 		t.Errorf("window %d to %d", w.Start, w.End)
 	}
 }
+
+// kindsOf opens ps, runs detection with cfg and returns the findings by kind.
+func kindsOf(t *testing.T, ps []rawPacket, cfg Config) (map[string][]engine.Finding, *engine.Capture) {
+	t.Helper()
+	c := openPackets(t, ps)
+	out := map[string][]engine.Finding{}
+	for _, f := range detectWith(t, c, cfg) {
+		out[f.Kind.String()] = append(out[f.Kind.String()], f)
+	}
+	return out, c
+}
+
+const baseTime = int64(1767268800e9) // 2026-01-01T12:00:00Z
+
+// A SYN flood is one whatever its SYNs carry, and connections refused at a SYN with data failed
+// (#68).
+func TestSYNsWithData(t *testing.T) {
+	for _, payload := range []int{0, 120} {
+		var ps []rawPacket
+		for i := range 2000 { // 500 a second
+			ps = append(ps, rawPacket{baseTime + int64(i)*2e6, ipv4(host("10.1", i), "10.0.0.1", &layers.TCP{SrcPort: layers.TCPPort(2000 + i), DstPort: 80, SYN: true, Seq: 1, Window: 512}, payload)})
+		}
+		got, _ := kindsOf(t, ps, Config{})
+		if fs := got["conn.syn-flood"]; len(fs) != 1 || fs[0].Grade != engine.GradeHigh {
+			t.Errorf("%d bytes a SYN: conn.syn-flood %+v, want one, high", payload, fs)
+		}
+
+		ps = nil
+		for i := range int64(30) {
+			at, port := baseTime+i*3e9, layers.TCPPort(2000+i)
+			ps = append(ps, rawPacket{at, ipv4("10.1.0.1", "10.0.0.1", &layers.TCP{SrcPort: port, DstPort: 80, SYN: true, Seq: 1, Window: 512}, payload)},
+				rawPacket{at + 1e6, ipv4("10.0.0.1", "10.1.0.1", &layers.TCP{SrcPort: 80, DstPort: port, RST: true, ACK: true, Ack: 2}, 0)})
+		}
+		got, _ = kindsOf(t, ps, Config{})
+		if len(got["conn.failed"]) != 1 || len(got["conn.resets"]) != 0 {
+			t.Errorf("%d bytes a refused SYN: %d conn.failed, %d conn.resets; want 1 and 0", payload, len(got["conn.failed"]), len(got["conn.resets"]))
+		}
+	}
+}

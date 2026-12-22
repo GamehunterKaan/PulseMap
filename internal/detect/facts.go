@@ -21,9 +21,10 @@ func (in *input) sides(f engine.FlowID) (o, r uint16) {
 }
 
 // handshake classifies a TCP flow by its handshake: attempt, the opener sent a SYN; completed,
-// the opener went on after the SYN, whether or not the SYN-ACK was seen (it may have taken another
-// path); failed, the opener sent nothing more and no SYN-ACK came back; halfOpen, a SYN-ACK came
-// back and the opener sent nothing more (a SYN scan's own RST after the SYN-ACK is not one).
+// the opener went on after the SYN (a pure ACK, or data or FIN not on the SYN itself), whether or
+// not the SYN-ACK was seen (it may have taken another path); failed, the opener sent nothing more
+// and no SYN-ACK came back; halfOpen, a SYN-ACK came back and the opener sent nothing more (a SYN
+// scan's own RST after the SYN-ACK is not one).
 func (in *input) handshake(f engine.FlowID) (attempt, failed, completed, halfOpen bool) {
 	if in.flows[f].Proto != engine.ProtoTCP {
 		return
@@ -33,12 +34,20 @@ func (in *input) handshake(f engine.FlowID) (attempt, failed, completed, halfOpe
 		return
 	}
 	switch {
-	case o&(engine.SeenACKOnly|engine.SeenData|engine.SeenFIN) != 0:
+	case o&engine.SeenACKOnly != 0, o&(engine.SeenData|engine.SeenFIN) != 0 && in.pastSYN(f):
 		return true, false, true, false
 	case r&engine.SeenSYNACK == 0:
 		return true, true, false, false
 	}
 	return true, false, false, o&engine.SeenRST == 0
+}
+
+// pastSYN reports whether f's opener sent packets besides its SYNs and RSTs: a SYN can carry data
+// or FIN itself (#68). Past 255 the engine stops counting them, and they can't be told apart.
+func (in *input) pastSYN(f engine.FlowID) bool {
+	op := in.opener(f)
+	d := &in.facts[f].Dir[op]
+	return d.SYNs < 255 && d.RSTs < 255 && in.totals[f][op].Packets > int64(d.SYNs)+int64(d.RSTs)
 }
 
 // established reports whether f is a TCP connection that got going: its handshake completed, or

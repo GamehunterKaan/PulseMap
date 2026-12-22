@@ -397,3 +397,37 @@ func TestPerFlowKindsStayBounded(t *testing.T) {
 		}
 	}
 }
+
+// A SYN carrying data (hping3 -d, TCP Fast Open) or FIN doesn't complete its connection: only a
+// packet after the SYNs does (#68, D180(3)).
+func TestSYNWithDataIsNotCompleted(t *testing.T) {
+	const synData = engine.SeenSYN | engine.SeenData
+	for _, c := range []struct {
+		name                        string
+		o, back                     uint16
+		packets                     int64 // the opener's
+		syns, rsts                  uint8
+		failed, completed, halfOpen bool
+	}{
+		{"SYN with data, no answer", synData, 0, 1, 1, 0, true, false, false},
+		{"SYN with data sent three times", synData, 0, 3, 3, 0, true, false, false},
+		{"SYN+FIN, answered by RST", engine.SeenSYN | engine.SeenFIN | engine.SeenSYNFIN, rst, 1, 1, 0, true, false, false},
+		{"SYN with data, SYN-ACK back, then left", synData, synack, 1, 1, 0, false, false, true},
+		{"SYN with data, SYN-ACK back, the scanner's RST", synData | rst, synack, 2, 1, 1, false, false, false},
+		{"Fast Open: SYN with data, then an ACK", synData | ack, synack | data, 2, 1, 0, false, true, false},
+		{"SYN, then data", synData, synack | data, 2, 1, 0, false, true, false},
+		{"SYN, data, then RST", synData | rst, synack | data, 3, 1, 1, false, true, false},
+		{"2,000 SYNs with data from one port, the count stopped at 255", synData, 0, 2000, 255, 0, true, false, false},
+		{"a port pair reused 300 times", synData | ack, synack | data, 3000, 255, 0, false, true, false},
+	} {
+		b := newBuilder()
+		f := b.flow(engine.ProtoTCP, "10.1.0.1", 2000, "10.0.0.1", 80, 0, c.packets, 1)
+		b.seen(f, c.o, c.back)
+		b.in.facts[f].Dir[0].SYNs, b.in.facts[f].Dir[0].RSTs = c.syns, c.rsts
+		attempt, failed, completed, halfOpen := b.done().handshake(f)
+		if !attempt || failed != c.failed || completed != c.completed || halfOpen != c.halfOpen {
+			t.Errorf("%s: attempt %v failed %v completed %v half-open %v, want failed %v completed %v half-open %v",
+				c.name, attempt, failed, completed, halfOpen, c.failed, c.completed, c.halfOpen)
+		}
+	}
+}
