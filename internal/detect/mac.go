@@ -130,7 +130,7 @@ func (r *run) macEntry(t *engine.MACTable, row int, nd map[engine.EndpointID][]e
 				bits |= 1 << i
 			}
 		}
-		r.add(finding{kind: "mac.two-macs", grade: gradeBy(float64(longest), float64(need)), subject: sel, members: members,
+		r.add(finding{kind: "mac.two-macs", grade: gradeBy(float64(longest), float64(need)), subject: sel, members: members, ordered: true,
 			spans: both, weight: int64(longest), frames: pickFrames(lists...), macEntries: entries,
 			nums: []num{{nCount, int64(len(lists))}, {nWindow, int64(longest)}, {nBindings, bits}}})
 	}
@@ -168,7 +168,7 @@ func (r *run) macEntry(t *engine.MACTable, row int, nd map[engine.EndpointID][]e
 	if e.MoreMACs > 0 {
 		nums = append(nums, num{nMoreMACs, int64(e.MoreMACs)})
 	}
-	r.add(finding{kind: "mac.change", grade: g, subject: sel, members: members, spans: handovers, weight: msgs,
+	r.add(finding{kind: "mac.change", grade: g, subject: sel, members: members, ordered: true, spans: handovers, weight: msgs,
 		frames: pickFrames(lists...), macEntries: entries, nums: nums})
 }
 
@@ -237,7 +237,7 @@ func (r *run) gratuitous(t *engine.MACTable, row int, rows []int, nd map[engine.
 	if isND {
 		members, more = ndMembers(nd, sel)
 	}
-	r.add(finding{kind: kind, grade: g, subject: sel, members: members, more: more, spans: []engine.Window{span(s.First, s.Last)}, weight: grat,
+	r.add(finding{kind: kind, grade: g, subject: sel, members: members, ordered: len(sel.Endpoints) == 1, more: more, spans: []engine.Window{span(s.First, s.Last)}, weight: grat,
 		frames: pickFrames(s.Frames, claims[0].b.Frames), macEntries: sortedIDs(entries), macSenders: []uint32{uint32(row)},
 		nums: []num{{nCount, grat}, {nPeak, int64(s.PeakPerSecond)}, {nHosts, int64(len(claims))}}})
 }
@@ -277,7 +277,7 @@ func (r *run) sweep(t *engine.MACTable, row int, rows []int, nd map[engine.Endpo
 	for _, er := range rows[:min(len(rows), maxRows)] {
 		entries = append(entries, uint32(er))
 	}
-	r.add(finding{kind: kind, grade: gradeBy(float64(s.PeakNewTargets), need), subject: sel, members: members, more: more, spans: []engine.Window{span(s.First, s.Last)},
+	r.add(finding{kind: kind, grade: gradeBy(float64(s.PeakNewTargets), need), subject: sel, members: members, ordered: len(sel.Endpoints) == 1, more: more, spans: []engine.Window{span(s.First, s.Last)},
 		weight: int64(s.Targets), frames: pickFrames(s.Frames), macEntries: sortedIDs(entries), macSenders: []uint32{uint32(row)},
 		nums: []num{{nHosts, int64(s.Targets)}, {nDuration, int64(d)}, {nCount, int64(s.PeakNewTargets)}, {nPeak, int64(s.PeakPerSecond)}}})
 }

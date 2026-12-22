@@ -34,7 +34,7 @@ func (r *run) add(f finding) {
 		r.dropped[f.kind]++
 		return
 	}
-	if !increasing(f.members) {
+	if !f.ordered && !increasing(f.members) {
 		f.members = sortedIDs(f.members)
 	}
 	var more int

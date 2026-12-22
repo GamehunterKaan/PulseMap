@@ -318,6 +318,7 @@ Unit tests on hand-built tables (`internal/detect`); the per-kind tests on pmgen
 | Two hosts scanning each other, one finding: it names the side with 1,000 ports, not the one that began with 20 (`TestTwoWayScanNamesTheHeavierScanner`); `conn.repeated` gives its busiest window's count and length (`TestRepeatedCountsWithinItsWindow`); the fixed threshold's reason by kind (`TestDescribeFallback`) | #95, D292 | **LOCAL**; CI |
 | Counted right: an address sending to itself counts each packet once (`TestSelfAddressedCountsOnce`); an odd source's packets without the answers to it (`TestOddAddressCountsWhatItSent`); UDP from port 0 to port 0 is no fragment (`TestUDPPortZeroIsNoFragment`); a kind switched off counts nothing as omitted (`TestKindOffOmitsNothing`) | #95 | **LOCAL**; CI |
 | `Stop` while the pass says how far it is, 1,000 times: the phase always ends stopped (`TestStopDuringProgress`; without the lock it fails within a few rounds) | #95 | **LOCAL**; CI |
+| One address in 4,096 VLANs, its findings sharing 300,000 flows of neighbour discovery: the list is neither copied, nor checked for each finding, nor marked more than once a kind (`TestOneAddressInManyVLANs`; it took about 5 s at a million flows) | #95, D25 | **LOCAL**; CI |
 
 ### M3 track C: the Findings window
 

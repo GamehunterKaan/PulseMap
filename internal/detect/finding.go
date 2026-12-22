@@ -96,6 +96,7 @@ type finding struct {
 	proto   engine.Proto     // spike.protocol only
 	rule    uint16           // watch only: the rule's index in Config.Watch
 	members []engine.FlowID  // every flow it is made of, sorted, uncut (may be shared: never modified)
+	ordered bool             // members is known to be sorted and distinct: a list thousands may share, not checked for each
 	more    int              // flows it is made of left out of members already
 	spans   []engine.Window
 	nums    []num

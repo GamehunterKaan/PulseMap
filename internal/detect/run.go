@@ -219,6 +219,12 @@ func toSet(fs []finding, omitted map[string]int, key [32]byte, nflows int) engin
 	set := engine.FindingSet{Key: key, Findings: make([]engine.Finding, 0, len(fs)), KindFlows: make([]engine.FlowBits, kinds), Omitted: make([]uint32, kinds)}
 	words := (nflows + 63) / 64
 	budget := maxSetFlows
+	type list struct {
+		kind  engine.FindingKind
+		first *engine.FlowID
+		n     int
+	}
+	marked := map[list]bool{} // a list findings of a kind share is marked once
 	for _, f := range fs {
 		k, ok := engine.KindByName(f.kind)
 		if !ok {
@@ -230,8 +236,11 @@ func toSet(fs []finding, omitted map[string]int, key [32]byte, nflows int) engin
 			if set.KindFlows[k] == nil {
 				set.KindFlows[k] = make(engine.FlowBits, words)
 			}
-			for _, id := range f.members {
-				set.KindFlows[k].Set(id)
+			if l := (list{k, &f.members[0], len(f.members)}); !marked[l] {
+				marked[l] = true
+				for _, id := range f.members {
+					set.KindFlows[k].Set(id)
+				}
 			}
 			n := min(len(f.members), maxIDs, budget)
 			e.Flows, e.More = f.members[:n], uint32(len(f.members)-n+f.more)

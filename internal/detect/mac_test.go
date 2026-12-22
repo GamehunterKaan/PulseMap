@@ -377,3 +377,47 @@ func TestMACFindingsWithoutIP(t *testing.T) {
 		t.Errorf("%d MAC findings, want 4", n)
 	}
 }
+
+// One address in every VLAN, each MAC changed, with 300,000 flows of neighbour discovery: the
+// findings share one flow list, which is gone through once, not once a finding (#95; it took
+// seconds at the table caps).
+func TestOneAddressInManyVLANs(t *testing.T) {
+	const flows, vlans = 300_000, 4096
+	in := &input{endpoints: make([]engine.Endpoint, 2), convs: make([]engine.Conversation, 1), flows: make([]engine.Flow, flows),
+		totals: make([][2]engine.Bucket, flows), times: make([]engine.FlowTime, flows), facts: make([]engine.FlowFacts, flows), macs: &engine.MACTable{}}
+	for i := range in.flows {
+		in.flows[i] = engine.Flow{ID: engine.FlowID(i), Proto: engine.ProtoICMP, A: 0, B: 1}
+		in.facts[i].Dir[0].Seen = engine.SeenNeighborAdvert
+	}
+	for v := range vlans { // each heavier than the last, so none is dropped early
+		in.macs.Entries = append(in.macs.Entries, engine.MACEntry{VLAN: uint16(v), Addr: netip.MustParseAddr("fe80::1"), Endpoint: 0, Bindings: []engine.MACBinding{
+			{MAC: engine.MAC{1}, ND: true, Last: time.Second, Requests: uint32(v + 1)}, {MAC: engine.MAC{2}, ND: true, First: time.Minute, Last: time.Hour}}})
+	}
+	r := &run{in: in, s: resolve(Config{})}
+	r.macs()
+	fs, om := finish(r.out)
+	set := toSet(fs, om, [32]byte{}, flows)
+	if len(set.Findings) != maxPerKind {
+		t.Fatalf("%d findings, want %d", len(set.Findings), maxPerKind)
+	}
+	k, _ := engine.KindByName("mac.change")
+	for i := range flows {
+		if !set.KindFlows[k].Has(engine.FlowID(i)) {
+			t.Fatalf("flow %d missing from the kind's set", i)
+		}
+	}
+	for _, f := range fs {
+		if !f.ordered || &f.members[0] != &fs[0].members[0] {
+			t.Fatal("a finding's flow list was copied, or would be checked again")
+		}
+	}
+	many := make([]finding, 0, 5000) // the same list in many findings: marked once
+	for range cap(many) {
+		many = append(many, fs[0])
+	}
+	t0 := time.Now()
+	toSet(many, nil, [32]byte{}, flows)
+	if d := time.Since(t0); d > time.Second {
+		t.Errorf("%d findings sharing %d flows took %v to mark", len(many), flows, d)
+	}
+}
