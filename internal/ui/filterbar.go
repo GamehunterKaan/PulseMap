@@ -44,9 +44,9 @@ type filterBar struct {
 
 	// The cheat sheet (D213(3), #42): open under the field until Escape, F1, "?" or the caret leaves.
 	sheet     bool
-	sheetSeen bool     // the field has had the caret since the sheet opened
-	helpTag   struct{} // the "?" at the field's right end
-	sheetTag  struct{} // the sheet, so a press on it doesn't reach the panes below
+	sheetSeen bool // the field has had the caret since the sheet opened
+	helpTag   byte // the "?" at the field's right end; not struct{}, which would share sheetTag's address (#85)
+	sheetTag  byte // the sheet, so a press on it doesn't reach the panes below
 }
 
 const (

@@ -54,6 +54,20 @@ func TestFilterCheatSheet(t *testing.T) {
 	state("the command from the command list", true, true)
 }
 
+// A click on the cheat sheet does nothing: it stays open and the field keeps the caret (#85). Its
+// tag and the "?"'s were zero-size fields, and so one tag.
+func TestCheatSheetKeepsItsClicks(t *testing.T) {
+	h := newHarness(t, DarkPalette, "../../testdata/small.pcap", image.Pt(1280, 800), 0.5)
+	f := &h.v.filterBar
+	h.run("Filter cheat sheet")
+	h.frame()
+	h.click(f32.Pt(float32(f.at.X+60), float32(f.at.Y+100)), 0)
+	h.frame()
+	if !f.sheet || !f.hasCaret || h.v.sel.count() != 0 {
+		t.Fatalf("after a click on the sheet: open %v, caret %v, %d selected", f.sheet, f.hasCaret, h.v.sel.count())
+	}
+}
+
 func TestRenderFilterCheatSheet(t *testing.T) {
 	for _, p := range palettes {
 		t.Run(p.Name, func(t *testing.T) {

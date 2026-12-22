@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/GamehunterKaan/PulseMap/internal/engine"
 )
 
 func TestParseAt(t *testing.T) {
@@ -112,5 +114,25 @@ func TestStartFlags(t *testing.T) {
 	h.frame()
 	if st, _ := h.v.status(); strings.Contains(st, "--at") || h.v.filterBar.editor.Text() != "" {
 		t.Fatalf("after another capture: status %q, field %q", st, h.v.filterBar.editor.Text())
+	}
+}
+
+// A --at still waiting for indexing to reach it belongs to the first capture: one opened in its
+// place starts at its own start, with no note (#83).
+func TestStartAtIsForTheFirstCapture(t *testing.T) {
+	h := newHarness(t, DarkPalette, "", image.Pt(1000, 640), 0)
+	if err := h.v.StartAt("1:00:00"); err != nil {
+		t.Fatal(err)
+	}
+	release := engine.HoldIndexingForTest()
+	defer release()
+	if err := h.v.Open("../../testdata/net-small.pcapng"); err != nil {
+		t.Fatal(err)
+	}
+	h.frame()
+	release()
+	h.openWith("../../testdata/small.pcap", func(*View) {})
+	if st, _ := h.v.status(); h.v.playhead != h.v.capture.Span().Start || strings.Contains(st, "--at") {
+		t.Fatalf("the second capture: playhead %v of %v, status %q", h.v.playhead, h.v.capture.Span(), st)
 	}
 }

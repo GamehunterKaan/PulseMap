@@ -269,7 +269,7 @@ func (v *View) receive() {
 			v.capture.Close()
 		}
 		if v.capture != nil {
-			v.atNote = "" // the note was about the first capture
+			v.atNote, v.pendingAt = "", nil // --at was about the first capture (#83)
 		}
 		v.player = player{capture: r.c, name: filepath.Base(r.path), path: r.path, playing: true, speedIdx: v.speedIdx}
 		if !v.noDetect { // before any pane or filter sees the capture, so a finding filter waits
@@ -277,6 +277,7 @@ func (v *View) receive() {
 		}
 		v.menu.open = false // it was for the old capture's items
 		v.resetShared()
+		v.bar.endpoints = 0     // counted again, even at the same number of packets (#84)
 		v.filterBar.setText("") // a new capture opens unfiltered
 		v.message = ""
 		if v.cache != nil || r.note != "" {
