@@ -38,10 +38,6 @@ type exportJob struct {
 	retire  *engine.Capture // a capture replaced while the job was stopping: closed when it ends
 }
 
-// exportExitWait is how long closing the window waits for a cancelled export to stop. Past it
-// the capture is left open for the process's exit, which is safer than closing it under a read.
-var exportExitWait = 2 * time.Second
-
 type exportResult struct {
 	dst     string // "" if the user cancelled the dialog
 	res     engine.ExportResult
@@ -110,10 +106,10 @@ func handoffDir() string {
 	return ""
 }
 
-// exportable reports whether an export can start: a capture fully indexed (an unzoomed window
-// is the span so far), no export running and no dialog or open under way.
+// exportable reports whether an export can start: a capture whose indexing has ended (an unzoomed
+// window is the span so far), no export running and no dialog or open under way.
 func (v *View) exportable() bool {
-	return v.capture != nil && !v.indexing() && !v.export.running && !v.choosing && v.opening == ""
+	return v.capture != nil && v.capture.Progress().Done && !v.export.running && !v.choosing && v.opening == ""
 }
 
 func (v *View) exportCommands() []command {
@@ -170,7 +166,7 @@ func (v *View) startExportWith(handoff, withoutSecrets bool) {
 	switch {
 	case v.capture == nil:
 		return
-	case v.indexing():
+	case !v.capture.Progress().Done:
 		v.notify("Wait for indexing to finish before exporting", roleWarning)
 		return
 	case v.export.running:
@@ -255,7 +251,7 @@ func (v *View) retireCapture() bool {
 	return true
 }
 
-// stopExportAtExit cancels the running export and waits for it, at most exportExitWait. It
+// stopExportAtExit cancels the running export and waits for it, at most exitWait. It
 // reports whether the export has stopped, so the capture may be closed.
 func (v *View) stopExportAtExit() bool {
 	if !v.export.running {
@@ -266,7 +262,7 @@ func (v *View) stopExportAtExit() bool {
 	case <-v.export.ended:
 		v.receiveExport()
 		return true
-	case <-time.After(exportExitWait):
+	case <-time.After(exitWait):
 		return false
 	}
 }
@@ -300,7 +296,7 @@ func (v *View) receiveExport() {
 	}
 	v.endExport()
 	if j.retire != nil {
-		j.retire.Close()
+		v.closeCapture(j.retire)
 		j.retire = nil
 	}
 	if j.capture != v.capture {

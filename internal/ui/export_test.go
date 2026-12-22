@@ -464,7 +464,7 @@ func TestCleanHandoffDir(t *testing.T) {
 
 // Opening another capture or closing the window doesn't wait on the frame for an export that
 // is stopping (#18, 2b): the old capture is closed once the export has stopped, and closing
-// gives up after exportExitWait, leaving the capture to the process's exit.
+// gives up after exitWait, leaving the capture to the process's exit.
 func TestExportStopsOffTheFrame(t *testing.T) {
 	h := newHarness(t, DarkPalette, "../../testdata/small.pcap", image.Pt(1000, 640), 0.5)
 	dst := filepath.Join(t.TempDir(), "out.pcap")
@@ -490,21 +490,21 @@ func TestExportStopsOffTheFrame(t *testing.T) {
 	if err := h.v.Open("../../testdata/small.pcap"); err != nil {
 		t.Fatal(err)
 	}
-	if len(second.Endpoints()) != 0 || len(old.Endpoints()) == 0 {
-		t.Fatal("the second capture was kept, or the first closed under its export")
+	eventually(t, "the second capture was kept", func() bool { return len(second.Endpoints()) == 0 })
+	if len(old.Endpoints()) == 0 {
+		t.Fatal("the first capture closed under its export")
 	}
 	answer <- dst
 	h.waitExport()
-	if len(old.Endpoints()) != 0 {
-		t.Error("the old capture outlived its export")
-	}
+	eventually(t, "the old capture outlived its export", func() bool { return len(old.Endpoints()) == 0 })
 	if _, err := os.Stat(dst); err == nil || h.v.notice.text != "Export cancelled: another capture opened" {
 		t.Errorf("file %v, bar %q", err, h.v.notice.text)
 	}
 
 	// Closing the window with the dialog still up.
-	exportExitWait = 50 * time.Millisecond
-	t.Cleanup(func() { exportExitWait = 2 * time.Second })
+	h.v.capture.Wait()
+	exitWait = 50 * time.Millisecond
+	t.Cleanup(func() { exitWait = 2 * time.Second })
 	answer = blockingSave(h)
 	h.run("Export shown packets…")
 	ended := h.v.export.ended

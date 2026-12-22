@@ -4,6 +4,7 @@ import (
 	"image"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -149,7 +150,8 @@ type View struct {
 	openGen  int    // counts opens; only the latest one's result is used
 	choosing bool   // the file dialog is up
 	picked   chan pickResult
-	owner    uintptr // the window handle, for the file dialog's owner
+	owner    uintptr        // the window handle, for the file dialog's owner
+	closing  sync.WaitGroup // captures closing off the frame (closeCapture)
 
 	// The index cache (D23): nil when there is none, and captures open uncached. cacheNote is
 	// for the bar: a fault (the cache couldn't be used) or that it was cleared.
@@ -255,7 +257,7 @@ func (v *View) receive() {
 	case r := <-v.opened:
 		if r.gen != v.openGen { // replaced or cancelled meanwhile
 			if r.c != nil {
-				go r.c.Close()
+				v.closeCapture(r.c)
 			}
 			break
 		}
@@ -266,7 +268,7 @@ func (v *View) receive() {
 		}
 		v.stopDetect()
 		if v.capture != nil && !v.retireCapture() { // an export reading it closes it when it stops
-			v.capture.Close()
+			v.closeCapture(v.capture)
 		}
 		if v.capture != nil {
 			v.atNote, v.pendingAt = "", nil // --at was about the first capture (#83)
@@ -305,12 +307,22 @@ func (v *View) receive() {
 	}
 }
 
-// cancelIndexing stops indexing; what was indexed so far stays (D24).
+// cancelIndexing stops indexing; what was indexed so far stays (D24). The indexer may take a
+// while to stop, on a stalled share say, so the frame doesn't wait for it (#82).
 func (v *View) cancelIndexing() {
 	if v.indexing() {
-		v.capture.Cancel()
 		v.cancelled = true
+		c := v.capture
+		go func() {
+			c.Cancel()
+			v.redraw()
+		}()
 	}
+}
+
+// closeCapture closes c off the frame, since Close waits for the indexer to stop (#82).
+func (v *View) closeCapture(c *engine.Capture) {
+	v.closing.Go(func() { c.Close() })
 }
 
 // travel is how far back in capture time the pulses on screen reach: pulseTravel at the
@@ -512,10 +524,16 @@ func hint(gtx layout.Context, th *Theme, s string) {
 	logText(s, s, image.Rectangle{Min: at, Max: at.Add(sz)}, room)
 }
 
-// Close stops the panes and releases the capture.
+// exitWait is how long closing the window waits for a cancelled export and an indexer to stop.
+// Past it the capture is left open for the process's exit, which is safer than closing it under a
+// read.
+var exitWait = 2 * time.Second
+
+// Close stops the panes and releases the capture, waiting at most exitWait.
 func (v *View) Close() {
 	v.stopDetect()
 	v.stopUpdateCheck()
+	deadline := time.Now().Add(exitWait)
 	stopped := v.stopExportAtExit()
 	v.handoffs.cleanAtExit()
 	for _, k := range paneKinds {
@@ -524,7 +542,13 @@ func (v *View) Close() {
 		}
 	}
 	if v.capture != nil && stopped {
-		v.capture.Close()
+		v.closeCapture(v.capture)
+	}
+	closed := make(chan struct{})
+	go func() { v.closing.Wait(); close(closed) }()
+	select {
+	case <-closed:
+	case <-time.After(time.Until(deadline)):
 	}
 	v.prefs.flush(v.dock)
 }

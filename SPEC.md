@@ -96,7 +96,8 @@ M2's E2 (c629425, 9ac3ad3, dc2edbe, 6856706, 315c5b1, 58b9e41).
 Rules:
 - **Concurrency:** every method may be called from any goroutine while indexing runs and returns
   what is indexed so far (D24). The UI never blocks its frame on anything but these calls, and
-  calls `Open` off its frame.
+  calls `Open`, `Cancel` and `Close` off its frame: the last two wait for the indexer to stop,
+  which a stalled network share delays.
 - **Order:** window queries may miss packets that arrive late in an out-of-order capture; they are
   complete after `Done`. A pane keeping pulse slices treats a slice as final if it ended at or
   before `Span().End` when fetched, drops them when `Done` turns true, and starts again on a
@@ -605,7 +606,8 @@ dir       = "src" | "dst"
   was shown when it started: a filter or selection changed meanwhile doesn't change it, and the
   old filter's view is released when it ends. A cancelled or failed export leaves no file, and
   opening another capture cancels it without the window waiting: the old capture closes once
-  the export has stopped. Closing the window waits at most two seconds for it. Hand-off files whose Wireshark has exited are deleted at exit, the rest
+  the export has stopped. Closing the window waits at most two seconds for it and for the indexer
+  to stop. A capture whose indexing was cancelled can be exported once the indexer has stopped. Hand-off files whose Wireshark has exited are deleted at exit, the rest
   at the next start once a minute old, skipping any Wireshark still holds; the clean-up deletes
   only `pulsemap-handoff-` files and `.pulsemap-export-` leftovers, and nothing when the folder is
   a link or junction. Without an absolute `%LOCALAPPDATA%` there is no hand-off.
