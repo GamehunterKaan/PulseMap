@@ -114,7 +114,7 @@ type Graph struct {
 	busy      []int32    // the edges carrying pulses this frame, busiest first once sorted
 	pulses    [4][]f32.Point
 	legend    [4]int64
-	stride    int
+	flying    []pulse // the pulses in the pane this frame, before sampling
 	segs      [3][]f32.Point
 	pieces    [3][]f32.Point // segs cut into pieces of at most edgePiece, as drawn (#23)
 	segActive []f32.Point
@@ -129,7 +129,6 @@ type Graph struct {
 	subMax    []f32.Point
 	subOrder  []int32 // the shaded subnets, the most endpoints first
 	reach     []float32
-	haloR     float32    // this frame's halo radius, px
 	links     [][2]int32 // scratch for a subnet's area: the bands between its discs
 	linkW     []float32
 	inTree    []bool
@@ -154,9 +153,9 @@ type Graph struct {
 	dimInked   edgeGrid               // the dim edges' cells, kept while the nodes don't move
 	labelSz    map[string]image.Point // address labels' sizes, by name
 	labelSzFor labelSzKey
-	edgeLayer  stillLayer // the dim edges
-	ringLayer  stillLayer // the nodes' rings and the rests' discs
-	discLayer  stillLayer // the nodes' discs inside them and the rests' dots
+	edgeLayers [3]stillLayer // the dim edges, by tier
+	ringLayer  stillLayer    // the nodes' rings and the rests' discs
+	discLayer  stillLayer    // the nodes' discs inside them and the rests' dots
 
 	labelOrder []int32 // the nodes in the order their labels are placed
 }
@@ -1484,12 +1483,12 @@ func (g *Graph) events(gtx layout.Context) {
 				g.pressAt, g.pressMods, g.moved = e.Position, e.Modifiers, false
 			}
 		case pointer.Drag:
-			if g.dragging && g.hasView {
-				g.centre = g.centre.Sub(e.Position.Sub(g.last).Mul(1 / g.scale))
-				g.last, g.manual = e.Position, true
-			}
 			if d := e.Position.Sub(g.pressAt); d.X*d.X+d.Y*d.Y > 36*g.dp*g.dp {
 				g.moved = true // 6 dp: a drag, as for a tab (D40)
+			}
+			if g.dragging && g.moved && g.hasView { // less is a click, which moves nothing (#90)
+				g.centre = g.centre.Sub(e.Position.Sub(g.last).Mul(1 / g.scale))
+				g.last, g.manual = e.Position, true
 			}
 		case pointer.Release, pointer.Cancel:
 			if g.dragging && e.Kind == pointer.Release && !g.moved {
@@ -1598,8 +1597,8 @@ func (g *Graph) Layout(gtx layout.Context, th *Theme, v *engine.View, win engine
 		g.pulses[i] = g.pulses[i][:0]
 	}
 	g.legend = [4]int64{}
-	stride := max(g.stride, 1)
-	seen := 0
+	g.flying = g.flying[:0]
+	haloR := g.haloRadius(dp)
 	pw := engine.Window{Start: playhead - travel, End: playhead + 1} // the pulse window
 	if travel > 0 {
 		for p, b := range v.ProtocolActivity(pw) {
@@ -1627,20 +1626,25 @@ func (g *Graph) Layout(gtx layout.Context, th *Theme, v *engine.View, win engine
 					g.busy = append(g.busy, e)
 				}
 				g.edgePk[e] += p.Packets
-				seen++
-				if seen%stride != 0 {
-					continue
-				}
 				f := f0
 				if !p.AtoB {
 					f = 1 - f
 				}
 				pa, pb := g.scr[a], g.scr[b]
-				g.pulses[p.Proto] = append(g.pulses[p.Proto], pa.Add(pb.Sub(pa).Mul(f)))
+				at := pa.Add(pb.Sub(pa).Mul(f))
+				if at.X >= -haloR && at.Y >= -haloR && at.X <= float32(size.X)+haloR && at.Y <= float32(size.Y)+haloR {
+					g.flying = append(g.flying, pulse{at, p.Proto})
+				}
 			}
 		})
 	}
-	g.stride = max(1, seen/maxPulses+1)
+	// At most maxPulses of those in the pane, evenly sampled (D44).
+	step := (len(g.flying) + maxPulses - 1) / maxPulses
+	for i, p := range g.flying {
+		if (i+1)%step == 0 {
+			g.pulses[p.proto] = append(g.pulses[p.proto], p.at)
+		}
+	}
 
 	g.shadeSubnets(gtx, th)
 
@@ -1668,35 +1672,28 @@ func (g *Graph) Layout(gtx layout.Context, th *Theme, v *engine.View, win engine
 	// Every edge is dim, and dimmer as edges cover more of the pane.
 	tierAlpha := [3]float32{0.45, 0.8, 1.3}
 	tierWidth := [3]float32{0.8, 1.1, 1.6}
-	var ink float32
+	fade := g.edgeFade(tierWidth, dp)
 	for i, segs := range g.segs {
-		for j := 0; j+1 < len(segs); j += 2 {
-			d := segs[j+1].Sub(segs[j])
-			ink += float32(math.Hypot(float64(d.X), float64(d.Y))) * tierWidth[i] * dp
-		}
-	}
-	cover := ink / max(float32(size.X*size.Y), 1)
-	fade := look.edgeDim * max(1/(1+look.fade*cover), look.fadeFloor)
-	g.edgeLayer.draw(gtx.Ops, g.kept, g.shift, func(ops *op.Ops) {
-		for i, segs := range g.segs {
-			col := th.Edge
-			col.A = uint8(min(float32(col.A)*tierAlpha[i]*fade, 255))
+		// The colour is set outside the kept layer: a pan changes how much of the edges is in the
+		// pane, and so their fade, but not their shapes.
+		col := th.Edge
+		col.A = uint8(min(float32(col.A)*tierAlpha[i]*fade, 255))
+		paint.ColorOp{Color: col}.Add(gtx.Ops)
+		g.edgeLayers[i].draw(gtx.Ops, g.kept, g.shift, func(ops *op.Ops) {
 			g.pieces[i] = cutPieces(g.pieces[i][:0], segs, edgePiece)
-			lines(ops, g.pieces[i], tierWidth[i]*dp, col)
-		}
-	})
+			lineShapes(ops, g.pieces[i], tierWidth[i]*dp)
+		})
+	}
 	lines(gtx.Ops, g.segActive, 1.6*dp, th.EdgeActive)
 	g.highlightEdges(gtx, th)
 
-	// Halos shrink with the room between nodes and fade as they cover more of the pane (D84).
-	haloR := min(2.6*pulseRadius*dp, max(1.3*pulseRadius*dp, look.haloRoom*look.minSep*g.scale))
+	// Halos fade as they cover more of the pane (D84).
 	n := 0
 	for _, pts := range g.pulses {
 		n += len(pts)
 	}
 	haloCover := float32(n) * math.Pi * haloR * haloR / max(float32(size.X*size.Y), 1)
 	haloA := uint8(max(45*haloR/(2.6*pulseRadius*dp)/(1+look.haloFade*haloCover), 12))
-	g.haloR = haloR
 	for proto, pts := range g.pulses {
 		shapes(gtx.Ops, pts, shapeCircle, haloR, withAlpha(th.Proto[proto], haloA)) // halo
 		shapes(gtx.Ops, pts, pulseShape[proto], pulseRadius*dp, th.Proto[proto])
@@ -1753,6 +1750,48 @@ func (g *Graph) Layout(gtx layout.Context, th *Theme, v *engine.View, win engine
 		g.drawTip(gtx, th, tip)
 	}
 	return layout.Dimensions{Size: size}
+}
+
+// pulse is one pulse on its edge.
+type pulse struct {
+	at    f32.Point
+	proto engine.Proto
+}
+
+// haloRadius is a pulse halo's radius in pixels: it shrinks with the room between nodes (D84).
+func (g *Graph) haloRadius(dp float32) float32 {
+	return min(2.6*pulseRadius*dp, max(1.3*pulseRadius*dp, look.haloRoom*look.minSep*g.scale))
+}
+
+// edgeFade is the share of its tier's alpha every dim edge keeps: less as the edges, width px·dp
+// wide by tier, cover more of the pane (D82). Only what lies inside the pane counts (#91).
+func (g *Graph) edgeFade(width [3]float32, dp float32) float32 {
+	var ink float32
+	for i, segs := range g.segs {
+		for j := 0; j+1 < len(segs); j += 2 {
+			ink += lengthIn(segs[j], segs[j+1], layout.FPt(g.size)) * width[i] * dp
+		}
+	}
+	cover := ink / max(float32(g.size.X*g.size.Y), 1)
+	return look.edgeDim * max(1/(1+look.fade*cover), look.fadeFloor)
+}
+
+// lengthIn is how much of the segment from a to b lies inside the rectangle from (0, 0) to size.
+func lengthIn(a, b, size f32.Point) float32 {
+	d := b.Sub(a)
+	t0, t1 := float32(0), float32(1)
+	for _, s := range [2][3]float32{{a.X, d.X, size.X}, {a.Y, d.Y, size.Y}} {
+		at, by, most := s[0], s[1], s[2]
+		if by == 0 {
+			if at < 0 || at > most {
+				return 0
+			}
+			continue
+		}
+		in, out := -at/by, (most-at)/by
+		t0, t1 = max(t0, min(in, out)), min(t1, max(in, out))
+	}
+	return max(t1-t0, 0) * float32(math.Hypot(float64(d.X), float64(d.Y)))
 }
 
 // stillLayer is a part of the drawing that depends only on where and how the nodes are drawn,

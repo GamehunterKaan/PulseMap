@@ -42,6 +42,12 @@ func frame(ops *op.Ops, r image.Rectangle, w int, c color.NRGBA) {
 // streaks below them (lessons: Gio). Every quad winds the same way, so crossings stay filled
 // under the non-zero rule.
 func lines(ops *op.Ops, segs []f32.Point, width float32, c color.NRGBA) {
+	paint.ColorOp{Color: c}.Add(ops)
+	lineShapes(ops, segs, width)
+}
+
+// lineShapes is lines in the colour set last.
+func lineShapes(ops *op.Ops, segs []f32.Point, width float32) {
 	if len(segs) < 2 {
 		return
 	}
@@ -61,7 +67,8 @@ func lines(ops *op.Ops, segs []f32.Point, width float32, c color.NRGBA) {
 		p.LineTo(a.Sub(n))
 		p.Close()
 	}
-	paint.FillShape(ops, c, clip.Outline{Path: p.End()}.Op())
+	defer clip.Outline{Path: p.End()}.Op().Push(ops).Pop()
+	paint.PaintOp{}.Add(ops)
 }
 
 // dots fills a circle of radius r[i] at each centre as one path.

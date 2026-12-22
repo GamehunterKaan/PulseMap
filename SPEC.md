@@ -665,13 +665,13 @@ dir       = "src" | "dst"
     joined by bands along a spanning tree, filled once. Its prefix (such as 10.1.7.0/24) is
     written above the area, else below, where it collides with nothing; the largest subnets
     are named first, before addresses, and address labels keep off the names (D78, D84).
-  - Every edge is dim: 0.6 of its tier's alpha, fading further as edges cover more of the pane,
-    down to a fifth. Only the 12 edges with the most packets in the pulse window are drawn
+  - Every edge is dim: 0.6 of its tier's alpha, fading further as edges cover more of the pane (what runs
+    off it doesn't count, #91), down to a fifth. Only the 12 edges with the most packets in the pulse window are drawn
     bright; the pulses show the rest of the activity (D82).
   - Pulses come from the engine's `Pulses` slices (D35), 32 to a pulse's crossing time; the pane
     keeps the slices it has and asks only for new or still-open ones. Each slice's conversation,
     direction and protocol is one pulse, leaving at the slice's middle. At most 2,000 pulses are
-    drawn per frame (D44), evenly sampled beyond that. When the playhead is at the end of a capture
+    drawn per frame (D44): those in the pane, evenly sampled beyond that. When the playhead is at the end of a capture
     indexed to its end, the pulses' clock runs on at the playing speed for one crossing (and half
     a slice), so pulses in flight finish their trip, none is left after it and none leaves; a
     pause elsewhere freezes them (D146). A pulse's halo has at most

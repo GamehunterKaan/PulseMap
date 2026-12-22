@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"bufio"
 	"fmt"
 	"image"
 	"math"
@@ -91,6 +92,24 @@ func TestGraphPanZoomFit(t *testing.T) {
 	h.frame()
 	if g.manual || g.scale != fitScale || g.centre != fitCentre {
 		t.Fatalf("fit: scale %v centre %v, want %v %v", g.scale, g.centre, fitScale, fitCentre)
+	}
+}
+
+// A click whose pointer slips a few pixels, less than a drag's 6 dp, selects and leaves the view
+// fitting, where it was (#90).
+func TestGraphClickSlips(t *testing.T) {
+	h := newHarness(t, DarkPalette, "../../testdata/net-small.pcapng", image.Pt(1000, 640), 0.5)
+	g := &h.v.graph
+	at, centre := busiest(t, h), g.centre
+	h.pointer(pointer.Press, at.X, at.Y)
+	h.pointer(pointer.Move, at.X+1, at.Y)
+	h.pointer(pointer.Move, at.X+3, at.Y-3)
+	h.pointer(pointer.Release, at.X+3, at.Y-3)
+	if h.v.sel.count() == 0 {
+		t.Fatal("the click selected nothing")
+	}
+	if g.manual || g.centre != centre {
+		t.Fatalf("the click panned from %v to %v, manual %v", centre, g.centre, g.manual)
 	}
 }
 
@@ -364,6 +383,147 @@ func TestGraphBrightEdges(t *testing.T) {
 	}
 }
 
+// Edges fade by the ink inside the pane, not by what runs off it: zoomed in, where few edges show,
+// they are nearly as strong as their tier (#91).
+func TestGraphEdgesFadeByInkInPane(t *testing.T) {
+	h := newHarness(t, DarkPalette, "../../testdata/net-small.pcapng", image.Pt(1000, 640), 0.5)
+	g := &h.v.graph
+	width := [3]float32{0.8, 1.1, 1.6}
+	mid := toWindow(t, h, layout.FPt(g.size).Mul(0.5))
+	for notches := 0; notches <= 12; notches += 4 {
+		var in, all float64 // counted a pixel at a time along each edge
+		for tier, segs := range g.segs {
+			for j := 0; j+1 < len(segs); j += 2 {
+				d := segs[j+1].Sub(segs[j])
+				l := math.Hypot(float64(d.X), float64(d.Y))
+				n := int(l) + 1
+				all += l * float64(width[tier])
+				for k := range n {
+					p := segs[j].Add(d.Mul((float32(k) + 0.5) / float32(n)))
+					if p.X >= 0 && p.Y >= 0 && p.X <= float32(g.size.X) && p.Y <= float32(g.size.Y) {
+						in += l / float64(n) * float64(width[tier])
+					}
+				}
+			}
+		}
+		fade := func(ink float64) float32 {
+			return look.edgeDim * max(1/(1+look.fade*float32(ink/float64(g.size.X*g.size.Y))), look.fadeFloor)
+		}
+		got := g.edgeFade(width, 1)
+		if want := fade(in); abs32(got-want) > 0.01 {
+			t.Errorf("%d notches: edges keep %.3f of their alpha, want %.3f by the ink in the pane", notches, got, want)
+		}
+		if notches == 12 && fade(in) < 1.3*fade(all) {
+			t.Errorf("12 notches: %.3f by the ink in the pane, %.3f by all of it: the case tests little", fade(in), fade(all))
+		}
+		h.scroll(mid, 4)
+	}
+}
+
+// The pulses drawn are at most maxPulses of those in the pane, whatever the last frame drew and
+// however many run off the pane: a seek into a dense moment is sampled at once, and zoomed in,
+// pulses off the pane thin none in it (D44, #91, #98).
+func TestGraphPulseCap(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "dense.pcap")
+	writeUDP(t, path, 4100, func(i int) (src, dst netip.Addr, at time.Duration) {
+		// A quiet second, then every conversation of 64 clients and 64 servers at one instant.
+		at = 2 * time.Second
+		if i < 4 {
+			at = time.Duration(i) * 10 * time.Millisecond
+		}
+		return netip.AddrFrom4([4]byte{10, 0, 0, byte(1 + i%64)}), netip.AddrFrom4([4]byte{10, 0, 1, byte(1 + i/64%64)}), at
+	})
+	h := newHarness(t, DarkPalette, path, image.Pt(1000, 640), 0)
+	g := &h.v.graph
+	drawn := func() (n, in int) {
+		for _, ps := range g.pulses {
+			n += len(ps)
+			for _, p := range ps {
+				if p.X >= 0 && p.Y >= 0 && p.X <= float32(g.size.X) && p.Y <= float32(g.size.Y) {
+					in++
+				}
+			}
+		}
+		return n, in
+	}
+	if n, _ := drawn(); n > 10 {
+		t.Fatalf("%d pulses in the quiet second", n)
+	}
+	h.v.playhead = 2*time.Second + h.v.travel()/3
+	h.frame()
+	n, _ := drawn()
+	all := len(g.flying)
+	if all <= maxPulses {
+		t.Fatalf("%d pulses at the dense moment, want more than %d", all, maxPulses)
+	}
+	if n > maxPulses || n < maxPulses/2 {
+		t.Fatalf("the first frame of a dense moment draws %d of %d pulses, at most %d", n, all, maxPulses)
+	}
+	// Zoomed in until fewer than maxPulses are in the pane: all of those are drawn.
+	at := busiest(t, h)
+	for range 30 {
+		if h.scroll(at, 1); len(g.flying) <= maxPulses {
+			break
+		}
+	}
+	_, in := drawn()
+	want := 0
+	sent := map[engine.ConversationID]bool{}
+	f := float32(h.v.playhead-2*time.Second) / float32(h.v.travel())
+	for _, p := range h.v.capture.Pulses(time.Second, 2, 1).Pulses {
+		cv := g.convs[p.Conv]
+		a, b := g.cut.nodeOf(cv.A), g.cut.nodeOf(cv.B)
+		if a == b || sent[p.Conv] {
+			continue
+		}
+		sent[p.Conv] = true
+		pa, pb := g.scr[a], g.scr[b]
+		k := f
+		if !p.AtoB {
+			k = 1 - k
+		}
+		if q := pa.Add(pb.Sub(pa).Mul(k)); q.X >= 0 && q.Y >= 0 && q.X <= float32(g.size.X) && q.Y <= float32(g.size.Y) {
+			want++
+		}
+	}
+	if want == 0 || want == len(sent) || in < want*9/10 { // a pulse's slice moves it by up to 1/64 of its edge
+		t.Fatalf("zoomed in, %d pulses drawn in the pane, about %d of the %d in flight are there", in, want, len(sent))
+	}
+}
+
+// writeUDP writes a capture of n empty UDP packets, packet i as pkt says, in the order given.
+func writeUDP(t testing.TB, path string, n int, pkt func(i int) (src, dst netip.Addr, at time.Duration)) {
+	t.Helper()
+	f, err := os.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	bw := bufio.NewWriter(f)
+	w := pcapgo.NewWriterNanos(bw)
+	if err := w.WriteFileHeader(65535, layers.LinkTypeEthernet); err != nil {
+		t.Fatal(err)
+	}
+	frame := make([]byte, 14+20+8)
+	frame[12] = 8
+	ip := frame[14:]
+	ip[0], ip[3], ip[8], ip[9] = 0x45, 28, 64, 17
+	udp := ip[20:]
+	udp[0], udp[1], udp[3], udp[5] = 0x13, 0x88, 53, 8
+	t0 := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	for i := range n {
+		src, dst, at := pkt(i)
+		copy(ip[12:16], src.AsSlice())
+		copy(ip[16:20], dst.AsSlice())
+		if err := w.WritePacket(gopacket.CaptureInfo{Timestamp: t0.Add(at), CaptureLength: len(frame), Length: len(frame)}, frame); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := bw.Flush(); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // Render check, dark and light: the Graph zoomed far out, where the halos have shrunk and faded
 // (D84). A subnet is still shaded, and the halo is smaller than D74's full size. The fitted view
 // with both subnets shaded and named is graph_timeline's.
@@ -372,12 +532,12 @@ func TestRenderGraphDense(t *testing.T) {
 		t.Run(p.Name, func(t *testing.T) {
 			h := newHarness(t, p, "../../testdata/small.pcap", image.Pt(1000, 640), 0.5)
 			g := &h.v.graph
-			full := g.haloR
+			full := g.haloRadius(1)
 			r := graphRect(t, h)
 			h.scroll(f32.Pt(float32(r.Min.X+r.Max.X)/2, float32(r.Min.Y+r.Max.Y)/2), -3)
 			h.frame()
-			if g.haloR >= full {
-				t.Fatalf("halo radius %.1f zoomed out, %.1f fitted: want smaller", g.haloR, full)
+			if r := g.haloRadius(1); r >= full {
+				t.Fatalf("halo radius %.1f zoomed out, %.1f fitted: want smaller", r, full)
 			}
 			if len(g.subOrder) == 0 {
 				t.Fatal("no subnet shaded")
