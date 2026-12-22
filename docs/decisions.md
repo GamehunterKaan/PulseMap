@@ -2104,3 +2104,15 @@ on a pushed tag, so `gh workflow run release.yml --ref <tag>` publishes nothing.
 workflow no longer runs on tags, whose gate the release workflow runs. (6) Actions are pinned to
 commits, with the version beside them. *The price:* an update of an action is an edit here; the MSI
 test takes about a minute longer.
+
+**D334. Known vulnerabilities: a weekly check, and a floor for Go (track F, 2026-12-22).** From #99.
+govulncheck listed 11 advisories for the source, 5 of them in Go 1.27.3's standard library (v1.0.1
+was built with 1.27.5, which has those fixes) and the rest in `x/image`, `x/net` and `x/text`; none
+was reachable from a capture. *Decision:* (1) those modules go to their newest releases, `x/sys`
+with them. (2) `toolchain go1.27.5` in go.mod: no build of ours uses an older patch, whatever the
+machine or runner has; the `go` command fetches it when needed. (3) `.github/workflows/vuln.yml`
+runs govulncheck on the app every Monday, and when go.mod, go.sum or it changes on master; it fails
+on an advisory the app's code can reach. It isn't part of the gate, where a new advisory would turn
+an unrelated push red. *Checked:* no advisory left, both architectures build with `CGO_ENABLED=0`,
+the exe names the same DLLs as before. *The price:* a red weekly run is seen only by whoever looks
+at it or gets GitHub's mail; the exe is 80 KB larger.

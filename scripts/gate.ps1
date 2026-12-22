@@ -26,7 +26,8 @@ function Invoke-Step([string]$Name, [scriptblock]$Body) {
 }
 
 $pkgs = @(if ($Scope -eq 'engine') { './internal/engine/...', './internal/detect/...', './cmd/pmgen/...' } else { './...' })
-$dirs = @(go list -f '{{.Dir}}' @pkgs 2>$null)
+$dirs = @(go list -f '{{.Dir}}' @pkgs)
+if ($LASTEXITCODE) { throw 'gate: go list failed' } # or gofmt would check nothing
 
 # -race needs cgo and a C compiler (lessons: "Go tooling"); CI runners have one, this machine may not.
 # Go has no race detector on windows/arm64: that runner tests without it, the x64 one with it.
@@ -47,11 +48,12 @@ if ($Part -eq 'ui-race') {
 }
 
 Invoke-Step 'gofmt' {
-    $bad = if ($dirs) { gofmt -l @dirs } else { @() }
+    $bad = gofmt -l @dirs
     if ($bad) { $bad | Write-Host; throw 'gate: files need gofmt' }
 }
 
 Invoke-Step 'go vet' { go vet @pkgs }
+if ($Scope -eq 'all') { Invoke-Step 'go vet with crashtest' { go vet -tags noopengl,crashtest ./cmd/pulsemap } }
 
 if ($race) {
     $others = @(go list @pkgs | Where-Object { $_ -ne $ui })
@@ -127,7 +129,8 @@ if ($Scope -eq 'all') {
         Invoke-Step "build windows/$arch" { $env:GOOS = 'windows'; $env:GOARCH = $arch; go build ./... }
     }
     # D5: the engine stays portable. Its Linux tests run in CI; this catches a Windows-only import.
-    Invoke-Step 'build linux/amd64 (engine)' { $env:GOOS = 'linux'; $env:GOARCH = 'amd64'; go build ./internal/engine/... ./internal/detect/... ./cmd/pmgen/... }
+    # internal/update's files for other systems are compiled nowhere else.
+    Invoke-Step 'build linux/amd64 (engine, internal/update)' { $env:GOOS = 'linux'; $env:GOARCH = 'amd64'; go build ./internal/engine/... ./internal/detect/... ./internal/update ./cmd/pmgen/... }
     Remove-Item Env:GOOS, Env:GOARCH
 } else {
     Invoke-Step 'build engine' { go build @pkgs }

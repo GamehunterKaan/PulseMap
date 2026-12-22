@@ -1,0 +1,23 @@
+# Known vulnerabilities in what the exe calls, the standard library included (D332). Weekly and when
+# the modules change, not in the gate: a new advisory must not turn an unrelated push red.
+name: vuln
+on:
+  schedule:
+    - cron: '0 6 * * 1'
+  push:
+    branches: [master]
+    paths: ['go.mod', 'go.sum', '.github/workflows/vuln.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  govulncheck:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version-file: go.mod
+      - run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 -tags noopengl ./cmd/pulsemap
