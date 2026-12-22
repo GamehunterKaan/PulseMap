@@ -122,7 +122,9 @@ func (r *run) records() {
 				src, dst = dst, src
 			}
 			eps.add(int(src), b)
-			eps.add(int(dst), b)
+			if dst != src {
+				eps.add(int(dst), b)
+			}
 			convs.add(int(p.Conv), b)
 			if group[dst] {
 				dsts.add(int(dst), b)

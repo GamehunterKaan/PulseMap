@@ -131,10 +131,17 @@ func (d describer) subject() string {
 	return "the capture"
 }
 
-// pair names a conversation with the side its flows came from first, when the finding's flows
-// say so ("10.99.1.1 → 10.0.0.10"), else both ends.
+// pair names a conversation with the side its flows came from first, when the finding's numbers or
+// flows say so ("10.99.1.1 → 10.0.0.10"), else both ends.
 func (d describer) pair(c engine.ConversationID) string {
 	cv := d.convs[c]
+	if d.has(nFrom) {
+		src, dst := cv.A, cv.B
+		if d.n(nFrom) == 1 {
+			src, dst = dst, src
+		}
+		return d.addr(src) + " → " + d.addr(dst)
+	}
 	if len(d.f.Flows) > 0 && int(d.f.Flows[0]) < len(d.flows) {
 		src, dst, _, _ := d.ends(d.f.Flows[0])
 		return d.addr(src) + " → " + d.addr(dst)
@@ -214,7 +221,7 @@ func (d describer) summary() string {
 	case "context.repeats":
 		s = fmt.Sprintf("%d TCP packets (%s) repeat the one before them: the capture likely holds packets twice, so TCP health is not shown", n(nPackets), pct(n(nShare)))
 	case "conn.repeated":
-		s = fmt.Sprintf("%d similar connections to port %d within %s, about %s each", n(nFlows), n(nPort), dur(n(nDuration)), size(n(nBytes)))
+		s = fmt.Sprintf("%d similar connections to port %d within %s, about %s each", n(nFlows), n(nPort), dur(n(nWindow)), size(n(nBytes)))
 	case "outlier.fan-out":
 		s = fmt.Sprintf("exchanged traffic with %d peers it contacted; the median endpoint here contacts %d", n(nPeers), n(nMedian)) + d.ownHost()
 	case "outlier.fan-in":
@@ -299,8 +306,12 @@ func (d describer) summary() string {
 	default:
 		s = KindTitle(d.f.Kind)
 	}
-	if d.has(nFallback) && n(nFallback) == 1 {
-		s += " (too few endpoints for a relative threshold: the fixed one applied)"
+	if n(nFallback) == 1 {
+		why := "too few endpoints"
+		if d.f.Kind.Family() == "spike" { // compared with its own usual second, not with others
+			why = "active too briefly"
+		}
+		s += " (" + why + " for a relative threshold: the fixed one applied)"
 	}
 	if n(nOneWay) == 1 {
 		s += "; graded down: the capture saw one direction only"

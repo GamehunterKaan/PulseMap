@@ -64,7 +64,7 @@ type messages struct {
 	burst, unreachFrom, unreachTo, exceededFrom, exceededTo *winCounter
 	redirects, frags, fragBytes                             []int64 // per endpoint, made on first use
 	n                                                       int
-	noPorts                                                 []uint64 // a bit per flow: UDP without ports, a later fragment's
+	noPorts                                                 []uint64 // a bit per flow: UDP later fragments', which have no ports
 }
 
 func newMessages(r *run) *messages {
@@ -73,7 +73,7 @@ func newMessages(r *run) *messages {
 	w := func(kind string) time.Duration { return secs(s.get(kind, "seconds")) }
 	noPorts := make([]uint64, (len(in.flows)+63)/64)
 	for i := range in.flows {
-		if fl := &in.flows[i]; fl.Proto == engine.ProtoUDP && fl.APort == 0 && fl.BPort == 0 {
+		if in.flows[i].Proto == engine.ProtoUDP && in.fragments(engine.FlowID(i)) {
 			noPorts[i/64] |= 1 << (i % 64)
 		}
 	}

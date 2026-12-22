@@ -282,3 +282,27 @@ func TestDamagedIndex(t *testing.T) {
 		t.Errorf("state: unread %v, %q; want the %d record kinds and why", st.Unread, st.UnreadErr, len(recordKinds))
 	}
 }
+
+// Stop while the pass says how far it is leaves the phase stopped, never running with no pass left
+// to end it (#95).
+func TestStopDuringProgress(t *testing.T) {
+	c, _ := openNetSmall(t)
+	for i := range 1_000 {
+		p := &pass{cancel: func() {}}
+		r := &Run{c: c, cur: p}
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			for p.state.Load() == running {
+				r.progress(p, 1, 2)
+			}
+		}()
+		for _, _, st := c.Findings(); st.Phase != engine.FindingsRunning; _, _, st = c.Findings() {
+		}
+		r.Stop()
+		<-done
+		if _, _, st := c.Findings(); st.Phase != engine.FindingsStopped {
+			t.Fatalf("round %d: phase %d after Stop, want stopped", i, st.Phase)
+		}
+	}
+}

@@ -73,6 +73,7 @@ const (
 	nMoreMACs        // messages for an address's MACs past the four the MAC table keeps
 	nBindings        // which of an entry's bindings a MAC finding is about: bit i for binding i
 	nOwnHost         // share of the capture's conversations the endpoint is in, ppm, when it is the capture's own host
+	nFrom            // which end of the finding's conversation opened its flows: 0 its A, 1 its B
 )
 
 type num struct {

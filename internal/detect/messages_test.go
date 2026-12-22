@@ -3,6 +3,7 @@ package detect
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -170,5 +171,33 @@ func TestManyRedirectSources(t *testing.T) {
 		if f.weight < 9 { // 5–11 redirects, about 428 sources each: the heaviest 1,000 are 9 and up
 			t.Fatalf("kept a source with %d redirects over heavier ones", f.weight)
 		}
+	}
+}
+
+// A fixed threshold's reason is the kind's own (#95): too few endpoints for fan-out, too short
+// an activity for one endpoint's spike.
+func TestDescribeFallback(t *testing.T) {
+	for kind, want := range map[string]string{
+		"outlier.fan-out": "too few endpoints for a relative threshold", "spike.endpoint": "active too briefly for a relative threshold",
+		"spike.conversation": "active too briefly for a relative threshold", "spike.broadcast": "active too briefly for a relative threshold",
+	} {
+		k, _ := engine.KindByName(kind)
+		d := describer{f: engine.Finding{Kind: k, Numbers: []engine.Number{{Key: uint16(nFallback), Value: 1}}}}
+		if got := d.summary(); !strings.Contains(got, want) {
+			t.Errorf("%s: %q, want %q in it", kind, got, want)
+		}
+	}
+}
+
+// A kind switched off counts nothing as omitted (#95).
+func TestKindOffOmitsNothing(t *testing.T) {
+	b := newBuilder()
+	for i := range maxPerKind + 200 {
+		f := b.flow(engine.ProtoICMP, host("10.60", i), 0, "10.0.0.1", 0, 0, 0, 0)
+		b.typed(f, time.Duration(i)*time.Millisecond, time.Second, 6, 5, true, 70, engine.SeenRedirect)
+	}
+	_, om := detect(b.scanReady(), resolve(Config{Off: []string{"icmp-msg.redirect"}}))
+	if n := om["icmp-msg.redirect"]; n != 0 {
+		t.Errorf("%d redirects omitted with the kind off", n)
 	}
 }

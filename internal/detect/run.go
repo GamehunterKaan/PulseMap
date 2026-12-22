@@ -65,10 +65,13 @@ func (r *Run) Rerun(cfg Config) { r.start(cfg, true) }
 func (r *Run) Stop() {
 	r.mu.Lock()
 	p := r.cur
-	r.mu.Unlock()
-	if p != nil && p.state.CompareAndSwap(running, stopped) {
+	stop := p != nil && p.state.CompareAndSwap(running, stopped)
+	if stop {
 		p.cancel()
-		r.c.EndFindings(nil)
+		r.c.EndFindings(nil) // under mu, so progress can't say running after it
+	}
+	r.mu.Unlock()
+	if stop {
 		r.notify()
 	}
 }
@@ -127,12 +130,7 @@ func (r *Run) pass(ctx context.Context, p, prev *pass, cfg Config, rerun bool) {
 		r.hand(p, set) // the same detectors and settings on the same capture: nothing to redo
 		return
 	}
-	progress := func(done, total int) {
-		if p.state.Load() == running {
-			r.c.FindingsProgress(int64(done), int64(total))
-			r.notify()
-		}
-	}
+	progress := func(done, total int) { r.progress(p, done, total) }
 	if rerun {
 		progress(0, len(steps))
 	}
@@ -160,6 +158,19 @@ func (r *Run) pass(ctx context.Context, p, prev *pass, cfg Config, rerun bool) {
 		}
 	}
 	r.hand(p, set)
+}
+
+// progress says how far p is, unless it was stopped or superseded.
+func (r *Run) progress(p *pass, done, total int) {
+	r.mu.Lock()
+	on := p.state.Load() == running
+	if on {
+		r.c.FindingsProgress(int64(done), int64(total))
+	}
+	r.mu.Unlock()
+	if on {
+		r.notify()
+	}
 }
 
 // oneLine is s on one line, cut to at most n bytes on a rune boundary.

@@ -33,6 +33,15 @@ func convOf(in *input, f engine.FlowID) engine.Selection {
 	return engine.Selection{Conversations: []engine.ConversationID{in.flows[f].Conv}}
 }
 
+// from says which end of f's conversation opened f, so a finding joined from both ways names the
+// one its numbers are about (#95).
+func (in *input) from(f engine.FlowID) num {
+	if in.src(f) == in.convs[in.flows[f].Conv].A {
+		return num{nFrom, 0}
+	}
+	return num{nFrom, 1}
+}
+
 // repeated finds many small, similar TCP connections from one source to one service within a
 // window (conn.repeated). Most must be answered: unanswered ones are a scan's or a failure's.
 func (r *run) repeated() {
@@ -59,13 +68,16 @@ func (r *run) repeated() {
 			return
 		}
 		best, l := 0, 0
+		var within time.Duration // the busiest window's length
 		var hits []engine.Window
 		for i, f := range alike {
 			for in.times[f].First-in.times[alike[l]].First > win {
 				l++
 			}
 			if n := i - l + 1; n >= need {
-				best = max(best, n)
+				if n > best {
+					best, within = n, in.times[f].First-in.times[alike[l]].First
+				}
 				hits = append(hits, span(in.times[alike[l]].First, in.times[f].Last))
 			}
 		}
@@ -74,7 +86,7 @@ func (r *run) repeated() {
 		}
 		r.add(finding{kind: kind, grade: min(gradeBy(float64(best), float64(need)), medium), subject: convOf(in, g[0]),
 			members: alike, spans: hits, weight: int64(best),
-			nums: []num{{nFlows, int64(best)}, {nBytes, med}, {nPort, int64(in.port(g[0]))}, {nDuration, int64(hits[len(hits)-1].End - hits[0].Start)}}})
+			nums: []num{{nFlows, int64(best)}, {nBytes, med}, {nPort, int64(in.port(g[0]))}, {nWindow, int64(within)}, in.from(g[0])}})
 	})
 }
 
@@ -201,7 +213,7 @@ func (r *run) beacons() {
 			g2 = medium
 		}
 		r.add(finding{kind: kind, grade: g2, subject: convOf(in, g[0]), members: g, spans: []engine.Window{in.spanOf(g)}, weight: int64(len(g)),
-			nums: []num{{nFlows, int64(len(g))}, {nInterval, med}, {nJitter, ppm(median(devs), med)}, {nPort, int64(in.port(g[0]))}}})
+			nums: []num{{nFlows, int64(len(g))}, {nInterval, med}, {nJitter, ppm(median(devs), med)}, {nPort, int64(in.port(g[0]))}, in.from(g[0])}})
 	})
 }
 
@@ -437,7 +449,8 @@ func (r *run) oddAddresses() {
 	in := r.in
 	reason := make([]int, len(in.endpoints))
 	ms := map[engine.EndpointID][]engine.FlowID{} // keyed only by odd endpoints, at most the table
-	note := func(e engine.EndpointID, why int, f engine.FlowID) {
+	sent := make([]int64, len(in.endpoints))
+	note := func(e engine.EndpointID, why int, f engine.FlowID, packets int64) {
 		if why == 0 {
 			return
 		}
@@ -445,18 +458,19 @@ func (r *run) oddAddresses() {
 			reason[e] = why
 		}
 		ms[e] = append(ms[e], f)
+		sent[e] += packets
 	}
 	for i := range in.flows {
 		fl, f := &in.flows[i], engine.FlowID(i)
 		if fl.A == fl.B {
-			note(fl.A, oddSelf, f)
+			note(fl.A, oddSelf, f, in.packets(f))
 			continue
 		}
-		if in.totals[i][0].Packets > 0 {
-			note(fl.A, oddSource(in.endpoints[fl.A].Addr), f)
+		if n := in.totals[i][0].Packets; n > 0 {
+			note(fl.A, oddSource(in.endpoints[fl.A].Addr), f, n)
 		}
-		if in.totals[i][1].Packets > 0 {
-			note(fl.B, oddSource(in.endpoints[fl.B].Addr), f)
+		if n := in.totals[i][1].Packets; n > 0 {
+			note(fl.B, oddSource(in.endpoints[fl.B].Addr), f, n)
 		}
 	}
 	for e, fs := range ms {
@@ -464,12 +478,8 @@ func (r *run) oddAddresses() {
 		if reason[e] <= oddLoopback {
 			g = medium
 		}
-		var pk int64
-		for _, f := range fs {
-			pk += in.packets(f)
-		}
 		r.add(finding{kind: kind, grade: g, subject: engine.Selection{Endpoints: []engine.EndpointID{e}}, members: fs,
-			spans: []engine.Window{in.spanOf(fs)}, weight: pk, nums: []num{{nReason, int64(reason[e])}, {nFlows, int64(len(fs))}, {nPackets, pk}}})
+			spans: []engine.Window{in.spanOf(fs)}, weight: sent[e], nums: []num{{nReason, int64(reason[e])}, {nFlows, int64(len(fs))}, {nPackets, sent[e]}}})
 	}
 }
 

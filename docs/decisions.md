@@ -1984,6 +1984,16 @@ runs, those with one identity are joined first, so one host failing on thousands
 place, not all 1,000. *The price:* D180(7)'s remains only once 1,000 distinct subjects are kept: a
 lighter finding about one of them is then counted as omitted, not joined.
 
+**D292. What a finding's sentence is about (track B, 2026-12-22).** From #95's low items.
+*Decision:* (1) a finding of one conversation keeps which end opened its flows as a number of its
+own, so two hosts scanning each other, joined into one finding, name the one whose scan the numbers
+are; (2) `conn.repeated` gives its busiest window's count with that window's length, as scans do,
+not the length from the first window to the last; (3) a spike judged by the fixed threshold says the
+endpoint or conversation was active too briefly for a relative one, not that there were too few
+endpoints; (4) a UDP packet is a later fragment only when the engine saw its flow carry one, so
+ordinary UDP from port 0 to port 0 isn't (amends D181(4)). *The price:* (4) a UDP flow of port 0
+holding both counts them all as fragments.
+
 **D310. The Timeline's window stays where the user puts it (the product owner, 2026-12-22).**
 Amends D125(4). The window was brought back to the playhead on every frame, so it couldn't be zoomed
 or moved away from it (#80). *Decision:* the window follows the playhead only while it holds it. Once

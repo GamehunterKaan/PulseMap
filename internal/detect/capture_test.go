@@ -5,6 +5,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -183,5 +184,62 @@ func TestDeadHostsAreNotOneWay(t *testing.T) {
 	}
 	if fs := got["scan.sweep"]; len(fs) != 1 || fs[0].Grade != engine.GradeHigh {
 		t.Errorf("scan.sweep %+v, want one, high", fs)
+	}
+}
+
+// Two hosts scanning each other are one finding, and it names the one whose scan its numbers are
+// (#95): B's 1,000 ports, though A's 20 came first.
+func TestTwoWayScanNamesTheHeavierScanner(t *testing.T) {
+	var ps []rawPacket
+	for i := range 20 {
+		ps = append(ps, tcpAt(int64(i)*1e8, "10.1.0.1", 40000, "10.0.0.1", 1+i, layers.TCP{SYN: true}, 0))
+	}
+	for i := range 1000 {
+		ps = append(ps, tcpAt(100e9+int64(i)*1e7, "10.0.0.1", 41000, "10.1.0.1", 1+i, layers.TCP{SYN: true}, 0))
+	}
+	got, c := kindsOf(t, ps, Config{})
+	fs := got["scan.port"]
+	if len(fs) != 1 {
+		t.Fatalf("%d scan.port findings, want 1", len(fs))
+	}
+	d := Describe(fs[0], c)
+	if d.Subject != "10.0.0.1 → 10.1.0.1" || !strings.HasPrefix(d.Summary, "reached 1000 ports") {
+		t.Errorf("%s %s", d.Subject, d.Summary)
+	}
+}
+
+// Ordinary UDP from port 0 to port 0 is no fragment (#95).
+func TestUDPPortZeroIsNoFragment(t *testing.T) {
+	var ps []rawPacket
+	for i := range int64(60) {
+		ps = append(ps, rawPacket{baseTime + i*1e8, ipv4("10.1.0.1", "10.0.0.1", &layers.UDP{}, 10)})
+	}
+	got, c := kindsOf(t, ps, Config{})
+	for _, f := range got["header.fragments"] {
+		t.Errorf("header.fragments: %s", Describe(f, c).Summary)
+	}
+}
+
+// Packets an address sends itself count once (#95): a 150-packet second is under the floor of 200,
+// and a 300-packet one is the conversation's spike alone.
+func TestSelfAddressedCountsOnce(t *testing.T) {
+	for _, peak := range []int{150, 300} {
+		var ps []rawPacket
+		for s := range int64(100) {
+			n := 5
+			if s == 50 {
+				n = peak
+			}
+			for k := range int64(n) {
+				ps = append(ps, rawPacket{baseTime + s*1e9 + k*1e5, ipv4("127.0.0.1", "127.0.0.1", &layers.UDP{SrcPort: 5000, DstPort: 6000}, 20)})
+			}
+		}
+		got, c := kindsOf(t, ps, Config{})
+		for _, f := range got["spike.endpoint"] {
+			t.Errorf("%d packets: spike.endpoint: %s", peak, Describe(f, c).Summary)
+		}
+		if n := len(got["spike.conversation"]); (n == 1) != (peak == 300) {
+			t.Errorf("%d packets: %d spike.conversation", peak, n)
+		}
 	}
 }

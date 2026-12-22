@@ -215,3 +215,40 @@ func TestDNSVolumeManySources(t *testing.T) {
 		}
 	}
 }
+
+// conn.repeated's count and time belong together: the busiest window's (#95).
+func TestRepeatedCountsWithinItsWindow(t *testing.T) {
+	b := newBuilder()
+	for i := range 1000 { // one every 7 s, 86 in 10 minutes, over nearly 2 hours
+		b.flow(engine.ProtoTCP, "10.1.0.1", uint16(10000+i), "10.0.0.1", 443, time.Duration(i)*7*time.Second, 5, 5)
+	}
+	in := b.done()
+	fs := ofKind(in, detectAll(t, in), "conn.repeated")
+	if len(fs) != 1 {
+		t.Fatalf("%d findings, want 1", len(fs))
+	}
+	n, _ := numOf(fs[0], nFlows)
+	w, _ := numOf(fs[0], nWindow)
+	if n != 86 || time.Duration(w) != 85*7*time.Second {
+		t.Errorf("%d connections within %v, want 86 within 9m55s", n, time.Duration(w))
+	}
+}
+
+// The packets an odd source sent don't include the answers to it (#95).
+func TestOddAddressCountsWhatItSent(t *testing.T) {
+	b := newBuilder()
+	b.flow(engine.ProtoUDP, "240.0.0.1", 5000, "10.0.0.1", 80, 0, 3, 100)
+	b.flow(engine.ProtoUDP, "10.0.0.2", 80, "240.0.0.1", 5001, 0, 50, 4)
+	b.flow(engine.ProtoUDP, "10.0.0.3", 1, "10.0.0.3", 2, 0, 5, 6) // to itself: both ways are its own
+	in := b.done()
+	fs := detectAll(t, in)
+	for addr, want := range map[string]int64{"240.0.0.1": 7, "10.0.0.3": 11} {
+		got := ofKind(in, fs, "header.odd-address", addr)
+		if len(got) != 1 {
+			t.Fatalf("%s: %d findings", addr, len(got))
+		}
+		if v, _ := numOf(got[0], nPackets); v != want {
+			t.Errorf("%s sent %d packets, want %d", addr, v, want)
+		}
+	}
+}

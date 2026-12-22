@@ -315,6 +315,9 @@ Unit tests on hand-built tables (`internal/detect`); the per-kind tests on pmgen
 | `spike.conversation` switched off: the endpoints' spikes one conversation makes show as `spike.endpoint`, not nowhere; switched on they fold as before (`TestSpikeFoldsOnlyIntoAKindSwitchedOn`) | #70, D208(3) | **LOCAL**; CI |
 | DNS-port volume with 20,000 sources over the threshold on 200,000 flows takes one pass (5 s allowed; a pass a source took over 10 s), each source with its own flows, whichever side was seen first (`TestDNSVolumeManySources`) | #71 | **LOCAL**; CI |
 | One host failing on 9,000 ports, 270,000 flows, is one `conn.failed` finding with all its flows, and another host's 25 failures are found beside it, none omitted (`TestOneHostCantCrowdOutAnother`) | #72, D180(7) | **LOCAL**; CI |
+| Two hosts scanning each other, one finding: it names the side with 1,000 ports, not the one that began with 20 (`TestTwoWayScanNamesTheHeavierScanner`); `conn.repeated` gives its busiest window's count and length (`TestRepeatedCountsWithinItsWindow`); the fixed threshold's reason by kind (`TestDescribeFallback`) | #95, D292 | **LOCAL**; CI |
+| Counted right: an address sending to itself counts each packet once (`TestSelfAddressedCountsOnce`); an odd source's packets without the answers to it (`TestOddAddressCountsWhatItSent`); UDP from port 0 to port 0 is no fragment (`TestUDPPortZeroIsNoFragment`); a kind switched off counts nothing as omitted (`TestKindOffOmitsNothing`) | #95 | **LOCAL**; CI |
+| `Stop` while the pass says how far it is, 1,000 times: the phase always ends stopped (`TestStopDuringProgress`; without the lock it fails within a few rounds) | #95 | **LOCAL**; CI |
 
 ### M3 track C: the Findings window
 

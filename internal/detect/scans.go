@@ -51,9 +51,10 @@ func (r *run) add(f finding) {
 	}
 }
 
-// drop counts n findings of kind left out before they reached add.
+// drop counts n findings of kind left out before they reached add, which takes none of a kind
+// switched off.
 func (r *run) drop(kind string, n int) {
-	if n <= 0 {
+	if n <= 0 || !r.s.on(kind) {
 		return
 	}
 	if r.dropped == nil {
@@ -147,13 +148,13 @@ func (r *run) vertical(kind string, proto engine.Proto) {
 			first, last := in.times[h.g[0]].First, in.times[h.g[len(h.g)-1]].First
 			r.add(finding{kind: "scan.slow", grade: gradeBy(float64(h.n), float64(slowNeed)), subject: conv, members: h.g,
 				spans: []engine.Window{span(first, last)}, weight: int64(h.n),
-				nums: []num{{nTotalPorts, int64(h.n)}, {nDuration, int64(last - first)}, {nUnanswered, ppm(in.unansweredOf(h.g), int64(len(h.g)))}, {nMedian, med}}})
+				nums: []num{{nTotalPorts, int64(h.n)}, {nDuration, int64(last - first)}, {nUnanswered, ppm(in.unansweredOf(h.g), int64(len(h.g)))}, {nMedian, med}, in.from(h.g[0])}})
 			continue
 		}
 		r.add(finding{kind: kind, grade: gradeBy(float64(h.res.peak), float64(need)), subject: conv, members: h.res.members,
 			spans: h.res.hits, weight: int64(h.res.peak),
 			nums: []num{{nPorts, int64(h.res.peak)}, {nWindow, int64(h.res.peakWin.End - h.res.peakWin.Start)}, {nTotalPorts, int64(h.n)},
-				{nUnanswered, ppm(in.unansweredOf(h.res.members), int64(len(h.res.members)))}, {nMedian, med}}})
+				{nUnanswered, ppm(in.unansweredOf(h.res.members), int64(len(h.res.members)))}, {nMedian, med}, in.from(h.g[0])}})
 	}
 }
 
