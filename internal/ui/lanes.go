@@ -70,7 +70,7 @@ type Lanes struct {
 
 	data    *lanesData      // what is drawn
 	job     *lanesJob       // the count running, if any
-	results chan *lanesData // counts made off the frame; Lanes nil when cancelled
+	results chan *lanesData // counts made off the frame
 
 	wantN   int // buckets the pane's width asks for, and since when
 	wantAt  time.Time
@@ -98,17 +98,21 @@ type lanesData struct {
 	totals *windowTotals
 	window engine.Window
 	filter *engine.Filter
-	n      int // buckets
-	all    int // conversations with packets in the window
+	whole  bool // over the whole capture, not a zoomed window
+	n      int  // buckets
+	all    int  // conversations with packets in the window
 	lanes  []engine.Lane
 	sums   [][2]int64 // by lane: packets A→B and B→A
 	peak   int64      // the busiest bucket of all the lanes, so the scale holds while scrolling
 	peaks  []int64    // by lane
+
+	cancelled bool // stopped before its end: nothing above but totals, window and filter
 }
 
 type lanesJob struct {
 	window engine.Window
 	filter *engine.Filter
+	whole  bool // as lanesData's
 	cancel context.CancelFunc
 }
 
@@ -134,7 +138,7 @@ func countLanes(ctx context.Context, v *engine.View, t *windowTotals, n int) *la
 	d := &lanesData{totals: t, window: t.window, filter: t.filter, n: n, all: len(act)}
 	d.lanes = v.Lanes(ctx, t.window, n, ids)
 	if d.lanes == nil && len(ids) > 0 {
-		return &lanesData{totals: t, window: t.window, filter: t.filter} // cancelled
+		return &lanesData{totals: t, window: t.window, filter: t.filter, cancelled: true}
 	}
 	d.peak = 1
 	d.sums, d.peaks = make([][2]int64, len(d.lanes)), make([]int64, len(d.lanes))
@@ -155,19 +159,30 @@ func countLanes(ctx context.Context, v *engine.View, t *windowTotals, n int) *la
 // one of the same that is only older (the capture grew) is let finish first.
 func (p *Lanes) count(t *windowTotals, n int) {
 	ctx, cancel := context.WithCancel(context.Background())
-	p.job = &lanesJob{window: t.window, filter: t.filter, cancel: cancel}
-	v := p.s.view()
+	p.job = &lanesJob{window: t.window, filter: t.filter, whole: !p.s.zoomed, cancel: cancel}
+	v, whole := p.s.view(), p.job.whole
+	count := func() *lanesData {
+		d := countLanes(ctx, v, t, n)
+		d.whole = whole
+		return d
+	}
 	if p.s.scan.still {
-		p.results <- countLanes(ctx, v, t, n)
+		p.results <- count()
 		return
 	}
 	out, wake := p.results, p.wake
 	go func() {
-		out <- countLanes(ctx, v, t, n)
+		out <- count()
 		if wake != nil {
 			wake()
 		}
 	}()
+}
+
+// moved reports whether t is of another window or filter than a count over w and f. The whole
+// capture's window growing as it is indexed is not another window (SPEC section 6).
+func (p *Lanes) moved(t *windowTotals, w engine.Window, f *engine.Filter, whole bool) bool {
+	return f != t.filter || w != t.window && (p.s.zoomed || !whole)
 }
 
 func (p *Lanes) receive() {
@@ -175,7 +190,7 @@ func (p *Lanes) receive() {
 	case d := <-p.results:
 		p.job.cancel()
 		p.job = nil
-		if d.lanes != nil || d.all == 0 {
+		if !d.cancelled {
 			p.data = d
 			p.top, p.cur = min(p.top, max(len(d.lanes)-1, 0)), min(p.cur, max(len(d.lanes)-1, 0))
 		}
@@ -225,7 +240,7 @@ func (p *Lanes) layout(gtx layout.Context, th *Theme) {
 	if n != p.wantN {
 		p.wantN, p.wantAt = n, gtx.Now
 	}
-	if j := p.job; j != nil && (j.window != tot.window || j.filter != tot.filter) {
+	if j := p.job; j != nil && p.moved(tot, j.window, j.filter, j.whole) {
 		j.cancel() // superseded: its result is dropped when it lands
 	}
 	settled := p.s.scan.still || gtx.Now.Sub(p.wantAt) >= lanesSettle
@@ -243,7 +258,7 @@ func (p *Lanes) layout(gtx layout.Context, th *Theme) {
 		}
 	}
 	d := p.data
-	if d != nil && (d.window != tot.window || d.filter != tot.filter) && p.job != nil {
+	if d != nil && p.moved(tot, d.window, d.filter, d.whole) && p.job != nil {
 		d = nil // another window or filter is being counted: the old lanes would mislead
 	}
 	if d == nil {

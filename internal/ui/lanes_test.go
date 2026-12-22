@@ -1,9 +1,12 @@
 package ui
 
 import (
+	"context"
 	"image"
 	"image/color"
+	"slices"
 	"testing"
+	"time"
 
 	"gioui.org/f32"
 	"gioui.org/io/key"
@@ -212,6 +215,65 @@ func TestLanesSelect(t *testing.T) {
 	h.frame()
 	if p.top != top-3 {
 		t.Fatalf("the wheel moved the lanes from %d to %d, want three up", top, p.top)
+	}
+}
+
+// While the capture grows, the window over all of it grows too: that neither cancels the count
+// running nor takes the lanes drawn away. Zoomed, another window does both, and so does going back
+// to the whole capture (#74, SPEC section 6).
+func TestLanesGrownCapture(t *testing.T) {
+	var texts []shownText
+	textLog = &texts
+	t.Cleanup(func() { textLog = nil })
+	for _, c := range []struct {
+		name            string
+		whole, zoomed   bool // the running count's window, and the window now
+		wantCancel      bool
+		wantLanesHidden bool
+	}{
+		{"grown", true, false, false, false},
+		{"zoomed in", true, true, true, true},
+		{"moved", false, true, true, true},
+		{"back to the whole", false, false, true, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			h, p := openLanes(t, DarkPalette, image.Pt(1000, 640))
+			h.v.scan.still = false
+			h.v.zoomed, p.data.whole = c.zoomed, c.whole
+			cancelled := false
+			tot := h.v.totals()
+			p.job = &lanesJob{window: tot.window, filter: tot.filter, whole: c.whole, cancel: func() { cancelled = true }}
+			now := *tot
+			now.window.End += time.Second
+			h.v.derived = &derived{totals: &now, selGen: h.v.sel.gen}
+			gtx := h.gtx()
+			gtx.Constraints.Max = image.Pt(800, 500)
+			texts = texts[:0]
+			p.layout(gtx, h.v.th)
+			hidden := slices.ContainsFunc(texts, func(s shownText) bool { return s.whole == "Counting the lanes…" })
+			if cancelled != c.wantCancel || hidden != c.wantLanesHidden {
+				t.Fatalf("cancelled %v, lanes hidden %v; want %v, %v", cancelled, hidden, c.wantCancel, c.wantLanesHidden)
+			}
+		})
+	}
+}
+
+// A cancelled count is dropped: the lanes shown, their scroll and the lane cursor stay (#74).
+func TestLanesCancelledCountDropped(t *testing.T) {
+	h, p := openLanes(t, DarkPalette, image.Pt(1000, 640))
+	p.top, p.cur = 3, 5
+	old := p.data
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	d := countLanes(ctx, h.v.view(), h.v.totals(), old.n)
+	if d.lanes != nil {
+		t.Fatal("the count ran to its end")
+	}
+	p.job = &lanesJob{cancel: cancel}
+	p.results <- d
+	p.receive()
+	if p.data != old || p.top != 3 || p.cur != 5 || p.job != nil {
+		t.Fatalf("after a cancelled count: its data taken %v, top %d, cursor %d", p.data != old, p.top, p.cur)
 	}
 }
 
