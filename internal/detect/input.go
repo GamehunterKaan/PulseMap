@@ -41,8 +41,9 @@ func load(c *engine.Capture) (*input, bool) {
 }
 
 // opener is the side of f that opened it, 0 (its A) or 1. For TCP: the side that alone sent a SYN
-// without ACK; with no SYN seen (the connection was open before the capture began) and data both
-// ways, the side whose port is not a well-known one (under 1024) when exactly one is. Otherwise
+// without ACK; with no SYN seen (the connection was open before the capture began, or the capture
+// saw one direction only), the side facing one that sent a SYN-ACK and went on after it (D293: bare
+// SYN-ACKs are how a probe looks); then, with data both ways, the side whose port is not a well-known one (under 1024) when exactly one is. Otherwise
 // its A, which sent its first packet (D31): a capture that starts mid-connection often shows the
 // server first. Probes without data keep D31, so a scanner's source port can't turn it round.
 func (in *input) opener(f engine.FlowID) int { return opener(&in.flows[f], &in.facts[f]) }
@@ -57,10 +58,20 @@ func opener(fl *engine.Flow, ff *engine.FlowFacts) int {
 		return 0
 	case b&engine.SeenSYN != 0:
 		return 1
+	case accepted(a):
+		return 1
+	case accepted(b):
+		return 0
 	case a&b&engine.SeenData != 0 && fl.APort < 1024 && fl.BPort >= 1024:
 		return 1
 	}
 	return 0
+}
+
+// accepted reports whether a side that sent these Seen bits accepted a connection: a SYN-ACK, then
+// an ACK, data or FIN.
+func accepted(seen uint16) bool {
+	return seen&engine.SeenSYNACK != 0 && seen&(engine.SeenACKOnly|engine.SeenData|engine.SeenFIN) != 0
 }
 
 // ends gives f's opener, the endpoint it reached and the port reached there.

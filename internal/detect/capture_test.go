@@ -1,10 +1,12 @@
 package detect
 
 import (
+	"cmp"
 	"math"
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -241,5 +243,67 @@ func TestSelfAddressedCountsOnce(t *testing.T) {
 		if n := len(got["spike.conversation"]); (n == 1) != (peak == 300) {
 			t.Errorf("%d packets: %d spike.conversation", peak, n)
 		}
+	}
+}
+
+// A capture that saw only the server's side of 30 connections doesn't make the server a scanner of
+// its client's ports (#95); it is still said to be one-way. A scan with bare SYN-ACKs is still found.
+func TestServerSideOnlyIsNoScan(t *testing.T) {
+	for _, scan := range []bool{false, true} {
+		var ps []rawPacket
+		for i := range 30 {
+			at := int64(i) * 1e8
+			ps = append(ps, tcpAt(at, "10.0.0.1", 443, "10.1.0.1", 40000+i, layers.TCP{SYN: true, ACK: true}, 0))
+			if !scan {
+				ps = append(ps, tcpAt(at+1e6, "10.0.0.1", 443, "10.1.0.1", 40000+i, layers.TCP{ACK: true}, 0),
+					tcpAt(at+2e6, "10.0.0.1", 443, "10.1.0.1", 40000+i, layers.TCP{ACK: true, PSH: true}, 500))
+			}
+		}
+		got, c := kindsOf(t, ps, Config{})
+		if n := len(got["scan.port"]); (n == 1) != scan {
+			t.Errorf("bare SYN-ACKs %v: %d scan.port findings", scan, n)
+			for _, f := range got["scan.port"] {
+				d := Describe(f, c)
+				t.Log(d.Subject, d.Summary)
+			}
+		}
+		if n := len(got["context.one-way"]); (n == 1) == scan {
+			t.Errorf("bare SYN-ACKs %v: %d context.one-way findings", scan, n)
+		}
+	}
+}
+
+// A finding joined from several says how many (#95): its numbers are the heaviest one's.
+func TestJoinedFindingSaysSo(t *testing.T) {
+	var ps []rawPacket
+	for p, n := range map[int]int{80: 40, 81: 30, 82: 30} { // one host, three services that refuse
+		for i := range n {
+			at := int64(p-80)*60e9 + int64(i)*1e9
+			ps = append(ps, tcpAt(at, "10.1.0.1", 40000+i, "10.0.0.1", p, layers.TCP{SYN: true}, 0),
+				tcpAt(at+1e6, "10.0.0.1", p, "10.1.0.1", 40000+i, layers.TCP{RST: true, ACK: true}, 0))
+		}
+	}
+	slices.SortFunc(ps, func(a, b rawPacket) int { return cmp.Compare(a.at, b.at) })
+	got, c := kindsOf(t, ps, Config{})
+	fs := got["conn.failed"]
+	if len(fs) != 1 {
+		t.Fatalf("%d conn.failed findings, want 1", len(fs))
+	}
+	s := Describe(fs[0], c).Summary
+	if !strings.HasPrefix(s, "40 of 40 connection attempts to port 80 failed") || !strings.HasSuffix(s, "; the heaviest of 3 such findings here") {
+		t.Error(s)
+	}
+}
+
+// The count survives joining more than once, as when a kind fills up while a pass runs (D291).
+func TestJoinedCountAddsUp(t *testing.T) {
+	f := func(weight int64) finding {
+		return finding{kind: "conn.failed", subject: engine.Selection{Endpoints: []engine.EndpointID{1}}, weight: weight}
+	}
+	once := merge([]finding{f(1), f(3)})
+	fs, _ := finish(append(once, f(2)))
+	alone, _ := finish([]finding{f(1)})
+	if len(fs) != 1 || !slices.Contains(fs[0].nums, num{nJoined, 3}) || len(alone[0].nums) != 0 {
+		t.Errorf("joined %+v, alone %+v", fs, alone)
 	}
 }

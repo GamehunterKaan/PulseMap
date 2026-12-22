@@ -316,6 +316,9 @@ func (d describer) summary() string {
 	if n(nOneWay) == 1 {
 		s += "; graded down: the capture saw one direction only"
 	}
+	if d.has(nJoined) {
+		s += fmt.Sprintf("; the heaviest of %d such findings here", n(nJoined))
+	}
 	return s
 }
 

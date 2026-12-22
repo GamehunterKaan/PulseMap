@@ -26,6 +26,11 @@ func TestOpener(t *testing.T) {
 		{"no SYN, data both ways, A on a well-known port", engine.ProtoTCP, 443, 52000, data, data, 1},
 		{"no SYN, data both ways, both ports high", engine.ProtoTCP, 8443, 52000, data, data, 0},
 		{"no SYN, a probe from port 80 answered by RST", engine.ProtoTCP, 80, 52000, engine.SeenNull, rst, 0},
+		{"no SYN, a SYN-ACK and then data from A alone", engine.ProtoTCP, 443, 52000, engine.SeenSYNACK | engine.SeenData, 0, 1},
+		{"no SYN, a SYN-ACK and then data from B, A seen first", engine.ProtoTCP, 443, 52000, data, synack | data, 0},
+		{"no SYN, a SYN-ACK and then FIN from A", engine.ProtoTCP, 8443, 52000, engine.SeenSYNACK | engine.SeenFIN, 0, 1},
+		{"no SYN, bare SYN-ACKs from A (a probe)", engine.ProtoTCP, 443, 52000, engine.SeenSYNACK, 0, 0},
+		{"no SYN, bare SYN-ACKs from A answered by RST", engine.ProtoTCP, 443, 52000, engine.SeenSYNACK, rst, 0},
 		{"UDP from port 53 keeps D31", engine.ProtoUDP, 53, 40000, 0, 0, 0},
 	}
 	for _, c := range cases {

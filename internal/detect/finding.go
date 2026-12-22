@@ -74,6 +74,7 @@ const (
 	nBindings        // which of an entry's bindings a MAC finding is about: bit i for binding i
 	nOwnHost         // share of the capture's conversations the endpoint is in, ppm, when it is the capture's own host
 	nFrom            // which end of the finding's conversation opened its flows: 0 its A, 1 its B
+	nJoined          // how many findings of one identity this one was joined from; the other numbers are the heaviest's
 )
 
 type num struct {
@@ -100,6 +101,7 @@ type finding struct {
 	more    int              // flows it is made of left out of members already
 	spans   []engine.Window
 	nums    []num
+	joined  int   // findings of the same identity joined into this one
 	weight  int64 // ranks findings of one kind and grade: the busiest first
 
 	frames                 []uint64 // a MAC finding's frames, sorted, at most maxRows
@@ -176,6 +178,11 @@ func rank(a, b finding) int {
 
 func finish(fs []finding) (kept []finding, omitted map[string]int) {
 	fs = merge(fs)
+	for i := range fs {
+		if n := fs[i].joined; n > 0 {
+			fs[i].nums = append(slices.Clone(fs[i].nums), num{nJoined, int64(n) + 1})
+		}
+	}
 	omitted = map[string]int{}
 	order := func(a, b finding) int {
 		return cmp.Or(cmp.Compare(byName[a.kind], byName[b.kind]), rank(a, b))
@@ -232,6 +239,7 @@ func merge(fs []finding) []finding {
 		g.grade = max(g.grade, f.grade)
 		added[i] = append(added[i], f.members...)
 		g.more += f.more
+		g.joined += f.joined + 1
 		var more int
 		g.spans, more = mergeSpans(append(slices.Clone(g.spans), f.spans...))
 		if more > 0 {

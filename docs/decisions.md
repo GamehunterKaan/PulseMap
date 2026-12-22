@@ -2007,6 +2007,21 @@ endpoints; (4) a UDP packet is a later fragment only when the engine saw its flo
 ordinary UDP from port 0 to port 0 isn't (amends D181(4)). *The price:* (4) a UDP flow of port 0
 holding both counts them all as fragments.
 
+**D293. A side that sent a SYN-ACK and went on was reached, not the opener (the product owner,
+2026-12-22).** Amends D180(1); from #95. A capture of the server's side alone made the server a port
+scanner of its client. *Decision:* with no SYN seen, a side that sent a SYN-ACK and then an ACK, data
+or FIN accepted the connection, so the other side opened it. One that sent only bare SYN-ACKs keeps
+D180(1)'s rule: that is how a SYN-ACK probe looks. `context.one-way` counts flows with packets one
+way only, whichever side that is. *The price:* a scan whose SYN-ACKs carry data, or are followed by
+an ACK, is no longer found; in one-sided captures some scans, fan-outs and beacons are now about the
+other host than in 1.0.1. *Measured* on a MAWI trace where many flows show one direction: `scan.port`
+228 to 17, `scan.slow` 344 to 142.
+
+**D294. A joined finding says so (the product owner, 2026-12-22).** From #95. Findings of one kind
+about one subject are joined, their flows and spans together but the numbers the heaviest one's, so
+the sentence could seem to be about all the flows. *Decision:* the sentence ends "; the heaviest of 2
+such findings here", for every kind that joins. *The price:* a longer sentence.
+
 **D310. The Timeline's window stays where the user puts it (the product owner, 2026-12-22).**
 Amends D125(4). The window was brought back to the playhead on every frame, so it couldn't be zoomed
 or moved away from it (#80). *Decision:* the window follows the playhead only while it holds it. Once
