@@ -443,7 +443,9 @@ dir       = "src" | "dst"
     bar moves the window, dragging its edges resizes it, a press outside centres it there, a
     double-click shows the whole capture ("Show whole capture", Ctrl+0 with the Timeline
     focused). Playing past the window's end pages it forward by its width; a seek outside moves
-    it to contain the playhead; while it is the whole capture it grows with indexing.
+    it to contain the playhead; a window the user moved off the playhead stays where it is, playing
+    too, until the playhead comes into it or a seek (D310); while it is the whole capture it grows
+    with indexing.
   - **Flows**: a sortable table of flows.
   - **Details** (D121(3), D89(4)): a summary of the selection in the window and filter, with no
     packets (D6). With nothing selected: the capture (file, size, first packet's clock time,

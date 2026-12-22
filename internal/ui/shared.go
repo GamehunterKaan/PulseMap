@@ -107,7 +107,8 @@ func (s *shared) window() engine.Window {
 }
 
 // setWindow narrows the window to w, clamped to the capture; a w covering the capture, or an
-// empty one, shows the whole capture again.
+// empty one, shows the whole capture again. A window without the playhead stays where it is put
+// (see followPlayhead).
 func (s *shared) setWindow(w engine.Window) {
 	if s.capture == nil {
 		return
@@ -119,6 +120,12 @@ func (s *shared) setWindow(w engine.Window) {
 		return
 	}
 	s.win, s.zoomed = w, true
+	s.follow = s.playheadIn(w)
+}
+
+// playheadIn reports whether w holds the playhead; at the capture's end the last window does.
+func (s *shared) playheadIn(w engine.Window) bool {
+	return s.playhead >= w.Start && (s.playhead < w.End || s.playhead == w.End && w.End == s.capture.Span().End)
 }
 
 // placeWindow sets a window of the given width starting near start, moved as little as needed
@@ -135,14 +142,24 @@ func (s *shared) placeWindow(start, width time.Duration) {
 
 // followPlayhead keeps the playhead in a narrowed window: playing past its end pages it forward
 // by its own width, and a seek outside it moves it by whole widths to contain the playhead
-// (S4.4, as prototyped in S27).
+// (S4.4, as prototyped in S27). A window the user moved off the playhead stays put, playing or
+// not, until the playhead comes into it or a seek (D310).
 func (s *shared) followPlayhead() {
+	was := s.seen
+	s.seen = s.playhead
 	if !s.zoomed || s.capture == nil {
 		return
 	}
 	w := s.win
 	width := w.End - w.Start
-	if s.playhead >= w.Start && s.playhead < w.End || width <= 0 {
+	if s.playheadIn(w) || width <= 0 {
+		s.follow = true
+		return
+	}
+	if was < w.Start && s.playhead >= w.End { // it crossed the window between two frames
+		s.follow = true
+	}
+	if !s.follow {
 		return
 	}
 	k := int64(math.Floor(float64(s.playhead-w.Start) / float64(width)))

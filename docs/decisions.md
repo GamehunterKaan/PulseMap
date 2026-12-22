@@ -750,7 +750,8 @@ Ctrl+− and Ctrl+0 act on the focused pane, Timeline or Graph; with the Timelin
 step a twentieth of the window, Home and End go to the capture's start and end. (4) Playing past
 the window's end pages the window forward by its own width; the Graph ranks again once per page,
 off the frame (D85). A seek outside the window moves the window to contain the playhead. While
-the window is the whole capture it grows with indexing.
+the window is the whole capture it grows with indexing. (D310: a window the user moved off the
+playhead stays put.)
 *The price:* the zoom keys follow focus, so with the Timeline focused they no longer zoom the
 Graph; the Graph's drawn set changes once per page while playing zoomed in.
 
@@ -1959,3 +1960,11 @@ this is Windows Installer's own behaviour and is accepted: uninstalling with Pul
 uninstall only, and only when nothing but `pulsemap.exe` is left in PulseMap's folder and
 PendingFileRenameOperations names it; 3010 fails every other step. *The price:* on such a machine
 PulseMap's folder outlives the uninstall until the restart.
+
+**D310. The Timeline's window stays where the user puts it (the product owner, 2026-12-22).**
+Amends D125(4). The window was brought back to the playhead on every frame, so it couldn't be zoomed
+or moved away from it (#80). *Decision:* the window follows the playhead only while it holds it. Once
+the user moves it off the playhead it stays put, while playing too, and follows again when the
+playhead comes into it or on a seek. Playing again from the start at the capture's end is not a seek
+(track D). *The price:* playing with the window elsewhere shows no playhead in the panes until it
+gets there; the strip still shows it.

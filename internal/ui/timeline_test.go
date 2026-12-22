@@ -165,6 +165,114 @@ func TestTimelineWindowFollowsPlayhead(t *testing.T) {
 	}
 }
 
+// The window goes where the user puts it, away from the playhead too (#80): the wheel keeps the time
+// under the pointer however far it zooms, Shift+wheel and the strip move it and it stays there.
+func TestTimelineWindowStaysWherePut(t *testing.T) {
+	h := newHarness(t, DarkPalette, "../../testdata/small.pcap", image.Pt(1000, 640), 0.5)
+	span := h.v.capture.Span()
+	all := span.End - span.Start
+	ov, act := timelineAreas(t, h)
+	y := float32(act.Min.Y + act.Dy()/2)
+	near := func(a, b, tol time.Duration) bool { return a-b <= tol && b-a <= tol }
+
+	x := float32(act.Min.X + act.Dx()/10)
+	pivot := span.Start + all/10
+	for i := 1; i <= 8; i++ {
+		h.wheel(x, y, 0, -120, 0)
+		w := h.v.window()
+		if at := w.Start + (w.End-w.Start)/10; !near(at, pivot, all/200) {
+			t.Fatalf("notch %d: the time under the pointer went from %v to %v; window %v", i, pivot, at, w)
+		}
+	}
+	width := h.v.window().End - h.v.window().Start
+	// A press on the strip centres the window there, wherever the playhead is.
+	oy := float32(ov.Min.Y + ov.Dy()/2)
+	h.click(f32.Pt(float32(ov.Min.X)+0.8*float32(ov.Dx()), oy), 0)
+	if w := h.v.window(); !near((w.Start+w.End)/2, span.Start+all*8/10, all/200) || !near(w.End-w.Start, width, 2) {
+		t.Fatalf("a press on the strip at 80 %% put the window at %v", w)
+	}
+	w := h.v.window()
+	h.wheel(x, y, 0, -240, key.ModShift) // two notches earlier
+	if w2 := h.v.window(); !near(w.Start-w2.Start, width/5, 2) {
+		t.Fatalf("Shift+wheel moved the window from %v to %v", w, w2)
+	}
+	// A seek brings it back to the playhead: → steps from where the playhead was.
+	h.v.focus = PaneTimeline
+	h.frame()
+	h.press(key.NameRightArrow, 0)
+	if w := h.v.window(); h.v.playhead < w.Start || h.v.playhead >= w.End {
+		t.Fatalf("after a seek to %v the window is %v", h.v.playhead, w)
+	}
+}
+
+// Playing leaves a window the user moved off the playhead where it is, and follows again once the
+// playhead has come into it, even if it crosses the whole window between two frames, or on a seek
+// (the product owner's answer to #80, D310).
+func TestTimelineFollowsAgain(t *testing.T) {
+	h := newHarness(t, DarkPalette, "../../testdata/small.pcap", image.Pt(1000, 640), 0)
+	span := h.v.capture.Span()
+	all := span.End - span.Start
+	now := time.Date(2026, 1, 1, 0, 1, 0, 0, time.UTC)
+	play := func(d time.Duration) { now = now.Add(d); h.frameAt(now) }
+	start := func(at time.Duration, w engine.Window) {
+		h.v.playing = false
+		h.v.seek(at)
+		play(0)
+		h.v.setWindow(w)
+		h.v.togglePlay()
+		play(0)
+	}
+	put := engine.Window{Start: span.Start + all/2, End: span.Start + all*6/10}
+
+	start(span.Start, put)
+	play(all * 3 / 10)
+	if h.v.window() != put {
+		t.Fatalf("playing at %v moved the window to %v", h.v.playhead, h.v.window())
+	}
+	play(all * 25 / 100) // into it
+	if h.v.window() != put {
+		t.Fatalf("the playhead at %v is in the window, which moved to %v", h.v.playhead, h.v.window())
+	}
+	play(all / 10) // past its end: it pages again
+	if w := h.v.window(); w.Start != put.End {
+		t.Fatalf("playing past the end at %v: window %v", h.v.playhead, w)
+	}
+
+	start(span.Start+all*4/10, put)
+	play(all * 25 / 100) // over the whole window in one frame
+	if w := h.v.window(); w.Start != put.End {
+		t.Fatalf("the playhead crossed the window to %v; it is %v", h.v.playhead, w)
+	}
+
+	start(span.Start+all*8/10, put) // moved behind the playhead
+	play(all / 10)
+	if h.v.window() != put {
+		t.Fatalf("playing ahead of the window at %v moved it to %v", h.v.playhead, h.v.window())
+	}
+	h.v.seek(span.Start + all/4)
+	play(0)
+	if w := h.v.window(); h.v.playhead < w.Start || h.v.playhead >= w.End {
+		t.Fatalf("a seek to %v left the window at %v", h.v.playhead, w)
+	}
+
+	// Playing again from the end goes back to the start: a window that was following does too, one
+	// the user put elsewhere stays.
+	for _, moved := range []bool{false, true} {
+		h.v.setWindow(engine.Window{Start: span.End - all/10, End: span.End})
+		h.v.seek(span.End)
+		h.v.playing = false
+		play(0)
+		if moved {
+			h.v.setWindow(put)
+		}
+		h.v.togglePlay()
+		play(0)
+		if w := h.v.window(); !moved && w.Start != span.Start || moved && w != put {
+			t.Fatalf("played again from the start (moved %v): window %v", moved, w)
+		}
+	}
+}
+
 // Headless render check: the Timeline zoomed to a fifth of the capture, the bar on the overview.
 func TestRenderTimelineZoomed(t *testing.T) {
 	for _, p := range palettes {

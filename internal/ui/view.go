@@ -38,6 +38,9 @@ type player struct {
 	lastNow   time.Time
 	started   bool
 	cancelled bool // indexing was cancelled; what was indexed stays
+
+	follow bool          // a narrowed window moves with the playhead; see followPlayhead
+	seen   time.Duration // the playhead when followPlayhead last looked
 }
 
 func (p *player) speed() float64 { return speeds[p.speedIdx] }
@@ -64,6 +67,7 @@ func (p *player) seek(t time.Duration) {
 	}
 	span := p.capture.Span()
 	p.playhead = min(max(t, span.Start), span.End)
+	p.follow = true
 }
 
 // step moves the playhead by a twentieth of the capture, forward or back.

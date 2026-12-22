@@ -373,3 +373,4 @@ Unit tests on hand-built tables (`internal/detect`); the per-kind tests on pmgen
 | Test | Proves | Venue |
 |---|---|---|
 | Resuming with Space after 5 s without a frame goes on from where it paused, at 1× (`TestResumeAfterPause`) | #79 | **LOCAL**; CI |
+| Timeline: zooming, Shift+wheel and the strip put the window anywhere, off the playhead too, and it stays (`TestTimelineWindowStaysWherePut`); playing leaves it there and it follows again once the playhead comes into it or crosses it, or on a seek; playing again from the end (`TestTimelineFollowsAgain`) | #80, D310 | **LOCAL**; CI |
