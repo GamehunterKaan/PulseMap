@@ -314,6 +314,7 @@ Unit tests on hand-built tables (`internal/detect`); the per-kind tests on pmgen
 | 250 dead hosts swept with three SYNs each beside 25 answered connections: no `context.one-way`, the sweep stays high (`TestDeadHostsAreNotOneWay`); a one-way capture's scan is still graded down (`TestCaptureWideDetectors`) | #69 | **LOCAL**; CI |
 | `spike.conversation` switched off: the endpoints' spikes one conversation makes show as `spike.endpoint`, not nowhere; switched on they fold as before (`TestSpikeFoldsOnlyIntoAKindSwitchedOn`) | #70, D208(3) | **LOCAL**; CI |
 | DNS-port volume with 20,000 sources over the threshold on 200,000 flows takes one pass (5 s allowed; a pass a source took over 10 s), each source with its own flows, whichever side was seen first (`TestDNSVolumeManySources`) | #71 | **LOCAL**; CI |
+| One host failing on 9,000 ports, 270,000 flows, is one `conn.failed` finding with all its flows, and another host's 25 failures are found beside it, none omitted (`TestOneHostCantCrowdOutAnother`) | #72, D180(7) | **LOCAL**; CI |
 
 ### M3 track C: the Findings window
 

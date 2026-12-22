@@ -80,7 +80,8 @@ func (r *run) heaviest(fs []finding) []finding {
 	return out
 }
 
-// compact keeps the heaviest maxPerKind findings of kind in out, as finish would, and counts the
+// compact merges the findings of kind in out that share an identity, as finish would, so one
+// subject's many can't push the others out (#72), then keeps the heaviest maxPerKind and counts the
 // rest as dropped.
 func (r *run) compact(kind string) {
 	var of []finding
@@ -92,11 +93,15 @@ func (r *run) compact(kind string) {
 			rest = append(rest, f)
 		}
 	}
-	slices.SortStableFunc(of, rank)
-	r.out = append(rest, of[:maxPerKind]...)
-	r.dropped[kind] += len(of) - maxPerKind
-	r.perKind[kind] = maxPerKind
-	r.floor[kind] = of[maxPerKind-1]
+	of = merge(of)
+	if len(of) > maxPerKind {
+		slices.SortStableFunc(of, rank)
+		r.dropped[kind] += len(of) - maxPerKind
+		of = of[:maxPerKind]
+		r.floor[kind] = of[maxPerKind-1]
+	}
+	r.out = append(rest, of...)
+	r.perKind[kind] = len(of)
 }
 
 func secs(v float64) time.Duration { return time.Duration(v * float64(time.Second)) }

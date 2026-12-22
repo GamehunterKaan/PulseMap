@@ -1978,6 +1978,12 @@ SYNs and RSTs. The engine's SYN and RST counts stop at 255: past that only a pur
 *The price:* a port pair reused 255 times or more without one pure ACK from the opener would read
 as not completed; a handshake's third packet is one.
 
+**D291. Findings about one subject are joined before a kind's lightest are dropped (track B,
+2026-12-22).** Amends D180(7) for #72. *Decision:* when a kind passes 4,000 findings while a pass
+runs, those with one identity are joined first, so one host failing on thousands of ports holds one
+place, not all 1,000. *The price:* D180(7)'s remains only once 1,000 distinct subjects are kept: a
+lighter finding about one of them is then counted as omitted, not joined.
+
 **D310. The Timeline's window stays where the user puts it (the product owner, 2026-12-22).**
 Amends D125(4). The window was brought back to the playhead on every frame, so it couldn't be zoomed
 or moved away from it (#80). *Decision:* the window follows the playhead only while it holds it. Once

@@ -47,3 +47,30 @@ func TestMergeSpansKeepsTheLongest(t *testing.T) {
 }
 
 func timeUnit(i int) time.Duration { return time.Duration(i) * time.Millisecond }
+
+// One host's thousands of failing ports are one finding, so they can't push another host's out
+// while the kind has room (#72).
+func TestOneHostCantCrowdOutAnother(t *testing.T) {
+	b := newBuilder()
+	fail := func(src string, sport uint16, dst string, dport uint16, at time.Duration) {
+		b.seen(b.flow(engine.ProtoTCP, src, sport, dst, dport, at, 1, 0), engine.SeenSYN, 0)
+	}
+	for i := range 25 {
+		fail("10.5.0.1", uint16(2000+i), "10.0.0.77", 443, time.Duration(i)*time.Second)
+	}
+	const ports, tries = 9000, 30 // compacted twice while the pass runs
+	for p := range ports {
+		for i := range tries {
+			fail(host("10.6", i), 4000, "10.0.0.1", uint16(1+p), time.Duration(p)*time.Second/10+time.Duration(i))
+		}
+	}
+	in := b.done()
+	fs, omitted := detect(in, resolve(Config{}))
+	noisy, quiet := ofKind(in, fs, "conn.failed", "10.0.0.1"), ofKind(in, fs, "conn.failed", "10.0.0.77")
+	if len(noisy) != 1 || len(quiet) != 1 || omitted["conn.failed"] != 0 {
+		t.Fatalf("%d findings on the noisy host, %d on the other, %d omitted; want 1, 1, 0", len(noisy), len(quiet), omitted["conn.failed"])
+	}
+	if len(noisy[0].members) != ports*tries || !increasing(noisy[0].members) {
+		t.Errorf("the noisy host's finding has %d flows, want all %d in order", len(noisy[0].members), ports*tries)
+	}
+}

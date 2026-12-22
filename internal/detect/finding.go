@@ -213,6 +213,7 @@ func identity(f *finding) string {
 // higher grade, and the numbers of the heavier.
 func merge(fs []finding) []finding {
 	at := make(map[string]int, len(fs))
+	added := map[int][]engine.FlowID{} // the flows joining out[i], sorted in once at the end
 	out := fs[:0]
 	for _, f := range fs {
 		id := identity(&f)
@@ -227,7 +228,7 @@ func merge(fs []finding) []finding {
 			g.nums, g.weight = f.nums, f.weight
 		}
 		g.grade = max(g.grade, f.grade)
-		g.members = sortedIDs(append(slices.Clone(g.members), f.members...))
+		added[i] = append(added[i], f.members...)
 		g.more += f.more
 		var more int
 		g.spans, more = mergeSpans(append(slices.Clone(g.spans), f.spans...))
@@ -235,5 +236,24 @@ func merge(fs []finding) []finding {
 			g.nums = append(slices.DeleteFunc(slices.Clone(g.nums), func(n num) bool { return n.key == nSpansMore }), num{nSpansMore, int64(more)})
 		}
 	}
+	for i, ids := range added {
+		out[i].members = union(out[i].members, sortedIDs(ids))
+	}
 	return out
+}
+
+// union joins two sorted lists of distinct IDs into a new one.
+func union(a, b []engine.FlowID) []engine.FlowID {
+	out := make([]engine.FlowID, 0, len(a)+len(b))
+	for len(a) > 0 && len(b) > 0 {
+		switch {
+		case a[0] < b[0]:
+			out, a = append(out, a[0]), a[1:]
+		case a[0] > b[0]:
+			out, b = append(out, b[0]), b[1:]
+		default:
+			out, a, b = append(out, a[0]), a[1:], b[1:]
+		}
+	}
+	return append(append(out, a...), b...)
 }

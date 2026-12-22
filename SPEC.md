@@ -143,7 +143,7 @@ probe answered by RST alone is refused and counts as unanswered. A connection at
 once its opener goes on after the SYN (D180(3)); data or FIN on the SYN itself isn't that (D290). `context.one-way` leaves out unanswered SYNs, sent
 again to a host that isn't there. Each kind keeps its heaviest
 1,000 findings (grade, then weight), 10,000 in all, the rest counted as omitted; while a pass runs
-a kind holds at most 4,000, and the record scan's counts become findings only for the heaviest 1,000 of a kind (D25, D182). Flows of later fragments only are no connections (D182(1)). The shared record scan reads `ScanPackets` in batches; ICMP
+a kind holds at most 4,000, those about one subject joined before any is left out, and the record scan's counts become findings only for the heaviest 1,000 of a kind (D25, D182). Flows of later fragments only are no connections (D182(1)). The shared record scan reads `ScanPackets` in batches; ICMP
 messages are counted per endpoint in a window counted in half-window slices, so a burst within
 the window is always seen and one up to 1.5 times as long may be (D181). If the scan fails (a
 damaged block) its kinds find nothing and the error is logged ("pulsemap: detection: reading the
