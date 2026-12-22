@@ -79,6 +79,7 @@ func TestClearIndexCache(t *testing.T) {
 		}
 		t.Fatalf("no available command %q", title)
 	}
+	v.closing.Wait() // the first capture closes off the frame (#82); until then its entry is in use
 	run("Clear index cache")
 	if err := <-v.cleared; err != nil {
 		t.Fatal(err)
