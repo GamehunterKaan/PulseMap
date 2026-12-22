@@ -107,9 +107,9 @@ Invoke-Step 'net/http only in internal/update (D199)' {
     if ($bad) { $bad | Write-Host; throw 'gate: a package other than internal/update imports net/http' }
 }
 # The engine's table caps are lowered, and its indexing held (#31), only by tests.
-Invoke-Step 'SetTableCapsForTest and HoldIndexingForTest only in tests' {
-    $bad = @(git ls-files '*.go' | Where-Object { $_ -notlike '*_test.go' -and $_ -ne 'internal/engine/testhook.go' -and (Select-String -Path $_ -Pattern 'SetTableCapsForTest', 'HoldIndexingForTest' -SimpleMatch -Quiet) })
-    if ($bad) { $bad | Write-Host; throw 'gate: SetTableCapsForTest or HoldIndexingForTest called outside a test' }
+Invoke-Step 'SetTableCapsForTest, HoldIndexingForTest and StallIndexingForTest only in tests' {
+    $bad = @(git ls-files '*.go' | Where-Object { $_ -notlike '*_test.go' -and $_ -ne 'internal/engine/testhook.go' -and (Select-String -Path $_ -Pattern 'SetTableCapsForTest', 'HoldIndexingForTest', 'StallIndexingForTest' -SimpleMatch -Quiet) })
+    if ($bad) { $bad | Write-Host; throw 'gate: SetTableCapsForTest, HoldIndexingForTest or StallIndexingForTest called outside a test' }
 }
 # DLLs loaded by name come from System32 only (#35, D230). The one exception is internal/update's
 # winhttp load: LoadLibraryExW with LOAD_LIBRARY_SEARCH_SYSTEM32.
