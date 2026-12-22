@@ -59,9 +59,16 @@ func TestLayoutWorker(t *testing.T) {
 		t.Fatal("the worker never woke the window")
 	}
 	// Settled, it idles: no further snapshots until something changes.
-	time.Sleep(50 * time.Millisecond)
-	if w.snap.Load() != s {
-		t.Fatal("a settled worker kept publishing")
+	// The snapshot above may be of the loop's last graph, the one after it still to come.
+	for {
+		time.Sleep(50 * time.Millisecond)
+		now := w.snap.Load()
+		if now == s {
+			break
+		}
+		if s = now; time.Now().After(deadline) {
+			t.Fatal("a settled worker kept publishing")
+		}
 	}
 }
 

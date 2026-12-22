@@ -391,13 +391,12 @@ func TestGraphEdgesFadeByInkInPane(t *testing.T) {
 	width := [3]float32{0.8, 1.1, 1.6}
 	mid := toWindow(t, h, layout.FPt(g.size).Mul(0.5))
 	for notches := 0; notches <= 12; notches += 4 {
-		var in, all float64 // counted a pixel at a time along each edge
+		var in float64 // counted a pixel at a time along each edge
 		for tier, segs := range g.segs {
 			for j := 0; j+1 < len(segs); j += 2 {
 				d := segs[j+1].Sub(segs[j])
 				l := math.Hypot(float64(d.X), float64(d.Y))
 				n := int(l) + 1
-				all += l * float64(width[tier])
 				for k := range n {
 					p := segs[j].Add(d.Mul((float32(k) + 0.5) / float32(n)))
 					if p.X >= 0 && p.Y >= 0 && p.X <= float32(g.size.X) && p.Y <= float32(g.size.Y) {
@@ -413,10 +412,17 @@ func TestGraphEdgesFadeByInkInPane(t *testing.T) {
 		if want := fade(in); abs32(got-want) > 0.01 {
 			t.Errorf("%d notches: edges keep %.3f of their alpha, want %.3f by the ink in the pane", notches, got, want)
 		}
-		if notches == 12 && fade(in)-fade(all) < 0.05 { // five times the tolerance above
-			t.Errorf("12 notches: %.3f by the ink in the pane, %.3f by all of it: the case tests little", fade(in), fade(all))
-		}
 		h.scroll(mid, 4)
+	}
+
+	// 200 edges of 500 px in the pane, each running on for nine times that outside it.
+	fixed := Graph{size: image.Pt(1000, 640)}
+	for y := range 200 {
+		fixed.segs[1] = append(fixed.segs[1], f32.Pt(500, float32(y)), f32.Pt(5500, float32(y)))
+	}
+	want := look.edgeDim * max(1/(1+look.fade*200*500*1.1/(1000*640)), look.fadeFloor)
+	if got := fixed.edgeFade(width, 1); abs32(got-want) > 0.001 {
+		t.Errorf("edges mostly outside the pane keep %.3f of their alpha, want %.3f", got, want)
 	}
 }
 
