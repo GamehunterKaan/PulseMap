@@ -5,14 +5,12 @@ import (
 	"fmt"
 	"image"
 	"image/color"
-	"io"
 	"math"
 	"slices"
 	"strings"
 	"time"
 
 	"gioui.org/font"
-	"gioui.org/io/clipboard"
 	"gioui.org/io/event"
 	"gioui.org/io/key"
 	"gioui.org/io/pointer"
@@ -34,7 +32,8 @@ import (
 func init() {
 	registerPane(PaneDetails, func(v *View) pane {
 		p := &Details{s: &v.shared, wake: v.redraw, focused: func() bool { return v.hasFocus(PaneDetails) },
-			handoff: func() { v.startExport(true) }}
+			handoff:     func() { v.startExport(true) },
+			toClipboard: func(s string) { v.toClipboard = &s }}
 		p.reset()
 		return p
 	})
@@ -78,10 +77,11 @@ type detailsDoc struct {
 
 // Details is the Details pane.
 type Details struct {
-	s       *shared
-	wake    func()
-	focused func() bool
-	handoff func() // opens what Details describes in Wireshark
+	s           *shared
+	wake        func()
+	focused     func() bool
+	handoff     func()         // opens what Details describes in Wireshark
+	toClipboard func(s string) // copies s through the window
 
 	doc      detailsDoc
 	building bool
@@ -92,11 +92,10 @@ type Details struct {
 	shown  int // lines that fit, as last drawn
 	rowH   int // a line's height in pixels, as last drawn
 	wheel  wheelSteps
-	clip   string
 }
 
 func (p *Details) reset() {
-	*p = Details{s: p.s, wake: p.wake, focused: p.focused, handoff: p.handoff, cursor: -1, built: make(chan detailsDoc, 1)}
+	*p = Details{s: p.s, wake: p.wake, focused: p.focused, handoff: p.handoff, toClipboard: p.toClipboard, cursor: -1, built: make(chan detailsDoc, 1)}
 }
 
 func (p *Details) stop() {}
@@ -130,10 +129,6 @@ func (p *Details) layout(gtx layout.Context, th *Theme) {
 	if p.s.capture == nil {
 		hint(gtx, th, "No capture open. Open one with Ctrl+O.")
 		return
-	}
-	if p.clip != "" {
-		gtx.Execute(clipboard.WriteCmd{Type: "application/text", Data: io.NopCloser(strings.NewReader(p.clip))})
-		p.clip = ""
 	}
 	p.receive()
 	tot := p.s.totals()
@@ -297,7 +292,7 @@ func (p *Details) commands() []command {
 		{title: "Add or remove item (Details)", keys: ctrlRet, ok: onItem, focused: true, run: func() { p.pick(p.cursor, true) }},
 		{title: "Copy details", keys: []key.Filter{{Name: "C", Required: ctrl}}, ok: func() bool { return len(p.doc.lines) > 0 }, focused: true,
 			run: func() {
-				p.clip = p.text()
+				p.toClipboard(p.text())
 				if p.wake != nil {
 					p.wake()
 				}

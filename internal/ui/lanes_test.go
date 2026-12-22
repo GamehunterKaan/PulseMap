@@ -258,6 +258,18 @@ func TestLanesGrownCapture(t *testing.T) {
 	}
 }
 
+// The hovered bucket's time in a window of 50 years, as one packet stamped 1970 gives (#96).
+func TestLanesBucketStartLongWindow(t *testing.T) {
+	const year = 365 * 24 * time.Hour
+	d := &lanesData{window: engine.Window{Start: -50 * year}, n: 600}
+	for b := range d.n {
+		want := -50*year + time.Duration(b)*(50*year/600)
+		if got := d.bucketStart(b); (got - want).Abs() > time.Millisecond {
+			t.Fatalf("bucket %d starts at %v, want %v", b, got, want)
+		}
+	}
+}
+
 // A cancelled count is dropped: the lanes shown, their scroll and the lane cursor stay (#74).
 func TestLanesCancelledCountDropped(t *testing.T) {
 	h, p := openLanes(t, DarkPalette, image.Pt(1000, 640))

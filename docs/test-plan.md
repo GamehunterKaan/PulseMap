@@ -366,6 +366,11 @@ Unit tests on hand-built tables (`internal/detect`); the per-kind tests on pmgen
 | A menu of 48 entries in a 400 px window: 15 shown inside it, the wheel reaches the last, a click runs the entry under the pointer, ↑ ↓ bring the chosen one into view; its picture in both themes (`TestMenuTallerThanWindow`) | #77, D300 | **LOCAL**; CI |
 | A click on a menu entry that is off, or on the menu's edge, leaves it open; outside closes it (`TestMenuPressInside`) | #78 | **LOCAL**; CI |
 | The Kinds checklist keeps its place after each Enter, so ↓ goes on from there (`TestFindingsKindsKeepPlace`) | #96 | **LOCAL**; CI |
+| Flows by "First seen": a flow seen before the capture's first packet comes first (`TestFlowsSortNegativeFirstSeen`; failed before) | #96, SPEC 2.1 | **LOCAL**; CI |
+| Rows copied from Flows reach the clipboard with the pane behind another tab, never over something copied after them, and of two copies the later one counts (`TestFlowsCopyWhileHidden`; failed before) | #96 | **LOCAL**; CI |
+| Lanes: every bucket's time in a 50-year window (`TestLanesBucketStartLongWindow`; overflowed before from bucket 6) | #96 | **LOCAL**; CI |
+| "Findings strength…", "Findings kinds…" and "Search findings" run with the pane too small do nothing once it is larger (`TestFindingsCommandTooSmall`; failed before) | #96 | **LOCAL**; CI |
+| A rule's Strength menu opened by keyboard gives it back to the button on Escape and on a choice, the pane not scrolled (`TestSettingsStrengthMenuKeepsFocus`); a rule's fault is underlined in its place after leading spaces (`TestWatchRuleFaultAfterSpaces`); both failed before | #96, D43 | **LOCAL**; CI |
 
 ### M4 track B: release (D149)
 

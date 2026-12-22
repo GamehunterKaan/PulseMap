@@ -327,6 +327,60 @@ func TestFlowsCursorMovedDuringSort(t *testing.T) {
 	}
 }
 
+// A flow first seen before the capture's first packet (SPEC 2.1) sorts before the others (#96).
+func TestFlowsSortNegativeFirstSeen(t *testing.T) {
+	fa := []engine.FlowActivity{{Flow: 0, First: 5}, {Flow: 1, First: -5}, {Flow: 2, First: 1}}
+	for _, c := range []struct {
+		desc bool
+		want []uint32
+	}{{false, []uint32{1, 2, 0}}, {true, []uint32{0, 2, 1}}} {
+		if got := sortFlows(fa, make([]engine.Flow, 3), nil, nil, flowFirst, c.desc); !slices.Equal(got, c.want) {
+			t.Errorf("first seen 5, -5, 1, descending %v: order %v, want %v", c.desc, got, c.want)
+		}
+	}
+}
+
+// Rows copied off the frame reach the clipboard with Flows behind another tab, and never over
+// something copied after them; of two copies the later one counts (#96).
+func TestFlowsCopyWhileHidden(t *testing.T) {
+	h, p := openFlows(t, DarkPalette, image.Pt(1280, 1000))
+	made := make(chan struct{}, 8)
+	p.wake = func() { made <- struct{}{} }
+	copied := func() string {
+		h.frame()
+		_, b, _ := h.r.WriteClipboard()
+		return string(b)
+	}
+	p.copyRows()
+	h.v.dock.Show(PaneTimeline)
+	<-made
+	if got := copied(); !strings.HasPrefix(got, flowsCopyHeader) {
+		t.Fatalf("with Flows hidden the clipboard got %q", got)
+	}
+
+	p.copyRows()
+	<-made
+	other := "something else"
+	h.v.toClipboard = &other
+	if got := copied(); got != other {
+		t.Fatalf("copied last %q, the clipboard got %q", other, got)
+	}
+	h.v.dock.Show(PaneFlows)
+	if got := copied(); got != "" && got != other {
+		t.Fatalf("the rows copied before came over %q: %q", other, got)
+	}
+
+	p.copyRows() // the first flow's, not yet taken when the second's is asked for
+	<-made
+	p.t.cursor = 1
+	p.copyRows()
+	<-made
+	f := p.flows[p.row(1).Flow]
+	if got, want := copied(), "\t"+addrPort(p.eps[f.A].Addr.String(), f.APort)+"\t"; !strings.Contains(got, want) {
+		t.Fatalf("the second copy, of %q, was dropped: %q", want, got)
+	}
+}
+
 func TestRenderFlows(t *testing.T) {
 	for _, pal := range []Palette{DarkPalette, LightPalette} {
 		t.Run(pal.Name, func(t *testing.T) {

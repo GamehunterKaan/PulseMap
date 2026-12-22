@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"image"
 	"image/color"
-	"io"
 	"net/netip"
 	"slices"
 	"strings"
@@ -13,7 +12,6 @@ import (
 
 	"gioui.org/f32"
 	"gioui.org/font"
-	"gioui.org/io/clipboard"
 	"gioui.org/io/key"
 	"gioui.org/layout"
 	"gioui.org/op"
@@ -97,9 +95,8 @@ type Findings struct {
 	toolH                  int             // the toolbar's height, as last drawn: its controls wrap
 	searchAt               image.Rectangle // the search field, as last drawn; empty when not
 	bold, small            cellText
-	copy                   *string // a finding's text for the clipboard, written on the next frame
-	focusSearch            bool    // give the search field the caret on the next frame
-	later                  func()  // a menu a command asked for, opened once the toolbar is drawn
+	focusSearch            bool   // give the search field the caret on the next frame
+	later                  func() // a menu a command asked for, opened once the toolbar is drawn
 
 	rows      *findingRows      // the served list in words
 	making    bool              // words are being made
@@ -158,10 +155,6 @@ func (p *Findings) layout(gtx layout.Context, th *Theme) {
 		hint(gtx, th, "No capture open. Open one with Ctrl+O.")
 		return
 	}
-	if p.copy != nil {
-		gtx.Execute(clipboard.WriteCmd{Type: "application/text", Data: io.NopCloser(strings.NewReader(*p.copy))})
-		p.copy = nil
-	}
 	list, marks, st := p.s.view().Findings()
 	rules := p.rules()
 	p.receive(list)
@@ -173,12 +166,14 @@ func (p *Findings) layout(gtx layout.Context, th *Theme) {
 	}
 
 	if p.rows == nil || len(p.rows.list) == 0 {
+		p.dropAsked()
 		p.stateText(gtx, th, c, st, p.rows != nil)
 		return
 	}
 	p.choose(marks)
 	p.searchAt = image.Rectangle{}
 	if p.tooSmall(gtx, th, size, len(banners(st))) {
+		p.dropAsked()
 		hint(gtx, th, "Too small for the findings: make the pane larger.")
 		return
 	}
@@ -214,6 +209,10 @@ func (p *Findings) layout(gtx layout.Context, th *Theme) {
 	st0.Pop()
 	p.footer(gtx, th, st, size, foot)
 }
+
+// dropAsked forgets what a command asked of the toolbar, which isn't drawn this frame: done once it
+// is drawn again, it would open a menu or take the caret out of nowhere.
+func (p *Findings) dropAsked() { p.later, p.focusSearch = nil, false }
 
 // sameList reports whether a and b are the same served list: the engine replaces it whole.
 func sameList(a, b []engine.Finding) bool {
@@ -897,7 +896,7 @@ func (p *Findings) commands() []command {
 		{title: "Select finding (Findings)", keys: []key.Filter{{Name: key.NameReturn}, {Name: key.NameEnter}}, ok: has, focused: true,
 			run: func() { p.pick(p.t.cursor, true) }},
 		{title: "Copy finding (Findings)", keys: []key.Filter{{Name: "C", Required: ctrl}}, ok: has, focused: true,
-			run: func() { s := p.row(p.t.cursor).text(); p.copy = &s }},
+			run: func() { p.toClipboard(p.row(p.t.cursor).text()) }},
 	}
 	listed := func() bool { return p.rows != nil && len(p.rows.list) > 0 }
 	for i, s := range findingSorts {

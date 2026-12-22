@@ -509,6 +509,12 @@ func (p *Lanes) click(d *lanesData, pt image.Point, mods key.Modifiers) {
 // setScale sets the scale and keeps it in settings.json (D126(4)).
 func (p *Lanes) setScale(s string) { p.save(s) }
 
+// bucketStart is where bucket b starts. In float64: the window times b overflows int64 in a long
+// capture, such as one with a packet stamped 1970.
+func (d *lanesData) bucketStart(b int) time.Duration {
+	return d.window.Start + time.Duration(float64(d.window.End-d.window.Start)*float64(b)/float64(d.n))
+}
+
 // drawHover shows the lane's numbers: over a bucket, its time and packets each way.
 func (p *Lanes) drawHover(gtx layout.Context, th *Theme, d *lanesData) {
 	lane, b := p.laneAt(d, p.hover.Round())
@@ -518,9 +524,7 @@ func (p *Lanes) drawHover(gtx layout.Context, th *Theme, d *lanesData) {
 	l := d.lanes[lane]
 	rows := []string{p.name(l.Conv)}
 	if b >= 0 {
-		w := d.window.End - d.window.Start
-		t0 := d.window.Start + time.Duration(int64(w)*int64(b)/int64(d.n))
-		rows = append(rows, timeText(p.s.capture.Start(), t0, p.s.capture.Span()), fmt.Sprintf("↑ %d   ↓ %d packets", l.FromA[b].Packets, l.FromB[b].Packets))
+		rows = append(rows, timeText(p.s.capture.Start(), d.bucketStart(b), p.s.capture.Span()), fmt.Sprintf("↑ %d   ↓ %d packets", l.FromA[b].Packets, l.FromB[b].Packets))
 		x := p.plot.Min.X + b*p.plot.Dx()/d.n
 		y := p.plot.Min.Y + (lane-p.top)*p.laneH
 		frame(gtx.Ops, image.Rect(x-1, y, x+p.plot.Dx()/d.n+1, y+p.laneH), max(gtx.Dp(1), 1), th.Playhead)

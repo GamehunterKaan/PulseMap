@@ -444,6 +444,65 @@ func TestSettingsKeyboard(t *testing.T) {
 	}
 }
 
+// A rule's Strength menu opened by keyboard hands it back when it closes, by Escape or by a choice:
+// Tab goes on from the button, and the pane stays where it was (#96).
+func TestSettingsStrengthMenuKeepsFocus(t *testing.T) {
+	h, p := openSettings(t, DarkPalette, image.Pt(1280, 800))
+	h.v.focus = PaneSettings
+	p.newRule(detect.WatchRule{Filter: "tcp"})
+	h.frame()
+	h.frame()
+	h.frame()
+	r := p.rules[0]
+	has := func(tag event.Tag, what string) {
+		t.Helper()
+		if !h.focusCtx().Focused(tag) {
+			t.Fatalf("%s hasn't the keyboard", what)
+		}
+	}
+	has(&r.name, "the rule's name")
+	for _, choice := range []string{"", "    High"} {
+		h.press(key.NameTab, 0)
+		has(&r.gradeBtn, "Strength")
+		first := p.first
+		h.press(key.NameReturn, 0)
+		if !h.v.menu.open {
+			t.Fatal("Enter on Strength opened no menu")
+		}
+		if choice == "" {
+			h.press(key.NameEscape, 0)
+		} else {
+			h.chooseEntry(choice)
+			h.frame()
+		}
+		has(&r.gradeBtn, "Strength, its menu closed")
+		if h.v.menu.open || p.first != first {
+			t.Fatalf("menu open %v, the first row %d, was %d", h.v.menu.open, p.first, first)
+		}
+		h.press(key.NameTab, 0)
+		has(&r.least, "the least packets, after Strength")
+		h.press(key.NameTab, key.ModShift)
+		h.press(key.NameTab, key.ModShift)
+		has(&r.name, "the rule's name again")
+	}
+	if r.grade != "high" {
+		t.Fatalf("the grade is %q after choosing High", r.grade)
+	}
+}
+
+// A watch rule's fault is marked where it is in the field, spaces before the filter included (#96).
+func TestWatchRuleFaultAfterSpaces(t *testing.T) {
+	for _, lead := range []string{"", "   "} {
+		r := newRule(detect.WatchRule{Filter: lead + "host 10.0.0.1 and prot 5"})
+		if r.err == nil {
+			t.Fatal("no fault found")
+		}
+		if got := r.filter.Text()[r.err.Pos:r.err.End]; got != "prot" {
+			t.Errorf("with %d spaces before it, %q is marked, want \"prot\"", len(lead), got)
+		}
+	}
+}
+
 // noteOf is what a threshold's field says about its text, if anything.
 func noteOf(vs *valueSetting) string {
 	_, note := vs.value()

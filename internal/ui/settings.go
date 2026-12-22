@@ -62,6 +62,7 @@ type Settings struct {
 	// A rule just added: scrolled into view next frame, and its name given the caret.
 	reveal    *ruleSetting
 	focusName bool
+	gradeMenu *ruleSetting // whose Strength menu the keyboard opened, while it is open
 	// The keyboard (D43): the control Tab moved to, given focus once drawn, and its row, scrolled
 	// into view; and where each button was drawn this frame, for the focus ring.
 	focusTo   event.Tag
@@ -413,6 +414,14 @@ func (s *Settings) layout(gtx layout.Context, th *Theme) {
 		for _, t := range r.tags {
 			items = append(items, focusItem{t, i})
 		}
+	}
+	if s.gradeMenu != nil && !s.v.menu.open {
+		for _, it := range items {
+			if it.tag == event.Tag(&s.gradeMenu.gradeBtn) {
+				s.focusTo, s.revealRow = it.tag, it.row
+			}
+		}
+		s.gradeMenu = nil
 	}
 	cur := -1
 	for i, it := range items {

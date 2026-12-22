@@ -4,13 +4,11 @@ import (
 	"cmp"
 	"fmt"
 	"image"
-	"io"
 	"math"
 	"slices"
 	"strconv"
 	"strings"
 
-	"gioui.org/io/clipboard"
 	"gioui.org/io/key"
 	"gioui.org/layout"
 
@@ -76,7 +74,7 @@ type Flows struct {
 	sorting bool           // an order is being made
 	sorted  chan flowOrder // the order made off the frame
 
-	copied chan string // rows copied off the frame, for the clipboard
+	copied chan string // the last copy's rows, made off the frame, for the clipboard; nil: none
 
 	health   *flowHealth // the TCP health counts, as of healthAt
 	healthAt uint64      // the capture's Changes() when health was taken
@@ -163,7 +161,7 @@ func (p *Flows) refreshHealth() {
 // channels and is dropped.
 func (p *Flows) reset() {
 	*p = Flows{s: p.s, wake: p.wake, focused: p.focused, t: table{cols: flowColumns},
-		sortCol: flowPackets, desc: true, sorted: make(chan flowOrder, 1), copied: make(chan string, 1)}
+		sortCol: flowPackets, desc: true, sorted: make(chan flowOrder, 1)}
 }
 
 func (p *Flows) stop() {}
@@ -174,11 +172,6 @@ func (p *Flows) layout(gtx layout.Context, th *Theme) {
 		return
 	}
 	p.flows, p.eps = p.s.capture.Flows(), p.s.capture.Endpoints()
-	select {
-	case s := <-p.copied:
-		gtx.Execute(clipboard.WriteCmd{Type: "application/text", Data: io.NopCloser(strings.NewReader(s))})
-	default:
-	}
 	p.receive()
 	p.refreshHealth()
 	// Below room for the header, two rows and the footer, or the protocol and some of A, say so
@@ -360,7 +353,7 @@ func sortFlows(fa []engine.FlowActivity, flows []engine.Flow, eps []engine.Endpo
 		case flowResent, flowZeroWin, flowDupACK:
 			key[i], _, _ = hl.count(f, a.Flow, col) // blank and "—" sort as 0
 		case flowFirst:
-			key[i] = uint64(a.First)
+			key[i] = uint64(a.First) ^ 1<<63 // before the first packet is negative (SPEC 2.1): first
 		case flowDuration:
 			key[i] = uint64(a.Last - a.First)
 		}
@@ -412,12 +405,13 @@ func (p *Flows) selectRange() {
 	p.s.selectOnly(selFlows, ids...)
 }
 
-// copyRows puts the selected flows' rows, in the order shown, on the clipboard as tab-separated
-// text with a header; with no flow selected, the cursor's row. Exact numbers, for a spreadsheet.
-// Many rows take a while, so the text is made off the frame.
 // flowsCopyHeader is Copy's first line: the columns in table order.
 const flowsCopyHeader = "Protocol\tA\tB\tPackets\tBytes\tA→B packets\tB→A packets\tResent or out of order\tZero windows\tDuplicate ACKs\tFirst seen (s)\tDuration (s)\n"
 
+// copyRows puts the selected flows' rows, in the order shown, on the clipboard as tab-separated
+// text with a header; with no flow selected, the cursor's row. Exact numbers, for a spreadsheet.
+// Many rows take a while, so the text is made off the frame; flushClipboard writes it, whether or
+// not the pane is in front, unless something else was copied meanwhile.
 func (p *Flows) copyRows() {
 	o, flows, eps := p.shown, p.flows, p.eps
 	rows := []int{p.t.cursor}
@@ -429,7 +423,8 @@ func (p *Flows) copyRows() {
 			}
 		}
 	}
-	out, wake, hl := p.copied, p.wake, p.health
+	out, wake, hl := make(chan string, 1), p.wake, p.health
+	p.copied = out
 	go func() {
 		var b strings.Builder
 		b.WriteString(flowsCopyHeader)
@@ -446,10 +441,7 @@ func (p *Flows) copyRows() {
 				addrPort(eps[f.B].Addr.String(), f.BPort), fa.Packets, fa.Bytes, fa.FromA.Packets, fa.FromB.Packets,
 				health(flowResent), health(flowZeroWin), health(flowDupACK), fa.First.Seconds(), (fa.Last - fa.First).Seconds())
 		}
-		select {
-		case out <- b.String():
-		default: // a copy not yet taken: this one is dropped
-		}
+		out <- b.String()
 		if wake != nil {
 			wake()
 		}

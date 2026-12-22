@@ -395,11 +395,6 @@ func (c *cellText) glyph(r rune) text.Glyph {
 	return g
 }
 
-// draw writes s in the box at (x, y), w wide and h high, against its right edge if right.
-func (c *cellText) draw(gtx layout.Context, th *Theme, s string, x, y, w, h int, right bool) {
-	c.paint(gtx, s, x, y, w, h, right, th.Text)
-}
-
 // width is how wide s draws.
 func (c *cellText) width(s string) int {
 	var adv fixed.Int26_6
@@ -443,7 +438,7 @@ func (c *cellText) fitPaint(gtx layout.Context, s string, x, y, w, h int, right 
 	}
 }
 
-// paint is draw in colour col.
+// paint writes s in col in the box at (x, y), w wide and h high, against its right edge if right.
 func (c *cellText) paint(gtx layout.Context, s string, x, y, w, h int, right bool, col color.NRGBA) {
 	if s == "" {
 		return

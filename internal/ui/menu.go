@@ -437,9 +437,19 @@ func drawMark(gtx layout.Context, box image.Rectangle, m menuMark, c, muted colo
 	}
 }
 
-// flushClipboard carries out what a menu entry asked of the clipboard, which needs a frame's
-// context.
+// flushClipboard carries out what a menu entry or a pane's Copy asked of the clipboard, which needs
+// a frame's context. The last asked for wins.
 func (v *View) flushClipboard(gtx layout.Context) {
+	flows := v.panes[PaneFlows].(*Flows)
+	if v.toClipboard != nil {
+		flows.copied = nil // asked for before this: it would overwrite it
+	} else {
+		select {
+		case s := <-flows.copied:
+			v.toClipboard, flows.copied = &s, nil
+		default:
+		}
+	}
 	if v.toClipboard != nil {
 		gtx.Execute(clipboard.WriteCmd{Type: "application/text", Data: io.NopCloser(strings.NewReader(*v.toClipboard))})
 		v.toClipboard = nil

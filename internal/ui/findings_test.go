@@ -458,6 +458,30 @@ func TestFindingsKindsKeepPlace(t *testing.T) {
 	}
 }
 
+// A command run with the pane too small to draw its controls does nothing later, once it is larger
+// (#96).
+func TestFindingsCommandTooSmall(t *testing.T) {
+	h, p := findingsHarness(t, DarkPalette, image.Pt(1280, 800))
+	big := h.size
+	for _, title := range []string{"Findings strength…", "Findings kinds…", "Search findings"} {
+		h.size = image.Pt(640, 260)
+		h.frame()
+		if !p.searchAt.Empty() {
+			t.Fatal("the pane isn't too small")
+		}
+		h.run(title)
+		h.size = big
+		h.frame()
+		h.frame()
+		if p.searchAt.Empty() {
+			t.Fatal("the pane is still too small")
+		}
+		if h.v.menu.open || h.focusCtx().Focused(&p.search) {
+			t.Errorf("%q acted once the pane was larger", title)
+		}
+	}
+}
+
 // Every Findings control is also a command (D42): search, strength, kinds and both toggles. A
 // command brings the pane to the front first: here it starts as a tab behind Details.
 func TestFindingsCommands(t *testing.T) {

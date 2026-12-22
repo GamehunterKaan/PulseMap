@@ -558,7 +558,8 @@ dir       = "src" | "dst"
   focused pane. Space or Enter presses a box or button; while a control has the keyboard the
   window's plain-key shortcuts pause as for a field. A button with the keyboard has a 2 dp ring,
   a field a 2 dp border, in the focus colour. A button that goes when pressed hands the keyboard
-  on: Reset to its field, Reset all to the first box, Delete to Add rule. A warning (a rule's
+  on: Reset to its field, Reset all to the first box, Delete to Add rule. A Strength menu opened by
+  keyboard hands it back to its button. A warning (a rule's
   error, a threshold's note) is never shortened: it wraps onto as many lines as it needs, under
   its field, and its row grows; so do the rules' two notes, the only place rules are explained;
   a kind's help and hints may end in "…". A row taller than the pane makes
@@ -769,7 +770,8 @@ dir       = "src" | "dst"
     the first and last row (Home, End and Space stay window-wide, D69); with Shift they select
     from the anchor to the cursor. Enter selects the cursor's row, Ctrl+Enter adds or removes it.
     Ctrl+C copies the selected flows' rows in the order shown, or the cursor's row with no flow
-    selected, as tab-separated text with a header and exact numbers.
+    selected, as tab-separated text with a header and exact numbers; made off the frame, it reaches
+    the clipboard wherever the user has gone, unless something else was copied meanwhile.
   - The wheel scrolls 3 rows a notch, and parts of a notch, as a touchpad sends, add up, here and
     in every pane that scrolls by rows (#76); the scroll bar's thumb drags, a click on its track pages.
     The first row shown is kept as an index, so the last row lands exactly at any length. The

@@ -62,7 +62,8 @@ func newRule(w detect.WatchRule) *ruleSetting {
 // check finds the filter's fault, if any: none for an empty filter, a rule not yet written.
 func (r *ruleSetting) check() {
 	r.err = nil
-	t := strings.TrimSpace(r.filter.Text())
+	whole := r.filter.Text()
+	t := strings.TrimSpace(whole)
 	if t == "" {
 		return
 	}
@@ -71,7 +72,10 @@ func (r *ruleSetting) check() {
 		if !errors.As(err, &fe) {
 			fe = &engine.FilterError{Msg: err.Error()}
 		}
-		r.err = fe
+		at := *fe // where it is in the field, spaces before the filter included
+		lead := strings.Index(whole, t)
+		at.Pos, at.End = at.Pos+lead, at.End+lead
+		r.err = &at
 	}
 }
 
@@ -92,6 +96,9 @@ func (s *Settings) ruleEvents(gtx layout.Context, r *ruleSetting) (changed, del 
 		return true, true
 	}
 	if r.gradeBtn.Clicked(gtx) {
+		if gtx.Focused(&r.gradeBtn) {
+			s.gradeMenu = r // the menu takes the keyboard: it comes back once closed
+		}
 		var entries []menuEntry
 		for _, g := range watchGrades {
 			entries = append(entries, menuEntry{title: gradeTitle(g), mark: choiceMark(r.grade == g), enabled: true, run: func() {
