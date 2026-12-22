@@ -360,6 +360,9 @@ Unit tests on hand-built tables (`internal/detect`); the per-kind tests on pmgen
 | Lanes while the capture grows: the running count goes on and the lanes drawn stay; zooming, moving the window or going back to the whole capture cancels it and says it is counting (`TestLanesGrownCapture`); a cancelled count is dropped, the lanes, scroll and cursor kept (`TestLanesCancelledCountDropped`) | #74, SPEC 6 | **LOCAL**; CI |
 | Flows: a click and Shift+click while a sort runs keep the cursor and the anchor on those flows when the order lands, the cursor in view (`TestFlowsCursorMovedDuringSort`; failed before) | #75 | **LOCAL**; CI |
 | Twelve twelfths of a wheel notch scroll what one notch does, step by step, and a notch back undoes it: Flows down and sideways, Findings, Details, Lanes, and Settings with the pointer over its controls (`TestWheelPartsAddUp`; failed before in all but sideways) | #76 | **LOCAL**; CI |
+| A menu of 48 entries in a 400 px window: 15 shown inside it, the wheel reaches the last, a click runs the entry under the pointer, ↑ ↓ bring the chosen one into view; its picture in both themes (`TestMenuTallerThanWindow`) | #77, D300 | **LOCAL**; CI |
+| A click on a menu entry that is off, or on the menu's edge, leaves it open; outside closes it (`TestMenuPressInside`) | #78 | **LOCAL**; CI |
+| The Kinds checklist keeps its place after each Enter, so ↓ goes on from there (`TestFindingsKindsKeepPlace`) | #96 | **LOCAL**; CI |
 
 ### M4 track B: release (D149)
 

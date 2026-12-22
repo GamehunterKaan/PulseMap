@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"fmt"
 	"image"
 	"image/color"
 	"io"
@@ -216,6 +217,73 @@ func TestMenuPlace(t *testing.T) {
 	m.at = image.Pt(10, 10)
 	if r := m.place(image.Pt(1000, 800), image.Pt(260, 140)); r.Min != m.at {
 		t.Fatalf("placed at %v", r)
+	}
+}
+
+// A press on an entry that is off, or on the menu's edge, leaves it open; one outside closes it (#78).
+func TestMenuPressInside(t *testing.T) {
+	h := newHarness(t, DarkPalette, "../../testdata/small.pcap", image.Pt(1000, 640), 0.5)
+	h.v.menu.show(image.Pt(300, 200), []menuEntry{{title: "off"}, {title: "on", enabled: true, run: func() {}}})
+	h.frame()
+	h.frame()
+	for _, pt := range []f32.Point{{X: 340, Y: 200 + menuPadDp + menuRowDp/2}, {X: 340, Y: 201}} {
+		h.click(pt, 0)
+		if !h.v.menu.open {
+			t.Fatalf("a click at %v, inside, closed the menu", pt)
+		}
+	}
+	h.click(f32.Pt(290, 210), 0)
+	if h.v.menu.open {
+		t.Fatal("a click outside left the menu open")
+	}
+}
+
+// A menu with more entries than the window has room for stays in it and scrolls: the wheel shows the
+// last entries, a click runs the one under the pointer, and ↑ ↓ bring the chosen one into view (#77).
+func TestMenuTallerThanWindow(t *testing.T) {
+	for _, pal := range []Palette{DarkPalette, LightPalette} {
+		t.Run(pal.Name, func(t *testing.T) {
+			size := image.Pt(1000, 400)
+			h := newHarness(t, pal, "../../testdata/small.pcap", size, 0.5)
+			m := &h.v.menu
+			ran := -1
+			entries := make([]menuEntry, 48)
+			for i := range entries {
+				entries[i] = menuEntry{title: fmt.Sprint("Entry ", i), mark: markBoxOn, enabled: true, run: func() { ran = i }}
+			}
+			inView := func(i int) bool { return !m.markAt[i].Empty() && m.markAt[i].In(image.Rectangle{Max: size}) }
+			open := func() {
+				m.show(image.Pt(300, 200), entries)
+				h.frame()
+				h.frame()
+			}
+			open()
+			if !inView(0) || inView(47) || m.shown != 15 {
+				t.Fatalf("opened: entry 0 at %v, 47 at %v, %d shown", m.markAt[0], m.markAt[47], m.shown)
+			}
+			checkGraphRender(t, "menu_tall", pal, h.screenshot())
+			h.scroll(f32.Pt(340, 200), -100)
+			if inView(0) || !inView(47) || !m.open {
+				t.Fatalf("scrolled to the end: entry 0 at %v, 47 at %v, open %v", m.markAt[0], m.markAt[47], m.open)
+			}
+			at := m.markAt[46].Min
+			h.click(f32.Pt(float32(at.X+40), float32(at.Y)), 0)
+			if ran != 46 || m.open {
+				t.Fatalf("a click on entry 46 ran %d, open %v", ran, m.open)
+			}
+			open()
+			for i := range 20 {
+				h.press(key.NameDownArrow, 0)
+				if m.sel != i || !inView(i) {
+					t.Fatalf("↓ %d times: entry %d chosen, at %v", i+1, m.sel, m.markAt[i])
+				}
+			}
+			open()
+			h.press(key.NameUpArrow, 0)
+			if m.sel != 47 || !inView(47) {
+				t.Fatalf("↑ from none: entry %d chosen", m.sel)
+			}
+		})
 	}
 }
 

@@ -437,6 +437,27 @@ func TestFindingsKindsClick(t *testing.T) {
 	}
 }
 
+// Ticking kinds by keyboard: after each Enter the checklist, shown again, keeps its place, so ↓
+// goes on from there (#96).
+func TestFindingsKindsKeepPlace(t *testing.T) {
+	h, p := findingsHarness(t, DarkPalette, image.Pt(1280, 800))
+	p.kindsMenu()
+	h.frame()
+	for range 3 {
+		h.press(key.NameDownArrow, 0)
+	}
+	was := h.v.menu.sel
+	h.press(key.NameReturn, 0)
+	if !h.v.menu.open || h.v.menu.sel != was || h.v.menu.entries[was].mark != markBoxOff {
+		t.Fatalf("Enter on entry %d: open %v, on entry %d", was, h.v.menu.open, h.v.menu.sel)
+	}
+	h.press(key.NameDownArrow, 0)
+	h.press(key.NameReturn, 0)
+	if h.v.menu.sel != was+1 || h.v.menu.entries[was+1].mark != markBoxOff {
+		t.Fatalf("then ↓ and Enter: on entry %d, want %d", h.v.menu.sel, was+1)
+	}
+}
+
 // Every Findings control is also a command (D42): search, strength, kinds and both toggles. A
 // command brings the pane to the front first: here it starts as a tab behind Details.
 func TestFindingsCommands(t *testing.T) {

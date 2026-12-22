@@ -2016,3 +2016,9 @@ save: the theme, the Lanes scale, and each threshold, kind switched off and watc
 Saves run on their own goroutine, as the layout's do; closing waits for them. An open copy doesn't
 pick up another's changes until it starts again. `layout.json` stays whole: the last copy to change
 it wins. *The price:* a rule edited in both copies is kept twice, once as each left it.
+
+**D300. A menu too tall for the window scrolls (track C, 2026-12-22).** #77: Findings' Kinds menu can
+have 48 lines of 26 dp and lost its end below a window's edge. *Decision:* a menu shows as many whole
+entries as the window has room for; the wheel (three entries a notch) and ↑ ↓ scroll it, and a bar at
+its right says where it is, as in Lanes. No columns or submenus: one long menu exists, and it is a
+checklist read downwards.

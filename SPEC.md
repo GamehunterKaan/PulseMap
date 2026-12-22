@@ -405,7 +405,9 @@ dir       = "src" | "dst"
   Copy, which puts the item's text on the clipboard: an endpoint's address, a conversation's two,
   a flow's protocol and its ends with their ports. Shift+F10 ("Open menu") and the Menu key open
   it for the focused pane's keyboard item, below its line; ↑ ↓ choose, Enter runs, Escape or a
-  press outside closes it, and the window's shortcuts wait while it is open. A pane joins by
+  press outside closes it, and the window's shortcuts wait while it is open. Every menu, a pane's
+  drop-downs too, that has more entries than the window has room for shows as many as fit and
+  scrolls by the wheel and by ↑ ↓, with a bar at its right (D300). A pane joins by
   naming the item at a point and its keyboard item (`menuer`, pane.go's seam). The items are what
   a click selects: in the Graph a node (a folded one's Copy gives its prefix, and its menu offers
   Unfold or Fold), a summed edge (its conversations; Copy gives the two names) and a subnet's

@@ -4,6 +4,7 @@ import (
 	"image"
 	"image/color"
 	"io"
+	"math"
 	"net/netip"
 	"strings"
 
@@ -99,12 +100,15 @@ type contextMenu struct {
 	at      image.Point // where it was asked for, in the window
 	entries []menuEntry
 	sel     int               // the entry ↑ ↓ choose; -1: none
-	markAt  []image.Rectangle // each entry's mark, in the window, last frame (tests)
+	top     int               // the first entry shown, in a window too low for them all (#77)
+	shown   int               // entries that fit, last frame
+	markAt  []image.Rectangle // each entry's mark, in the window, last frame; empty when not shown (tests)
 	clicks  []widget.Clickable
 	focus   bool // take the keys on the next frame
-	keys    struct{}
-	scrim   struct{}
-	panel   struct{}
+	wheel   wheelSteps
+	keys    byte // event tags, not struct{}: those share one address (#78)
+	scrim   byte
+	panel   byte
 }
 
 func (m *contextMenu) show(at image.Point, entries []menuEntry) {
@@ -209,7 +213,7 @@ func commandKeys(c *command) string {
 	return shortcutText(c.keys[0])
 }
 
-// moveSel moves the chosen entry by d, skipping disabled ones.
+// moveSel moves the chosen entry by d, skipping disabled ones, and shows it.
 func (m *contextMenu) moveSel(d int) {
 	n := len(m.entries)
 	i := m.sel
@@ -220,6 +224,7 @@ func (m *contextMenu) moveSel(d int) {
 		i = (i + d + n) % n
 		if m.entries[i].enabled {
 			m.sel = i
+			m.top = max(min(m.top, i), i-m.shown+1)
 			return
 		}
 	}
@@ -228,17 +233,25 @@ func (m *contextMenu) moveSel(d int) {
 func (m *contextMenu) run(i int) {
 	m.open = false
 	if i >= 0 && i < len(m.entries) && m.entries[i].enabled {
+		sel, top := m.sel, m.top
 		m.entries[i].run()
+		if m.open { // a checklist, shown again: it keeps its place
+			m.sel, m.top = sel, top
+		}
 	}
 }
 
 const (
 	menuWidthDp = 260
 	menuRowDp   = 26
+	menuPadDp   = 4 // over the first entry and under the last
 )
 
 // Layout draws the open menu over the window and handles its input.
 func (m *contextMenu) Layout(gtx layout.Context, th *Theme) {
+	size := gtx.Constraints.Max
+	w, rowH, pad := gtx.Dp(menuWidthDp), gtx.Dp(menuRowDp), gtx.Dp(menuPadDp)
+	m.shown = max(min(len(m.entries), (size.Y-2*pad)/rowH), 1)
 	if m.focus {
 		gtx.Execute(key.FocusCmd{Tag: &m.keys})
 		m.focus = false
@@ -283,7 +296,6 @@ func (m *contextMenu) Layout(gtx layout.Context, th *Theme) {
 	}
 
 	// A press anywhere outside closes it, as Windows' menus do.
-	size := gtx.Constraints.Max
 	area := clip.Rect(image.Rectangle{Max: size}).Push(gtx.Ops)
 	event.Op(gtx.Ops, &m.scrim)
 	area.Pop()
@@ -298,27 +310,47 @@ func (m *contextMenu) Layout(gtx layout.Context, th *Theme) {
 		}
 	}
 
-	w, rowH, pad := gtx.Dp(menuWidthDp), gtx.Dp(menuRowDp), gtx.Dp(4)
-	h := len(m.entries)*rowH + 2*pad
-	r := m.place(size, image.Pt(w, h))
+	for {
+		ev, ok := gtx.Event(pointer.Filter{Target: &m.panel, Kinds: pointer.Scroll,
+			ScrollY: pointer.ScrollRange{Min: math.MinInt32, Max: math.MaxInt32}})
+		if !ok {
+			break
+		}
+		if e, ok := ev.(pointer.Event); ok {
+			m.top += m.wheel.add(e.Scroll.Y, tableWheel)
+		}
+	}
+	m.top = max(min(m.top, len(m.entries)-m.shown), 0)
+
+	r := m.place(size, image.Pt(w, m.shown*rowH+2*pad))
 	fillRect(gtx.Ops, r, th.Surface)
 	frame(gtx.Ops, r, gtx.Dp(1), th.Divider)
 	area = clip.Rect(r).Push(gtx.Ops)
 	event.Op(gtx.Ops, &m.panel) // its own presses don't reach the scrim
 	event.Op(gtx.Ops, &m.keys)  // the keys' target while it is open
-	area.Pop()
 	off := op.Offset(r.Min.Add(image.Pt(0, pad))).Push(gtx.Ops)
 	m.markAt = m.markAt[:0]
 	for i, e := range m.entries {
-		at := r.Min.Add(image.Pt(gtx.Dp(12), pad+i*rowH+(rowH-gtx.Dp(menuMarkDp))/2))
+		if i < m.top || i >= m.top+m.shown {
+			m.markAt = append(m.markAt, image.Rectangle{})
+			continue
+		}
+		y := (i - m.top) * rowH
+		at := r.Min.Add(image.Pt(gtx.Dp(12), pad+y+(rowH-gtx.Dp(menuMarkDp))/2))
 		m.markAt = append(m.markAt, image.Rectangle{Min: at, Max: at.Add(image.Pt(gtx.Dp(menuMarkDp), gtx.Dp(menuMarkDp)))})
-		row := op.Offset(image.Pt(0, i*rowH)).Push(gtx.Ops)
+		row := op.Offset(image.Pt(0, y)).Push(gtx.Ops)
 		rg := gtx
 		rg.Constraints = layout.Exact(image.Pt(w, rowH))
 		m.row(rg, th, i, e)
 		row.Pop()
 	}
 	off.Pop()
+	if n := len(m.entries); n > m.shown { // where the entries shown are among them all
+		h := m.shown * rowH
+		a, b := h*m.top/n, h*(m.top+m.shown)/n
+		fillRect(gtx.Ops, image.Rect(r.Max.X-gtx.Dp(5), r.Min.Y+pad+a, r.Max.X-gtx.Dp(1), r.Min.Y+pad+b), th.TextMuted)
+	}
+	area.Pop()
 }
 
 // place puts the menu at the point asked for, moved left or above it when it would leave the
