@@ -1,30 +1,35 @@
-# Installs a PulseMap MSI, checks it, upgrades it with PulseMap running, refuses the downgrade and
-# uninstalls with PulseMap running, then checks nothing is left (D163).
+# Installs a PulseMap MSI, checks it, has an upgrade fail and checks the MSI is still there (D333),
+# upgrades it with PulseMap running, refuses the downgrade and uninstalls with PulseMap running,
+# then checks nothing is left (D163).
 # Needs an elevated shell: CI's runners are. Never run it where a PulseMap install matters.
 # With -Previous, an older build is installed first and -Msi upgrades it: an existing handler it
 # took must open its files again (D260).
-# Usage: pwsh scripts/test-msi.ps1 -Msi <x.msi> -Next <one patch newer.msi> [-Previous <older.msi>] [-Logs msi-logs]
+# Usage: pwsh scripts/test-msi.ps1 -Msi <x.msi> -Next <one patch newer.msi> -Broken <newer, fails to install.msi> [-Previous <older.msi>] [-Logs msi-logs]
 param(
     [Parameter(Mandatory)][string]$Msi,
     [Parameter(Mandatory)][string]$Next,
+    [Parameter(Mandatory)][string]$Broken,
     [string]$Previous,
     [string]$Logs = 'msi-logs'
 )
 $ErrorActionPreference = 'Stop'
-$Msi, $Next = (Resolve-Path $Msi).Path, (Resolve-Path $Next).Path
+$Msi, $Next, $Broken = (Resolve-Path $Msi).Path, (Resolve-Path $Next).Path, (Resolve-Path $Broken).Path
 if ($Previous) { $Previous = (Resolve-Path $Previous).Path }
 New-Item -ItemType Directory -Force $Logs | Out-Null
 $dir = Join-Path $env:ProgramFiles 'PulseMap'
 $exe = Join-Path $dir 'pulsemap.exe'
 $step = 0
 
-# 3010 (done, restart needed) counts as success only with -MayReboot (D261).
-function Invoke-Msiexec([string]$Action, [string]$Package, [switch]$MustFail, [switch]$MayReboot) {
+# 3010 (done, restart needed) counts as success only with -MayReboot (D261). With -MustFail it must
+# fail for that reason: exit 1603, with the given text in its log, so that a busy Windows Installer
+# (1618) or an unreadable package (1619) doesn't pass for it.
+function Invoke-Msiexec([string]$Action, [string]$Package, [string]$MustFail, [switch]$MayReboot) {
     $script:step++
     $script:log = Join-Path $Logs "$step-$Action-$(Split-Path -Leaf $Package).log"
     $p = Start-Process msiexec.exe -ArgumentList "/$Action", "`"$Package`"", '/qn', '/norestart', '/l*v!', "`"$log`"" -Wait -PassThru
-    $ok = $p.ExitCode -eq 0 -or ($MayReboot -and $p.ExitCode -eq 3010)
-    if ($ok -eq [bool]$MustFail) { throw "test-msi: msiexec /$Action $(Split-Path -Leaf $Package) exited $($p.ExitCode) (log: $log)" }
+    $ok = if ($MustFail) { $p.ExitCode -eq 1603 -and (Select-String -LiteralPath $log -SimpleMatch $MustFail -Quiet) }
+        else { $p.ExitCode -eq 0 -or ($MayReboot -and $p.ExitCode -eq 3010) }
+    if (-not $ok) { throw "test-msi: msiexec /$Action $(Split-Path -Leaf $Package) exited $($p.ExitCode) (log: $log)" }
     $p.ExitCode
 }
 
@@ -249,6 +254,13 @@ try {
     Test-Handlers 'after install' $taken -Installed
     Write-Host "test-msi: $v installed, on PATH, in Add/Remove Programs, under Open with, the exe runs; .pcapng taken, .pcap's handler kept"
 
+    # An upgrade that fails, here at its very end, leaves the installed version as it was (D333).
+    $null = Invoke-Msiexec i $Broken -MustFail 'CustomAction FailInstall returned actual error code 1'
+    Test-Installed $v
+    Test-OpenWith
+    Test-Handlers 'after a failed upgrade' $taken -Installed
+    Write-Host "test-msi: a failed upgrade leaves $v installed"
+
     # With PulseMap open, the upgrade completes without a reboot and leaves the open copy running:
     # Restart Manager finds nothing to close, as the old product's exe is moved aside (deleted at
     # the next restart) and the new one installed beside it. The next start is the new version.
@@ -276,7 +288,7 @@ try {
     Test-OpenCapture
     Write-Host "test-msi: upgraded to $vNext, one entry"
 
-    $null = Invoke-Msiexec i $Msi -MustFail
+    $null = Invoke-Msiexec i $Msi -MustFail 'A newer PulseMap is already installed.'
     Test-Installed $vNext
     Write-Host "test-msi: the downgrade to $v is refused"
 

@@ -30,8 +30,8 @@ jobs:
       contents: read
       actions: read
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
           go-version-file: go.mod
       - name: WiX 5.0.2 (D200)
@@ -57,18 +57,18 @@ jobs:
         run: |
           $previous = @{}
           if ($m = Get-Item previous/*-windows-amd64.msi -ErrorAction SilentlyContinue) { $previous.Previous = $m.FullName }
-          ./scripts/test-msi.ps1 -Msi (Get-Item dist/*-windows-amd64.msi).FullName -Next test/amd64-next.msi @previous
-      - uses: actions/upload-artifact@v4
+          ./scripts/test-msi.ps1 -Msi (Get-Item dist/*-windows-amd64.msi).FullName -Next test/amd64-next.msi -Broken test/amd64-broken.msi @previous
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: failure()
         with:
           name: msi-logs-amd64
           path: msi-logs/
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: dist
           path: dist/
           if-no-files-found: error
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: msi-test
           path: test/
@@ -78,7 +78,7 @@ jobs:
         if: github.ref_type == 'tag' && !contains(github.ref_name, '-')
         shell: pwsh
         run: ./scripts/winget.ps1 -Version ($env:GITHUB_REF_NAME -replace '^v', '') -Dist dist -Out winget
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: github.ref_type == 'tag' && !contains(github.ref_name, '-')
         with:
           name: winget
@@ -88,32 +88,33 @@ jobs:
     needs: build
     runs-on: windows-11-arm
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: dist
           path: dist
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: msi-test
           path: test
       - name: Install, upgrade and uninstall the arm64 MSI
         shell: pwsh
-        run: ./scripts/test-msi.ps1 -Msi (Get-Item dist/*-windows-arm64.msi).FullName -Next test/arm64-next.msi
-      - uses: actions/upload-artifact@v4
+        run: ./scripts/test-msi.ps1 -Msi (Get-Item dist/*-windows-arm64.msi).FullName -Next test/arm64-next.msi -Broken test/arm64-broken.msi
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: failure()
         with:
           name: msi-logs-arm64
           path: msi-logs/
 
   release:
-    if: github.ref_type == 'tag'
+    # Not on a run by hand, even on a tag: that one is dry.
+    if: github.event_name == 'push' && github.ref_type == 'tag'
     needs: [gate, build, msi-arm64]
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: dist
           path: dist

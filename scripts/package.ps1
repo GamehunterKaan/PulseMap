@@ -3,7 +3,8 @@
 # Writes <Out>/PulseMap-<Version>-windows-<arch>.zip (pulsemap.exe, LICENSE, README.md) for amd64
 # and arm64; with -MsiVersion also <Out>/PulseMap-<Version>-windows-<arch>.msi of that MSI version
 # (needs WiX 5.0.2, D200: dotnet tool install --global wix --version 5.0.2), and with -TestOut
-# <TestOut>/<arch>-next.msi one patch newer, for test-msi.ps1's upgrade check (D163); and
+# <TestOut>/<arch>-next.msi one patch newer, for test-msi.ps1's upgrade check (D163), and
+# <TestOut>/<arch>-broken.msi, the same but failing to install, for its failed upgrade (D333); and
 # <Out>/SHA256SUMS.txt over the zips and MSIs.
 param(
     [Parameter(Mandatory)][string]$Version,
@@ -50,9 +51,11 @@ try {
                 New-Item -ItemType Directory -Force $nextDir | Out-Null
                 Build-Exe $nextDir "$Version+next"
                 $builds += , @($nextVersion, (Join-Path $TestOut "$arch-next.msi"), $nextDir)
+                $builds += , @($nextVersion, (Join-Path $TestOut "$arch-broken.msi"), $nextDir, '-d', 'FailInstall=1')
             }
             foreach ($b in $builds) {
-                wix build -arch $msiArch -d "Version=$($b[0])" -d "ExeDir=$($b[2])" -d "Root=$PWD" -o $b[1] scripts/pulsemap.wxs
+                $more = @($b | Select-Object -Skip 3)
+                wix build -arch $msiArch -d "Version=$($b[0])" -d "ExeDir=$($b[2])" -d "Root=$PWD" @more -o $b[1] scripts/pulsemap.wxs
                 if ($LASTEXITCODE) { throw "package: MSI windows/$arch $($b[0]) failed" }
                 Remove-Item ([IO.Path]::ChangeExtension($b[1], '.wixpdb')) -ErrorAction SilentlyContinue
             }

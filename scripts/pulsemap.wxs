@@ -10,7 +10,9 @@
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
   <Package Name="PulseMap" Manufacturer="GamehunterKaan" Version="$(Version)"
            UpgradeCode="31031D53-3EFC-4DB7-8B6A-FF73A465698E" Scope="perMachine" Compressed="yes">
-    <MajorUpgrade DowngradeErrorMessage="A newer PulseMap is already installed." />
+    <!-- The old version is removed inside the new one's transaction, so an upgrade that fails puts it
+         back (D333); the default schedule removes it before that and would leave neither. -->
+    <MajorUpgrade Schedule="afterInstallInitialize" DowngradeErrorMessage="A newer PulseMap is already installed." />
     <MediaTemplate EmbedCab="yes" />
     <Property Id="ARPURLINFOABOUT" Value="https://github.com/GamehunterKaan/PulseMap" />
     <Property Id="ARPHELPLINK" Value="https://github.com/GamehunterKaan/PulseMap/issues" />
@@ -100,6 +102,15 @@
       <Custom Action="ReleasePcapngRollback" Before="ReleasePcapng" Condition="REMOVE~=&quot;ALL&quot; AND PCAPNG_HKLM=&quot;PulseMap.Capture&quot;" />
       <Custom Action="ReleasePcapng" Before="RemoveRegistryValues" Condition="REMOVE~=&quot;ALL&quot; AND PCAPNG_HKLM=&quot;PulseMap.Capture&quot;" />
     </InstallExecuteSequence>
+
+    <!-- For test-msi.ps1 only (package.ps1 -TestOut): an MSI whose install fails at its very end. -->
+    <?ifdef FailInstall?>
+    <CustomAction Id="FailInstall" Directory="System64Folder" Execute="deferred" Impersonate="no" Return="check"
+                  ExeCommand="&quot;[System64Folder]cmd.exe&quot; /c exit 1" />
+    <InstallExecuteSequence>
+      <Custom Action="FailInstall" Before="InstallFinalize" />
+    </InstallExecuteSequence>
+    <?endif?>
 
     <StandardDirectory Id="ProgramMenuFolder">
       <Component Id="StartMenu">
