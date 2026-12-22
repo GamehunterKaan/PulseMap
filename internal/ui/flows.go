@@ -91,7 +91,6 @@ type flowOrder struct {
 	col    int
 	desc   bool
 	order  []uint32
-	keep   int         // the row the cursor's flow moved to; −1 if it left
 	health *flowHealth // the health counts a health column was sorted by
 }
 
@@ -272,26 +271,11 @@ func addrPort(addr string, port uint16) string {
 	return addr + ":" + strconv.Itoa(int(port))
 }
 
-// sort orders tot's flows by the asked column off the frame (S21: about 0.7 s at the flow cap),
-// keeping the cursor on its flow.
+// sort orders tot's flows by the asked column off the frame (S21: about 0.7 s at the flow cap).
 func (p *Flows) sort(tot *windowTotals) {
-	keep := engine.FlowID(0)
-	hasKeep := p.shown.totals != nil && p.t.cursor < len(p.shown.order)
-	if hasKeep {
-		keep = p.row(p.t.cursor).Flow
-	}
 	col, desc, flows, eps, hl := p.sortCol, p.desc, p.flows, p.eps, p.health
 	job := func() flowOrder {
-		o := flowOrder{totals: tot, col: col, desc: desc, order: sortFlows(tot.flows, flows, eps, hl, col, desc), keep: -1, health: hl}
-		if hasKeep {
-			for r, i := range o.order {
-				if tot.flows[i].Flow == keep {
-					o.keep = r
-					break
-				}
-			}
-		}
-		return o
+		return flowOrder{totals: tot, col: col, desc: desc, order: sortFlows(tot.flows, flows, eps, hl, col, desc), health: hl}
 	}
 	p.sorting = true
 	if p.s.scan.still { // tests: on the frame goroutine, at once
@@ -307,14 +291,30 @@ func (p *Flows) sort(tot *windowTotals) {
 	}()
 }
 
-// receive shows an order that has arrived, with the cursor's flow kept where it was on screen.
+// rowOf is the row of id's flow in o, −1 if it isn't there: one pass over the order.
+func (o *flowOrder) rowOf(id engine.FlowID) int {
+	i, ok := slices.BinarySearchFunc(o.totals.flows, id, func(fa engine.FlowActivity, id engine.FlowID) int { return cmp.Compare(fa.Flow, id) })
+	if !ok {
+		return -1
+	}
+	return slices.Index(o.order, uint32(i))
+}
+
+// receive shows an order that has arrived, with the cursor's flow kept where it was on screen and
+// the anchor on its own: the flows they are on now, not when the sort began (#75).
 func (p *Flows) receive() {
 	select {
 	case o := <-p.sorted:
 		p.sorting = false
-		if o.keep >= 0 {
-			p.t.top += o.keep - p.t.cursor
-			p.t.cursor, p.t.anchor = o.keep, o.keep
+		if n := len(p.shown.order); p.t.cursor < n && p.t.anchor < n {
+			if keep := o.rowOf(p.row(p.t.cursor).Flow); keep >= 0 {
+				anchor := o.rowOf(p.row(p.t.anchor).Flow)
+				p.t.top += keep - p.t.cursor
+				p.t.cursor, p.t.anchor = keep, keep
+				if anchor >= 0 {
+					p.t.anchor = anchor
+				}
+			}
 		}
 		p.shown = o
 	default:

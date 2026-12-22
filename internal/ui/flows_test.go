@@ -305,10 +305,10 @@ func TestFlowsCursorMovedDuringSort(t *testing.T) {
 	p.sortBy(flowBytes)
 	p.sort(h.v.totals()) // at once in tests: held back as if it still ran
 	o := <-p.sorted
-	h.click(rowAt(t, h, p, 6, flowA), 0)
-	h.click(rowAt(t, h, p, 9, flowA), key.ModShift)
-	anchor, cursor := p.row(6).Flow, p.row(9).Flow
-	if p.shown.col == flowBytes || p.t.cursor != 9 || p.t.anchor != 6 {
+	h.click(rowAt(t, h, p, 2, flowA), 0)
+	h.click(rowAt(t, h, p, 5, flowA), key.ModShift)
+	anchor, cursor := p.row(2).Flow, p.row(5).Flow
+	if p.shown.col == flowBytes || p.t.cursor != 5 || p.t.anchor != 2 {
 		t.Fatalf("while sorting: by column %d, cursor %d, anchor %d", p.shown.col, p.t.cursor, p.t.anchor)
 	}
 	p.sorted <- o
