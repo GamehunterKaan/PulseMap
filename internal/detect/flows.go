@@ -482,17 +482,20 @@ func (r *run) ipProtos() {
 }
 
 // oneWay finds a capture that saw one direction only (context.one-way): most TCP flows of three
-// packets or more have nothing back. It returns whether it found one, for T3.
+// packets or more have nothing back, unanswered SYNs left out. It returns whether it found one, for T3.
 func (r *run) oneWay() bool {
 	const kind = "context.one-way"
 	in := r.in
 	var n, none int64
 	for i := range in.flows {
 		if in.flows[i].Proto == engine.ProtoTCP && in.packets(engine.FlowID(i)) >= 3 && !in.fragments(engine.FlowID(i)) {
-			n++
 			if in.back(engine.FlowID(i)).Packets == 0 {
+				if _, failed, _, _ := in.handshake(engine.FlowID(i)); failed {
+					continue // SYNs sent again to a host that isn't there say nothing of the capture (#69)
+				}
 				none++
 			}
+			n++
 		}
 	}
 	if n < 20 || float64(none) < r.s.get(kind, "share")/100*float64(n) {

@@ -152,3 +152,36 @@ func TestSYNsWithData(t *testing.T) {
 		}
 	}
 }
+
+// tcpAt is one TCP packet at `at` nanoseconds into the capture.
+func tcpAt(at int64, src string, sport int, dst string, dport int, x layers.TCP, payload int) rawPacket {
+	x.SrcPort, x.DstPort, x.Seq, x.Window = layers.TCPPort(sport), layers.TCPPort(dport), 1, 512
+	return rawPacket{baseTime + at, ipv4(src, dst, &x, payload)}
+}
+
+// connection is an ordinary answered connection's first four packets.
+func connection(at int64, src string, sport int, dst string, dport int) []rawPacket {
+	return []rawPacket{tcpAt(at, src, sport, dst, dport, layers.TCP{SYN: true}, 0), tcpAt(at+1e6, dst, dport, src, sport, layers.TCP{SYN: true, ACK: true}, 0),
+		tcpAt(at+2e6, src, sport, dst, dport, layers.TCP{ACK: true}, 100), tcpAt(at+3e6, dst, dport, src, sport, layers.TCP{ACK: true}, 100)}
+}
+
+// A sweep of hosts that aren't there, each SYN sent three times, doesn't make the capture
+// one-directional nor grade itself down (#69).
+func TestDeadHostsAreNotOneWay(t *testing.T) {
+	var ps []rawPacket
+	for i := range 250 {
+		for k := range int64(3) {
+			ps = append(ps, tcpAt(int64(i)*5e7+k*3e9, "10.1.0.1", 2000+i, host("10.0", i), 445, layers.TCP{SYN: true}, 0))
+		}
+	}
+	for i := range 25 {
+		ps = append(ps, connection(int64(i)*1e8, "10.1.0.9", 3000+i, "10.9.0.1", 443)...)
+	}
+	got, c := kindsOf(t, ps, Config{})
+	for _, f := range got["context.one-way"] {
+		t.Errorf("one-way: %s", Describe(f, c).Summary)
+	}
+	if fs := got["scan.sweep"]; len(fs) != 1 || fs[0].Grade != engine.GradeHigh {
+		t.Errorf("scan.sweep %+v, want one, high", fs)
+	}
+}

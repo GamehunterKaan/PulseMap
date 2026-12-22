@@ -139,7 +139,8 @@ The UI uses only these exported names of package `internal/detect`. As landed (8
 How the detectors decide (D148(2), D180): a flow's opener is the side that alone sent a SYN; with
 no SYN and data both ways, the side off a well-known port; else the first sender (D31). A TCP
 probe answered by RST alone is refused and counts as unanswered. A connection attempt is completed
-once its opener goes on after the SYN (D180(3)); data or FIN on the SYN itself isn't that (D290). Each kind keeps its heaviest
+once its opener goes on after the SYN (D180(3)); data or FIN on the SYN itself isn't that (D290). `context.one-way` leaves out unanswered SYNs, sent
+again to a host that isn't there. Each kind keeps its heaviest
 1,000 findings (grade, then weight), 10,000 in all, the rest counted as omitted; while a pass runs
 a kind holds at most 4,000, and the record scan's counts become findings only for the heaviest 1,000 of a kind (D25, D182). Flows of later fragments only are no connections (D182(1)). The shared record scan reads `ScanPackets` in batches; ICMP
 messages are counted per endpoint in a window counted in half-window slices, so a burst within
