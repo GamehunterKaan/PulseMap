@@ -652,7 +652,7 @@ dir       = "src" | "dst"
     conversations within a node are not drawn.
   - Opening by hand (D142, provisional D113): a double-click on a folded node, or "Unfold
     (Graph)" with its endpoints selected, opens it whatever its traffic; it stays open through
-    zooms, filters and recounts while the count still folds it and, once the user has zoomed or
+    zooms, filters and recounts while a finished count still folds it and, once the user has zoomed or
     panned, while any of its endpoints is on screen; then it folds as any other (D143). Each node
     the user opened and those above it are open; while more than 500 nodes would be drawn, the
     other subnets fold again, quietest first. A part that lies inside a laid-out node is drawn on a sunflower
@@ -715,10 +715,12 @@ dir       = "src" | "dst"
   6 dp is a drag and pans. Selected endpoints get a thicker ring and selected conversations a
   wider edge, in the warm accent; endpoints and edges carrying selected packets in the window
   get a lighter warm ring or edge (D89(3)); a folded node or a summed edge shows its strongest.
-- **The Graph and the filter** (D120): the Graph counts, ranks, sizes and pulses through the
-  filtered view. Endpoints and conversations with no matching packets are not drawn; a new filter
-  is counted at once and the layout moves on from where it was; the legend counts only matching
-  packets. Clearing the filter draws everything again. A group the filter changes settles about
+- **The Graph and the filter** (D120, D320): the Graph counts, ranks, sizes and pulses through the
+  filtered view. Endpoints and conversations with no matching packets are not drawn. On an indexed
+  capture a new filter leaves the picture as it was until the filter has been applied to all of it,
+  a few seconds on a large one, and then the layout moves on once from where it was; while the
+  capture is still being indexed it is counted at once and again as the capture grows. The legend
+  counts only matching packets. Clearing the filter draws everything again. A group the filter changes settles about
   as compact as a fresh layout of it: if its kept positions spread it much wider than its nodes
   need, it is shrunk towards its centre, keeping its shape, and warmed enough to travel its
   reach (net-large under udp had settled 2.5 times as wide, with tiny nodes).

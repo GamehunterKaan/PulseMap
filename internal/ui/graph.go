@@ -339,20 +339,35 @@ func (g *Graph) stop() {
 	}
 }
 
-// refresh takes a finished count, and starts a new one when the index has grown.
-// refresh counts the tables again, off the frame, when the view is another (a filter applied or
-// cleared: at once), when the index has changed (at most every refreshEvery while indexing) or
-// when the window has changed and then held still for windowSettle (D85). It reports whether a
-// window change is still settling.
+// filterEvery is how often the Graph looks whether a new filter has been applied.
+const filterEvery = 100 * time.Millisecond
+
+// filtering reports whether v's filter is still being applied to a capture already indexed: until
+// it has been, the Graph keeps its picture, then moves on once (D320).
+func (g *Graph) filtering(v *engine.View) bool {
+	return g.graphData != nil && g.s.capture.Progress().Done && !v.Progress().Done
+}
+
+// refresh takes a finished count of v, and counts the tables again, off the frame, when the view is
+// another (a filter cleared, or applied to the whole capture: at once), when the index has changed
+// (at most every refreshEvery while indexing) or when the window has changed and then held still
+// for windowSettle (D85). It reports whether a window change is still settling.
 func (g *Graph) refresh(v *engine.View, win engine.Window, now time.Time) (settling bool) {
 	if g.counting {
 		select {
 		case d := <-g.counted:
 			g.counting = false
-			g.apply(d)
+			// With the capture indexed, a count begun before the filter was applied is dropped, and
+			// always one of a view since replaced: that view may have stopped answering meanwhile.
+			if g.graphData == nil || d.view == v && (d.done || !g.s.capture.Progress().Done) {
+				g.apply(d)
+			}
 		default:
 			return false
 		}
+	}
+	if g.filtering(v) {
+		return false
 	}
 	if win != g.winSeen {
 		g.winSeen, g.winAt = win, now
@@ -1361,15 +1376,21 @@ func (g *Graph) recut() {
 	}
 	var user []int32
 	kept := g.opened[:0]
-	for _, p := range g.opened { // a subnet the count no longer has, or no longer folds, is dropped
-		if t, ok := g.treeAt[p]; ok && len(g.order.tree[t].kids) > 0 {
-			user, kept = append(user, t), append(kept, p)
+	folds := func(p netip.Prefix) bool {
+		t, ok := g.treeAt[p]
+		return ok && len(g.order.tree[t].kids) > 0
+	}
+	for _, p := range g.opened { // a subnet a finished count no longer has, or no longer folds, is dropped
+		if folds(p) {
+			user, kept = append(user, g.treeAt[p]), append(kept, p)
+		} else if !g.done { // it may not have come to it yet (#89)
+			kept = append(kept, p)
 		}
 	}
 	g.opened = kept
 	part := g.opens(key.room, user)
 	open := g.work.open
-	g.opened = slices.DeleteFunc(g.opened, func(p netip.Prefix) bool { return !open[g.treeAt[p]] }) // folded out of view
+	g.opened = slices.DeleteFunc(g.opened, func(p netip.Prefix) bool { return folds(p) && !open[g.treeAt[p]] }) // folded out of view
 	g.openSet = map[netip.Prefix]bool{}
 	for _, t := range g.work.opened {
 		if open[t] {
@@ -1877,6 +1898,9 @@ func (g *Graph) Layout(gtx layout.Context, th *Theme, v *engine.View, win engine
 	}
 	if g.refresh(v, win, gtx.Now) {
 		gtx.Execute(op.InvalidateCmd{At: g.winAt.Add(windowSettle)})
+	}
+	if g.filtering(v) {
+		gtx.Execute(op.InvalidateCmd{At: gtx.Now.Add(filterEvery)})
 	}
 	if g.graphData == nil {
 		return layout.Dimensions{Size: size}

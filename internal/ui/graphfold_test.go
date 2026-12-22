@@ -174,6 +174,118 @@ func TestGraphFoldingWork(t *testing.T) {
 	}
 }
 
+// A new filter keeps the Graph's picture until it has been applied to the whole capture, then the
+// Graph moves on once (D320, #89): counts of an unfinished filter, or of a view since replaced,
+// change nothing, and a subnet opened by hand stays open. A filter on findings waits for detection,
+// so here it is unfinished for as long as the test wants.
+func TestGraphKeepsPictureWhileFiltering(t *testing.T) {
+	h := newHarness(t, DarkPalette, "../../testdata/net-small.pcapng", image.Pt(1000, 640), 0.5)
+	g, c := &h.v.graph, h.v.capture
+	open := unfoldOne(t, h)
+	g.still = nil // count off the frame, as the window does
+	was, now := g.graphData, time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC)
+	refresh := func() {
+		now = now.Add(time.Second)
+		g.refresh(h.v.view(), h.v.window(), now)
+		if g.counting { // let the count end, for the next refresh
+			g.counted <- <-g.counted
+		}
+	}
+
+	c.ExpectFindings()
+	udp, err := engine.ParseFilter("udp")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.v.setFilter(udp)
+	replaced := h.v.view()
+	f, err := engine.ParseFilter("finding scan or tcp")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.v.setFilter(f)
+	for range 3 {
+		if refresh(); g.counting {
+			t.Fatal("a filter still being applied is counted")
+		}
+	}
+	if g.graphData != was {
+		t.Fatalf("a filter still being applied is drawn: %d of %d endpoints", len(g.fine.nodes), len(was.fine.nodes))
+	}
+	for _, v := range []*engine.View{replaced, h.v.view()} { // a count under way when the filter changed
+		g.counted, g.counting = make(chan *graphData, 1), true
+		g.counted <- countGraph(v, drawnMost, h.v.window())
+		refresh()
+		if g.graphData != was {
+			t.Fatal("a late count is drawn")
+		}
+	}
+	var at time.Time // when the next frame is asked for, once nothing moves
+	for deadline := time.Now().Add(20 * time.Second); at.IsZero() && time.Now().Before(deadline); time.Sleep(time.Millisecond) {
+		h.frame()
+		at, _ = h.r.WakeupTime()
+	}
+	if want := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC).Add(filterEvery); !at.Equal(want) {
+		t.Fatalf("waiting for the filter, the next frame is asked for at %v, want %v", at, want)
+	}
+
+	c.EndFindings(nil)
+	h.waitFilter()
+	moves := 0
+	for last, i := g.graphData, 0; i < 5; i++ {
+		if refresh(); g.graphData != last {
+			last = g.graphData
+			moves++
+		}
+	}
+	if moves != 1 || g.view != h.v.view() || !g.done {
+		t.Fatalf("the filter applied, the Graph moved on %d times, to a finished count of it: %v", moves, g.view == h.v.view() && g.done)
+	}
+	g.recut()
+	if !slices.Contains(g.opened, open) {
+		t.Fatalf("%v, opened by hand, closed", open)
+	}
+}
+
+// unfoldOne opens a folded node by hand and gives its prefix.
+func unfoldOne(t *testing.T, h *harness) netip.Prefix {
+	t.Helper()
+	g := &h.v.graph
+	for i := range int32(len(g.cut.nodes)) {
+		if g.unfold(i) {
+			h.frame()
+			return g.opened[0]
+		}
+	}
+	t.Fatal("no folded node to open")
+	return netip.Prefix{}
+}
+
+// A count of a capture or filter not finished doesn't close a subnet opened by hand that it has
+// not come to yet (#89).
+func TestGraphPartialCountKeepsOpened(t *testing.T) {
+	h := newHarness(t, DarkPalette, "../../testdata/net-small.pcapng", image.Pt(1000, 640), 0.5)
+	g, c := &h.v.graph, h.v.capture
+	open := unfoldOne(t, h)
+	g.still = nil
+	c.ExpectFindings()
+	f, err := engine.ParseFilter("finding scan")
+	if err != nil {
+		t.Fatal(err)
+	}
+	part := countGraph(c.Filter(f), drawnMost, c.Span()) // nothing yet
+	if _, ok := part.treeAt[open]; ok || part.done {
+		t.Fatalf("the count has %v (%v) or is done (%v)", open, ok, part.done)
+	}
+	g.apply(part)
+	g.recut()
+	g.apply(countGraph(c.View, drawnMost, c.Span()))
+	g.recut()
+	if !slices.Contains(g.opened, open) || !g.work.open[g.treeAt[open]] {
+		t.Fatalf("%v, opened by hand, closed: %v", open, g.opened)
+	}
+}
+
 // eager folds the Graph as it did before #87, going through the whole tree, every endpoint and
 // every conversation.
 type eager struct {

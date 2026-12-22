@@ -540,7 +540,6 @@ pulse window, hidden endpoints included (from `ProtocolActivity`); while the Gra
 Ctrl+= and Ctrl+− zoom and Ctrl+0 fits to view, and with the Graph focused the arrows pan.
 *The price:* none worth a round; recorded so later panes follow the same rules.
 
-
 **D36. pmgen's network mode gives each host a few fixed partners (track A, 2026-12-11).**
 *Decision:* in `pmgen -network` (D76) each host keeps to a few fixed partners: its subnet's DNS
 and file server, two web servers, one or two neighbours; outside hosts 1–3 targets. Picking
@@ -2029,6 +2028,14 @@ the user moves it off the playhead it stays put, while playing too, and follows 
 playhead comes into it or on a seek. Playing again from the start at the capture's end is not a seek
 (track D). *The price:* playing with the window elsewhere shows no playhead in the panes until it
 gets there; the strip still shows it.
+
+**D320. A new filter leaves the Graph as it was until it has been applied (the product owner,
+2026-12-22).** Amends D120, by which a new filter was counted at once: on a large capture that first
+count held a few percent of the packets, and laying it out moved 456 of 461 nodes before the whole
+count laid them out again (#89). *Decision:* on an indexed capture the Graph keeps the old picture
+until the filter has been applied to all of it, then moves on once, even if that takes a few seconds.
+While the capture is still being indexed a filter is counted as before. *The price:* until then the
+nodes and edges are the last filter's, and a filter on findings waits for detection.
 
 **D330. An unreadable update.json is never written over (track F, 2026-12-22).** Amends D162(1);
 #93. *Decision:* only a missing, damaged or other-version `update.json` reads as never asked and
