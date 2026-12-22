@@ -55,6 +55,7 @@ func (p *player) togglePlay() {
 		p.playhead = span.Start // play again from the start
 	}
 	p.playing = !p.playing
+	p.lastNow = time.Time{} // the time spent paused doesn't count as played (#79)
 }
 
 func (p *player) seek(t time.Duration) {
