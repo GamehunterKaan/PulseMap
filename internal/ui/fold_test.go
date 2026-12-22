@@ -492,3 +492,26 @@ func BenchmarkFold(b *testing.B) {
 		}
 	})
 }
+
+// at is the index of the node holding address a, or -1. Given the address of a node of another
+// folding of the same endpoints (its prefix's network address) that is as fine or finer, it is
+// that node's ancestor or itself: where an unfolded node's members start (D84.4). Going the
+// other way, of[] of a node's members gives the nodes it unfolded into.
+func (f *folding) at(a netip.Addr) int {
+	index := map[netip.Prefix]int{}
+	for i, n := range f.nodes {
+		index[n.prefix] = i
+	}
+	a = a.Unmap()
+	if i, ok := index[netip.PrefixFrom(a, a.BitLen())]; ok {
+		return i
+	}
+	b := foldBounds(a)
+	for j := len(b) - 2; j >= 0; j-- {
+		p, _ := a.Prefix(b[j])
+		if i, ok := index[p]; ok {
+			return i
+		}
+	}
+	return -1
+}

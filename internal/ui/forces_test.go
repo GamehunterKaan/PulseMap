@@ -378,3 +378,17 @@ func TestLayoutRegathers(t *testing.T) {
 		t.Errorf("after the filter the component reaches %.1f from its centre; laid out fresh, %.1f", got, want)
 	}
 }
+
+// positions writes every drawn endpoint's world position into out, indexed by endpoint ID,
+// with ok false for those not drawn. It reuses out's storage.
+func (l *forceLayout) positions(out []f32.Point, ok []bool) ([]f32.Point, []bool) {
+	out, ok = out[:0], ok[:0]
+	for id, c := range l.compOf {
+		if c < 0 {
+			out, ok = append(out, f32.Point{}), append(ok, false)
+			continue
+		}
+		out, ok = append(out, l.local[id].Add(l.comps[c].offset)), append(ok, true)
+	}
+	return out, ok
+}

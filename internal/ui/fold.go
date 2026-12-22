@@ -28,7 +28,6 @@ type foldNode struct {
 type folding struct {
 	nodes []foldNode // busiest first, ties by prefix
 	of    []int32    // endpoint ID → index in nodes; -1 for an endpoint left out
-	index map[netip.Prefix]int32
 }
 
 // foldOrder is every way the endpoints can fold: their subnets as a tree and the order in which
@@ -172,7 +171,7 @@ func (o *foldOrder) cut(room int) *folding {
 // folding is the folding an open set gives, open indexed by tree node: a node is drawn when it
 // isn't open and every node above it is. The Graph keeps its own open set for the view (D143).
 func (o *foldOrder) folding(open []bool) *folding {
-	f := &folding{of: make([]int32, o.n), index: map[netip.Prefix]int32{}}
+	f := &folding{of: make([]int32, o.n)}
 	var walk func(i int32)
 	walk = func(i int32) {
 		if open[i] {
@@ -193,31 +192,11 @@ func (o *foldOrder) folding(open []bool) *folding {
 		f.of[i] = -1
 	}
 	for i, n := range f.nodes {
-		f.index[n.prefix] = int32(i)
 		for _, id := range n.members {
 			f.of[id] = int32(i)
 		}
 	}
 	return f
-}
-
-// at is the index of the node holding address a, or -1. Given the address of a node of another
-// folding of the same endpoints (its prefix's network address) that is as fine or finer, it is
-// that node's ancestor or itself: where an unfolded node's members start (D84.4). Going the
-// other way, of[] of a node's members gives the nodes it unfolded into.
-func (f *folding) at(a netip.Addr) int {
-	a = a.Unmap()
-	if i, ok := f.index[netip.PrefixFrom(a, a.BitLen())]; ok {
-		return int(i)
-	}
-	b := foldBounds(a)
-	for j := len(b) - 2; j >= 0; j-- {
-		p, _ := a.Prefix(b[j])
-		if i, ok := f.index[p]; ok {
-			return int(i)
-		}
-	}
-	return -1
 }
 
 func comparePrefix(a, b netip.Prefix) int {

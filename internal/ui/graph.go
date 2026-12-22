@@ -420,12 +420,10 @@ func (g *Graph) apply(d *graphData) {
 	}
 }
 
-// countGraph copies the tables, totals traffic and chooses the `most` busiest endpoints to draw.
-// It runs on its own goroutine.
-// countGraph copies the tables, totals each endpoint and conversation over the capture in the
-// view (for hover and edge tiers) and lays out the most busy endpoints in win: the most packets
-// sent and received there (D85). Endpoints and conversations the view has no packets of (a filter
-// matches none of theirs) are not drawn.
+// countGraph, on its own goroutine, copies the tables, totals each endpoint and conversation over
+// the capture in the view (for hover and edge tiers) and folds the endpoints so the `most` busiest
+// nodes in win are laid out: the most packets sent and received there (D85). Endpoints and
+// conversations the view has no packets of (a filter matches none of theirs) are not drawn.
 func countGraph(v *engine.View, most int, win engine.Window) *graphData {
 	d := &graphData{view: v, changes: v.Changes(), done: v.Progress().Done, win: win}
 	d.eps, d.convs = v.Endpoints(), v.Conversations()
@@ -632,8 +630,7 @@ func (d *graphData) spiral(k int32) f32.Point {
 }
 
 // nodeShares is each node's share of the packets in the window, from the busiest's (nodes are
-// busiest first): the square root, so area follows packets (D83, D85); without hubs, D81's log
-// scale.
+// busiest first): the square root, so area follows packets (D83, D85).
 func nodeShares(nodes []foldNode) []float32 {
 	share := make([]float32, len(nodes))
 	if len(nodes) == 0 {
@@ -641,12 +638,7 @@ func nodeShares(nodes []foldNode) []float32 {
 	}
 	peak := float64(max(nodes[0].packets, 1))
 	for i, n := range nodes {
-		b := float64(max(n.packets, 0))
-		if look.hub > 1 {
-			share[i] = float32(math.Sqrt(b / peak))
-		} else {
-			share[i] = float32(math.Log1p(b) / math.Log1p(peak))
-		}
+		share[i] = float32(math.Sqrt(float64(max(n.packets, 0)) / peak))
 	}
 	return share
 }

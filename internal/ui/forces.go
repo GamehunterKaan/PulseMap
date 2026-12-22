@@ -519,20 +519,6 @@ func (l *forceLayout) nodesOf() []int32 {
 // at is a drawn endpoint's world position.
 func (l *forceLayout) at(id int32) f32.Point { return l.local[id].Add(l.comps[l.compOf[id]].offset) }
 
-// positions writes every drawn endpoint's world position into out, indexed by endpoint ID,
-// with ok false for those not drawn. It reuses out's storage.
-func (l *forceLayout) positions(out []f32.Point, ok []bool) ([]f32.Point, []bool) {
-	out, ok = out[:0], ok[:0]
-	for id, c := range l.compOf {
-		if c < 0 {
-			out, ok = append(out, f32.Point{}), append(ok, false)
-			continue
-		}
-		out, ok = append(out, l.local[id].Add(l.comps[c].offset)), append(ok, true)
-	}
-	return out, ok
-}
-
 // A Barnes–Hut quadtree over one component's nodes, rebuilt every step.
 type qnode struct {
 	cx, cy, half float32 // a square cell
@@ -651,16 +637,12 @@ func (l *forceLayout) repulsion(id int32) f32.Point {
 		d2 := dx*dx + dy*dy
 		leaf := t.child == [4]int32{}
 		if leaf || 4*t.half*t.half < bhTheta*bhTheta*d2 {
-			m := t.mass
-			if leaf && t.body == id { // a cluster this node is in: the others push
-				m--
-			}
 			if d2 < 1e-8 { // same spot: a fixed nudge by ID, so coincident nodes separate
 				a := float64(id) * 2.39996
 				dx, dy, d2 = float32(math.Cos(a))*1e-2, float32(math.Sin(a))*1e-2, 1e-4
 			}
-			f.X += dx * m / d2
-			f.Y += dy * m / d2
+			f.X += dx * t.mass / d2
+			f.Y += dy * t.mass / d2
 			continue
 		}
 		for _, c := range t.child {
