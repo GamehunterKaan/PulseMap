@@ -106,7 +106,8 @@ type Findings struct {
 	made      chan *findingRows // words made off the frame
 	shown     []int             // indices into rows.rows, in the order drawn
 	shownKey  shownKey
-	shownMark []bool // the marks shown was chosen with
+	shownMark []bool          // the marks shown was chosen with
+	keep      *engine.Finding // the finding the cursor returns to once it is shown again (cursorFinding)
 }
 
 // findingRow is one finding in words.
@@ -255,7 +256,8 @@ func (p *Findings) receive(list []engine.Finding) {
 		if !sameList(r.list, list) {
 			return
 		}
-		p.rows = r
+		p.keep = p.cursorFinding()
+		p.rows, p.shown = r, nil // shown indexes the rows just replaced (#73)
 	default:
 	}
 }
@@ -353,6 +355,15 @@ func (r *findingRow) matches(words []string) bool {
 	return true
 }
 
+// cursorFinding is the finding the cursor is on, or the one it was on before the rows it was among
+// went, unless it has moved since; nil if none.
+func (p *Findings) cursorFinding() *engine.Finding {
+	if p.t.cursor < len(p.shown) && (p.keep == nil || p.t.cursor != 0) {
+		return p.row(p.t.cursor).f
+	}
+	return p.keep
+}
+
 // choose picks and orders the rows shown, again only when what they depend on changed.
 func (p *Findings) choose(marks []bool) {
 	k := shownKey{rows: p.rows, query: strings.ToLower(strings.TrimSpace(p.search.Text())), choice: p.s.choice.gen,
@@ -363,9 +374,10 @@ func (p *Findings) choose(marks []bool) {
 	if k == p.shownKey && (!k.matching || slices.Equal(marks, p.shownMark)) {
 		return
 	}
-	var keep *engine.Finding
-	if p.t.cursor < len(p.shown) {
-		keep = p.row(p.t.cursor).f
+	keep := p.cursorFinding()
+	p.keep = nil
+	if k.matching { // marks are all false until worked out: the finding may be back in a moment
+		p.keep = keep
 	}
 	p.shownKey, p.shownMark = k, slices.Clone(marks)
 	words := strings.Fields(k.query)
@@ -409,8 +421,8 @@ func (p *Findings) choose(marks []bool) {
 	})
 	p.t.cursor, p.t.anchor = 0, 0
 	for r, i := range p.shown {
-		if rows[i].f == keep {
-			p.t.cursor, p.t.anchor = r, r
+		if keep != nil && sameFinding(rows[i].f, keep) {
+			p.t.cursor, p.t.anchor, p.keep = r, r, nil
 		}
 	}
 	p.t.n = len(p.shown)
@@ -444,7 +456,7 @@ func (p *Findings) pick(r int, seek bool) {
 		p.s.seek(f.Spans[0].Start)
 		p.s.followPlayhead()
 	}
-	p.t.cursor, p.t.anchor = r, r
+	p.t.cursor, p.t.anchor, p.keep = r, r, nil
 }
 
 func (p *Findings) click(r int, _ key.Modifiers) { p.pick(r, true) }
@@ -873,7 +885,7 @@ func (p *Findings) commands() []command {
 	has := func() bool { return len(p.shown) > 0 }
 	move := func(title string, k key.Name, mods key.Modifiers, delta func() int) command {
 		return command{title: title + " (Findings)", keys: []key.Filter{{Name: k, Required: mods}}, ok: has, focused: true,
-			run: func() { p.t.move(delta(), false) }}
+			run: func() { p.t.move(delta(), false); p.keep = nil }}
 	}
 	cmds := []command{
 		move("Previous row", key.NameUpArrow, 0, func() int { return -1 }),

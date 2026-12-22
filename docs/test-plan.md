@@ -339,6 +339,12 @@ Unit tests on hand-built tables (`internal/detect`); the per-kind tests on pmgen
 | Graph rings: each node ringed with the strongest grade of the findings whose subject holds it (endpoints, a conversation's or flow's ends), none for context findings; rings and the Timeline's strip marks follow the Strength and Kinds choices, so a hidden kind's only subject loses its ring (`TestFindingRings`) | D192(2), D203 | **LOCAL**; CI |
 | Headless render check, dark and light: the pane in the default layout with a finding selected, its subject ringed in the Graph, every finding marked on the Timeline's strip and at its start, the selected one's span tinted; and the list's end with the context finding (`TestRenderFindings`); wording from a fixed stand-in so detect's wording doesn't move the pictures | D198, D192(2), D16 | **LOCAL**; CI |
 
+### Review fixes, track C: panes and menus (#96)
+
+| Test | Proves | Venue |
+|---|---|---|
+| A rerun's list replacing the one shown: shorter, or empty with Enter, Ctrl+C, Shift+F10 and a right-click after it, nothing panics and nothing is acted on; only reordered, or its marks for "Matching filter" still to come, the cursor stays on its finding (`TestFindingsRerunCursor`; failed before: index out of range) | #73 | **LOCAL**; CI |
+
 ### M4 track B: release (D149)
 
 | Test | Proves | Venue |

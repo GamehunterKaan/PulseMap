@@ -804,3 +804,88 @@ func TestFindingsSubjectsWhole(t *testing.T) {
 		}
 	}
 }
+
+// A rerun's list replaces the one shown (#73): shorter, the cursor's finding gone, or empty, no key
+// or click may act on a row that has gone; only reordered, with a filter or not, the cursor stays
+// on its finding.
+func TestFindingsRerunCursor(t *testing.T) {
+	last := func(t *testing.T) (*harness, *Findings) {
+		h, p := findingsHarness(t, DarkPalette, image.Pt(1280, 800))
+		h.v.focus = PaneFindings
+		h.frame()
+		h.press(key.NameEnd, key.ModShortcut)
+		if p.t.cursor != 6 {
+			t.Fatalf("the cursor is on row %d, want the last, 6", p.t.cursor)
+		}
+		return h, p
+	}
+	t.Run("shorter", func(t *testing.T) {
+		h, p := last(t)
+		standIn(t, h.v.capture, standInFindings(t, h.v.capture)[:2])
+		h.frame()
+		if len(p.shown) != 2 || p.t.cursor != 0 {
+			t.Fatalf("%d rows, the cursor on %d", len(p.shown), p.t.cursor)
+		}
+	})
+	t.Run("empty", func(t *testing.T) {
+		h, p := last(t)
+		pt := findingAt(t, h, p, 1)
+		standIn(t, h.v.capture, nil)
+		h.frame()
+		h.press(key.NameReturn, 0)
+		h.press("C", key.ModShortcut)
+		h.press(key.NameF10, key.ModShift)
+		h.rightClick(pt)
+		if h.v.menu.open || h.v.selectedFinding() != nil {
+			t.Fatal("a finding that has gone was acted on")
+		}
+		standIn(t, h.v.capture, standInFindings(t, h.v.capture))
+		h.frame()
+		if len(p.shown) != 7 {
+			t.Fatalf("%d rows once findings came again", len(p.shown))
+		}
+	})
+	t.Run("reordered", func(t *testing.T) {
+		h, p := last(t)
+		h.press(key.NameHome, key.ModShortcut)
+		for range 2 {
+			h.press(key.NameDownArrow, 0)
+		}
+		was := *p.row(p.t.cursor).f
+		fs := standInFindings(t, h.v.capture)
+		for i := range fs { // its grade now the lowest, the others' the highest: another row
+			fs[i].Grade = engine.GradeHigh
+			if sameFinding(&fs[i], &was) {
+				fs[i].Grade = engine.GradeLow
+			}
+		}
+		slices.Reverse(fs)
+		standIn(t, h.v.capture, fs)
+		h.frame()
+		if got := p.row(p.t.cursor).f; !sameFinding(got, &was) || p.t.cursor == 2 {
+			t.Fatalf("the cursor went from %v to %v, row %d", was.Kind, got.Kind, p.t.cursor)
+		}
+	})
+	// With "Matching filter" on, a new list's marks are all false until they are worked out.
+	t.Run("marks to come", func(t *testing.T) {
+		h, p := last(t)
+		f, err := engine.ParseFilter("udp")
+		if err != nil {
+			t.Fatal(err)
+		}
+		h.v.setFilter(f)
+		h.waitFilter()
+		h.press(key.NameHome, key.ModShortcut)
+		h.press(key.NameDownArrow, 0)
+		was := p.row(1).f
+		p.matching.Value = true
+		p.choose(make([]bool, 7))
+		if len(p.shown) != 1 {
+			t.Fatalf("%d rows before the marks came, want the context finding's", len(p.shown))
+		}
+		p.choose([]bool{true, true, true, true, true, true, false})
+		if got := p.row(p.t.cursor).f; got != was {
+			t.Fatalf("the cursor went from %v to %v", was.Kind, got.Kind)
+		}
+	})
+}
