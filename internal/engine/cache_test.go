@@ -685,7 +685,7 @@ func TestMetaTotalsDontWrap(t *testing.T) {
 func TestCacheClearFromAnotherProcess(t *testing.T) {
 	if d := os.Getenv("PULSEMAP_CLEAR_LOOP"); d != "" { // the other process
 		k, _ := OpenCache(d, 1<<30)
-		for end := time.Now().Add(20 * time.Second); time.Now().Before(end); {
+		for end := time.Now().Add(5 * time.Minute); time.Now().Before(end); { // the end, if the first process dies
 			k.Clear()
 			if _, err := os.Stat(filepath.Join(d, "stop")); err == nil {
 				return
@@ -710,9 +710,11 @@ func TestCacheClearFromAnotherProcess(t *testing.T) {
 		os.WriteFile(filepath.Join(folder, "stop"), nil, 0o600)
 		other.Wait()
 	}()
-	time.Sleep(200 * time.Millisecond) // let it start clearing
-	bad, rebuilt := 0, 0
-	for i := range 150 {
+	// It can clear an entry only between two opens, and may start late or be slow on a loaded
+	// machine (#102): go on until it has cleared one.
+	bad, rebuilt, opens := 0, 0, 0
+	for end := time.Now().Add(2 * time.Minute); opens < 150 || rebuilt == 0 && time.Now().Before(end); opens++ {
+		i := opens
 		c, err := k.Open(path)
 		if err != nil {
 			t.Fatalf("open %d: %v", i, err)
@@ -729,9 +731,9 @@ func TestCacheClearFromAnotherProcess(t *testing.T) {
 		c.Close()
 	}
 	if bad > 0 || rebuilt == 0 {
-		t.Fatalf("%d of 150 opens broken by a Clear in another process; %d rebuilt (0: it never cleared)", bad, rebuilt)
+		t.Fatalf("%d of %d opens broken by a Clear in another process; %d rebuilt (0: it never cleared)", bad, opens, rebuilt)
 	}
-	t.Logf("%d of 150 opens rebuilt after the other process cleared", rebuilt)
+	t.Logf("%d of %d opens rebuilt after the other process cleared", rebuilt, opens)
 }
 
 // built reports whether c built its index rather than reopening a cached one.
