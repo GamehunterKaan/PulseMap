@@ -861,7 +861,8 @@ by hand (D172).
   is not set, each check first has Windows' auto-proxy service fetch that script from the server
   the user or admin set, and run it (D204, D165).
   The update check (D199, `internal/update`) keeps its own state in `%APPDATA%\PulseMap\update.json`
-  and reads only the latest release's tag. Its proxy is `HTTPS_PROXY` when set, else the proxy
+  (one that can't be read just now is tried again for 0.2 s, then left as it is, never written over,
+  D330) and reads only the latest release's tag. Its proxy is `HTTPS_PROXY` when set, else the proxy
   script or fixed proxy set in Windows, never Windows' automatic detection (D204, D165); behind a
   proxy that asks for a sign-in, or found only by automatic detection, it fails silently.
 - **Hostile captures:** the main threat is a crafted capture file (D25): fuzzing, bounds-checked

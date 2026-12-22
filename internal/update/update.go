@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"net/url"
 	"os"
@@ -62,18 +63,26 @@ type stateFile struct {
 	Dismissed string    `json:"dismissed"`
 }
 
-// Load reads dir/update.json. A missing, damaged or other-version file reads as never asked, off.
+// Load reads dir/update.json. A missing, damaged, unreadable or other-version file reads as never
+// asked, off.
 func Load(dir string) State {
 	mu.Lock()
 	defer mu.Unlock()
-	return load(dir)
+	s, _ := load(dir)
+	return s
 }
 
-func load(dir string) State {
-	b, err := os.ReadFile(filepath.Join(dir, fileName))
+// load is Load with an error for a file that is there but can't be read: its caller must not
+// write over it, since that would lose the user's choice (#93).
+func load(dir string) (State, error) {
+	var b []byte
+	err := retry(func() (err error) { b, err = os.ReadFile(filepath.Join(dir, fileName)); return err })
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return State{}, err
+	}
 	var f stateFile
 	if err != nil || json.Unmarshal(b, &f) != nil || f.Version != stateVersion {
-		return State{}
+		return State{}, nil
 	}
 	if _, ok := parseTag(f.Latest); !ok {
 		f.Latest = ""
@@ -81,7 +90,18 @@ func load(dir string) State {
 	if _, ok := parseTag(f.Dismissed); !ok {
 		f.Dismissed = ""
 	}
-	return State{Asked: f.Asked, On: f.On, LastCheck: f.LastCheck, Latest: f.Latest, Dismissed: f.Dismissed}
+	return State{Asked: f.Asked, On: f.On, LastCheck: f.LastCheck, Latest: f.Latest, Dismissed: f.Dismissed}, nil
+}
+
+// retry runs f until it works or finds no file, for up to 0.2 s: another PulseMap reading or
+// replacing update.json makes both fail for a moment.
+func retry(f func() error) error {
+	err := f()
+	for i := 0; i < 10 && err != nil && !errors.Is(err, fs.ErrNotExist); i++ {
+		time.Sleep(20 * time.Millisecond)
+		err = f()
+	}
+	return err
 }
 
 func save(dir string, s State) error {
@@ -102,7 +122,7 @@ func save(dir string, s State) error {
 		err = cerr
 	}
 	if err == nil {
-		err = os.Rename(tmp.Name(), filepath.Join(dir, fileName))
+		err = retry(func() error { return os.Rename(tmp.Name(), filepath.Join(dir, fileName)) })
 	}
 	if err != nil {
 		os.Remove(tmp.Name())
@@ -114,7 +134,10 @@ func save(dir string, s State) error {
 func SetChoice(dir string, on bool) error {
 	mu.Lock()
 	defer mu.Unlock()
-	s := load(dir)
+	s, err := load(dir)
+	if err != nil {
+		return err
+	}
 	s.Asked, s.On = true, on
 	return save(dir, s)
 }
@@ -128,7 +151,10 @@ func Dismiss(dir, version string) error {
 	}
 	mu.Lock()
 	defer mu.Unlock()
-	s := load(dir)
+	s, err := load(dir)
+	if err != nil {
+		return err
+	}
 	s.Dismissed = v.String()
 	return save(dir, s)
 }
@@ -142,10 +168,10 @@ func Dismiss(dir, version string) error {
 func Check(ctx context.Context, dir, version string) (Release, bool, error) {
 	cur, ok := parseVersion(version)
 	mu.Lock()
-	s := load(dir)
-	if !s.On || !ok {
+	s, err := load(dir)
+	if err != nil || !s.On || !ok {
 		mu.Unlock()
-		return Release{}, false, nil
+		return Release{}, false, err
 	}
 	t := now()
 	if !s.LastCheck.IsZero() && !s.LastCheck.After(t) && t.Sub(s.LastCheck) < interval {
@@ -154,7 +180,7 @@ func Check(ctx context.Context, dir, version string) (Release, bool, error) {
 		return rel, newer, nil
 	}
 	s.LastCheck = t
-	err := save(dir, s)
+	err = save(dir, s)
 	mu.Unlock()
 	if err != nil {
 		return Release{}, false, fmt.Errorf("update: can't record the check, so not asking: %w", err)
@@ -165,10 +191,13 @@ func Check(ctx context.Context, dir, version string) (Release, bool, error) {
 		return rel, newer, err
 	}
 	mu.Lock()
-	s = load(dir) // as it is now: the user may have changed their choice meanwhile
+	defer mu.Unlock()
+	s, err = load(dir) // as it is now: the user may have changed their choice meanwhile
+	if err != nil {
+		return Release{}, false, err
+	}
 	s.Latest = tag
 	err = save(dir, s)
-	mu.Unlock()
 	rel, newer := answer(tag, cur, s.Dismissed)
 	return rel, newer, err
 }

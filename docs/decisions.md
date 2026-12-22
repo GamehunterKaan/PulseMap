@@ -1968,3 +1968,13 @@ the user moves it off the playhead it stays put, while playing too, and follows 
 playhead comes into it or on a seek. Playing again from the start at the capture's end is not a seek
 (track D). *The price:* playing with the window elsewhere shows no playhead in the panes until it
 gets there; the strip still shows it.
+
+**D330. An unreadable update.json is never written over (track F, 2026-12-22).** Amends D162(1);
+#93. *Decision:* only a missing, damaged or other-version `update.json` reads as never asked and
+off. One that is there but can't be read (a second PulseMap is replacing it, or access is denied)
+is tried again every 20 ms for 0.2 s, as is the rename that replaces it; then the choice, the
+dismissal or the check fails with an error and the file stays as it was. *Measured:* three processes
+changing it in a tight loop, about 1,000 calls each, lost nothing and had 24 errors, where two had
+lost the choice after about 50 calls. *The price:* the window can wait up to 0.4 s on a button when
+the file is held that long; two processes changing it in the same moment still keep only the later
+one's change, as there is no lock between them.
