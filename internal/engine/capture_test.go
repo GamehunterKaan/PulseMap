@@ -150,6 +150,57 @@ func TestCloseStopsIndexing(t *testing.T) {
 	}
 }
 
+// pausedReader stops the read that passes at bytes until resume is closed.
+type pausedReader struct {
+	r               io.Reader
+	at, read        int64
+	reached, resume chan struct{}
+}
+
+func (p *pausedReader) Read(b []byte) (int, error) {
+	if p.read >= p.at {
+		if p.reached != nil {
+			close(p.reached)
+			<-p.resume
+			p.reached = nil
+		}
+	}
+	n, err := p.r.Read(b)
+	p.read += int64(n)
+	return n, err
+}
+
+// TestCancelStopsReading: a cancel is noticed at the next read, of at most 128 KiB, not after the
+// batch of 4,096 frames: in a long run of blocks that are no packets, which never fills one, and
+// with full-size frames, whose batch is 6 MB (#65).
+func TestCancelStopsReading(t *testing.T) {
+	stats := newNg(1)
+	stats.epb(0, y2020, udpFrame)
+	for range 1 << 18 {
+		stats.block(5, make([]byte, 16)) // interface statistics
+	}
+	for name, data := range map[string][]byte{"no packets": stats.Bytes(), "full-size frames": nPcap(5000, 1450)} {
+		const at = 1 << 20
+		r := &pausedReader{r: bytes.NewReader(data), at: at, reached: make(chan struct{}), resume: make(chan struct{})}
+		reached := r.reached
+		c, err := open(r, nil, int64(len(data)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		<-reached
+		c.cancel()
+		close(r.resume)
+		c.Cancel()
+		if n := r.read - at; n > 256<<10 {
+			t.Errorf("%s: read %d KiB more of %d after the cancel", name, n>>10, (len(data)-at)>>10)
+		}
+		if p := c.Progress(); !p.Done || !p.Cancelled || p.Err != nil || c.Stats().IP == 0 || c.Stats().Damaged {
+			t.Errorf("%s: progress %+v, stats %+v; want done, cancelled, no error, packets kept", name, p, c.Stats())
+		}
+		c.Close()
+	}
+}
+
 // endless yields valid pcap records forever (a zero-length frame each).
 type endless struct{}
 

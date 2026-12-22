@@ -252,11 +252,12 @@ func open(r io.Reader, closer io.Closer, size int64) (*Capture, error) {
 // commit runs on the indexing goroutine.
 func start(r io.Reader, closer io.Closer, size int64, file backing, commit func(*index)) (*Capture, error) {
 	x := &index{total: size, file: file}
-	fr, err := newFrameReader(countingReader{r, &x.read})
+	ctx, cancel := context.WithCancel(context.Background())
+	fr, err := newFrameReader(countingReader{ctxReader{ctx, r}, &x.read})
 	if err != nil {
+		cancel()
 		return nil, err
 	}
-	ctx, cancel := context.WithCancel(context.Background())
 	c := &Capture{View: &View{x: x}, cancel: cancel, done: make(chan struct{}), closer: closer}
 	hold := indexHold.Load() // set by tests only (testhook.go)
 	go func() {

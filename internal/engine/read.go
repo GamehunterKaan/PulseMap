@@ -21,6 +21,7 @@ var ErrNotCapture = errors.New("not a pcap or pcapng file")
 const (
 	readBuffer = 1 << 20 // a record up to this size is read whole, so its end can be checked
 	maxHeader  = 64 << 10
+	readStep   = 128 << 10 // the most read at once: 13 ms at 10 MB/s, and no slower than 1 MiB on a fast disk
 )
 
 // frame is one packet record. data holds at most maxHeader bytes of the captured frame and is

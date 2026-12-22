@@ -352,6 +352,7 @@ Unit tests on hand-built tables (`internal/detect`); the per-kind tests on pmgen
 | Test | Proves | Venue |
 |---|---|---|
 | An IPv4 or IPv6 header with length 0 (segmentation offload) gives the length on the wire, whole and snapped, a total length of 19 is still bad (`TestDecodeHeaderFields`); such a capture is indexed with its data seen (`TestSegmentationOffloadIndexed`) | #64, D280 | **LOCAL**; CI |
+| A cancel stops indexing at the next read of at most 128 KiB, in a long run of blocks that are no packets and with full-size frames, keeping what was indexed (`TestCancelStopsReading`) | #65, D24 | **LOCAL**; CI |
 | ECE and CWR don't change a TCP packet's `Seen` bits (`TestTCPSeen`) | D280, D196 | **LOCAL**; CI |
 
 ### Review fixes, track C: panes and menus (#96)

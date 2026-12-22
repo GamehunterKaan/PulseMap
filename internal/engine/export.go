@@ -214,8 +214,9 @@ func (v *View) frames(ctx context.Context, w Window, most uint64) (want []uint64
 	return want, last, ctx.Err()
 }
 
-// ctxReader fails its reads once ctx is done, so a cancelled export stops within one read
-// rather than after the frames or bytes left to the next check (#18).
+// ctxReader fails its reads once ctx is done and reads at most readStep at a time, so a cancelled
+// export or indexing stops within one short read rather than after the frames or bytes left to the
+// next check (#18, #65).
 type ctxReader struct {
 	ctx context.Context
 	r   io.Reader
@@ -225,7 +226,7 @@ func (c ctxReader) Read(p []byte) (int, error) {
 	if err := c.ctx.Err(); err != nil {
 		return 0, err
 	}
-	return c.r.Read(p)
+	return c.r.Read(p[:min(len(p), readStep)])
 }
 
 // sameFile reports whether dst is the file info describes.

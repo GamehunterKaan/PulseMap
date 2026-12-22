@@ -201,6 +201,8 @@ func (x *index) run(ctx context.Context, fr frameReader) {
 				switch {
 				case errors.Is(err, io.EOF):
 					finish(nil)
+				case errors.Is(err, context.Canceled): // the read noticed it (ctxReader)
+					finish(nil)
 				case errors.Is(err, errDamaged): // keep what came before it (D25)
 					stats.Damaged = true
 					finish(nil)
