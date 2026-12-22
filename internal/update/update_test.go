@@ -183,9 +183,33 @@ func TestChoiceDuringCheckKept(t *testing.T) {
 	fake(t, 0, "")
 	apiURL = srv.URL
 	SetChoice(dir, true)
-	check(t, dir, "1.0.0")
+	if rel, newer, err := check(t, dir, "1.0.0"); newer || err != nil {
+		t.Errorf("turned off meanwhile, yet it answered %+v, %v, %v", rel, newer, err)
+	}
 	if s := Load(dir); s.On || s.Latest != "v1.1.0" {
 		t.Errorf("state %+v", s)
+	}
+}
+
+// Nor does a failed request's fallback, the last answer seen, tell a user who turned it off.
+func TestChoiceDuringFailedCheckKept(t *testing.T) {
+	clock, _ := fake(t, 200, `{"tag_name":"v1.1.0"}`)
+	dir := t.TempDir()
+	SetChoice(dir, true)
+	if _, newer, err := check(t, dir, "1.0.0"); !newer || err != nil {
+		t.Fatalf("first check: %v, %v", newer, err)
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if err := SetChoice(dir, false); err != nil {
+			t.Error(err)
+		}
+		w.WriteHeader(http.StatusForbidden)
+	}))
+	defer srv.Close()
+	apiURL = srv.URL
+	*clock = clock.Add(25 * time.Hour)
+	if rel, newer, err := check(t, dir, "1.0.0"); newer || err == nil {
+		t.Errorf("turned off meanwhile, yet it answered %+v, %v, %v", rel, newer, err)
 	}
 }
 

@@ -186,19 +186,20 @@ func Check(ctx context.Context, dir, version string) (Release, bool, error) {
 		return Release{}, false, fmt.Errorf("update: can't record the check, so not asking: %w", err)
 	}
 	tag, err := latestTag(ctx)
-	if err != nil {
-		rel, newer := answer(s.Latest, cur, s.Dismissed)
-		return rel, newer, err
-	}
 	mu.Lock()
 	defer mu.Unlock()
-	s, err = load(dir) // as it is now: the user may have changed their choice meanwhile
-	if err != nil {
+	s, lerr := load(dir) // as it is now: the user may have changed their choice meanwhile
+	if lerr != nil {
+		return Release{}, false, errors.Join(err, lerr)
+	}
+	if err == nil {
+		s.Latest = tag
+		err = save(dir, s)
+	}
+	if !s.On {
 		return Release{}, false, err
 	}
-	s.Latest = tag
-	err = save(dir, s)
-	rel, newer := answer(tag, cur, s.Dismissed)
+	rel, newer := answer(s.Latest, cur, s.Dismissed)
 	return rel, newer, err
 }
 
@@ -278,6 +279,10 @@ func parseTag(s string) (version, bool) {
 	v, ok := parseVersion(s)
 	return v, ok && v.pre == ""
 }
+
+// Checks says whether a build of this version ever checks: a release does, a development build
+// doesn't.
+func Checks(version string) bool { _, ok := parseVersion(version); return ok }
 
 // parseVersion accepts what the release workflow stamps (D161): 1.0.0 or 1.0.0-rc.1, "v" allowed.
 // A development build ("dev", 0.0.0-dev.<sha>) or anything else is refused: it never checks.

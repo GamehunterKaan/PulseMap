@@ -53,7 +53,8 @@ PulseMap runs on Windows 10 22H2 and Windows 11, x64 and arm64. Releases are on 
 - **winget**, once the first release is in the winget catalogue:
   `winget install GamehunterKaan.PulseMap`.
 - **From source**: `go install -tags noopengl github.com/GamehunterKaan/PulseMap/cmd/pulsemap@latest`,
-  with Go 1.27 and `CGO_ENABLED=0`. Such a build calls itself `dev` and never checks for updates.
+  with Go 1.27 and `CGO_ENABLED=0`. Such a build calls itself `dev` and never checks for updates,
+  nor asks to.
   The `noopengl` tag leaves out a graphics fallback that would load DLLs from the exe's folder.
 
 `SHA256SUMS.txt` beside each release lists the files' checksums. PulseMap isn't code-signed yet,
@@ -255,7 +256,8 @@ strip with [Open release page] and [Dismiss], which hides it until a newer relea
 downloads anything, sends nothing but the request, and keeps quiet when it fails. It goes through the
 proxy in the `HTTPS_PROXY` environment variable when that is set, otherwise through the proxy
 script or proxy server set in Windows' proxy settings. It doesn't use "Automatically detect
-settings", and it can't sign in to a proxy that asks for a password.
+settings", and it can sign in to a proxy only with a name and password written in `HTTPS_PROXY`
+(`http://name:password@proxy:8080`), never with your Windows account.
 
 ## If PulseMap crashes
 
@@ -272,7 +274,7 @@ contains your capture's path and what PulseMap logged about it, so look it over 
   moves between panes, Ctrl+Tab between tabs, and the arrows go to the focused pane.
 - Dark and light themes, with readable contrast, follow the Windows setting.
 - Not in v1: screen readers get nothing from PulseMap's window, and Windows contrast themes are
-  not followed. Contrast themes will be looked at again before v1.0 (D43).
+  not followed.
 
 ## Not in v1
 
@@ -290,7 +292,8 @@ go build -tags noopengl ./cmd/pulsemap
 pwsh scripts/gate.ps1
 ```
 
-The gate (format, vet, tests, a short fuzz run, builds for x64 and arm64) must pass before a push.
+The gate (format, vet, tests, a short fuzz run, builds for x64 and arm64) runs on GitHub's CI for
+every push; run it here when you want the same checks before one.
 `scripts/package.ps1` builds a release's zips and MSIs; see [CLAUDE.md](CLAUDE.md) for how the
 project works.
 

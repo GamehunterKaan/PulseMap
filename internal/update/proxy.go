@@ -14,7 +14,8 @@ import (
 // The proxy for the check (D165, #33): HTTPS_PROXY from the environment when it is set; otherwise
 // Windows' own settings, the user's PAC file and then the user's static proxy; otherwise none.
 // Auto-detection (WPAD) is not used. Whatever goes wrong while finding one means going direct.
-// A proxy that wants a sign-in fails the check silently: no credentials are ever sent.
+// A proxy that wants a sign-in fails the check silently: the only credentials ever sent are the
+// ones the user put in HTTPS_PROXY itself (http://user:password@proxy:8080).
 
 // windowsProxy is what Windows' per-user settings say, as WinHTTP reports them.
 type windowsProxy struct {
@@ -36,7 +37,8 @@ var (
 const maxProxyAnswer = 4096
 
 // findProxy returns the proxy for target, or nil for none. It never blocks past lookupDeadline
-// and never fails: a lookup that errs, panics, faults or takes too long means none.
+// and never fails: a lookup that errs, panics or takes too long means none. A fault inside
+// winhttp.dll itself can't be recovered and would end PulseMap (D331).
 func findProxy(ctx context.Context, target *url.URL) *url.URL {
 	if getenv("HTTPS_PROXY") != "" || getenv("https_proxy") != "" {
 		p, err := envProxy(&http.Request{URL: target})
@@ -53,7 +55,7 @@ func findProxy(ctx context.Context, target *url.URL) *url.URL {
 				found <- nil
 			}
 		}()
-		debug.SetPanicOnFault(true) // a fault in the WinHTTP calls becomes a panic, recovered above
+		debug.SetPanicOnFault(true) // a fault reading the strings WinHTTP returned becomes a panic, recovered above
 		found <- windowsProxyFor(target, settings, pac)
 	}()
 	ctx, cancel := context.WithTimeout(ctx, lookupDeadline)

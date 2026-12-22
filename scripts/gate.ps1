@@ -1,4 +1,5 @@
-# The gate: must pass before any push that changes more than docs (CLAUDE.md, D26).
+# The gate: CI runs it on every push that changes more than docs, and nobody needs to run it before
+# one (CLAUDE.md, D251).
 # Usage: pwsh scripts/gate.ps1 [-Scope all|engine] [-Part all|main|ui-race] [-FuzzTime 5s] [-NoFuzz]
 #   all    : everything (Windows)
 #   engine : engine, detection and generator only (Linux CI; the UI needs cgo there, D5)

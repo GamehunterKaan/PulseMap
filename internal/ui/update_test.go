@@ -158,8 +158,52 @@ func TestUpdateNotice(t *testing.T) {
 	}
 }
 
+// An answer that comes after the user turned the check off isn't shown (#99).
+func TestUpdateOffWhileChecking(t *testing.T) {
+	dir := t.TempDir()
+	if err := updates.SetChoice(dir, true); err != nil {
+		t.Fatal(err)
+	}
+	h := newHarness(t, DarkPalette, "../../testdata/small.pcap", image.Pt(1280, 800), 0.5)
+	f := fakeUpdates{rel: updates.Release{Version: "1.2.0", URL: "https://github.com/GamehunterKaan/PulseMap/releases/tag/v1.2.0"}, newer: true}
+	f.use(h, dir, "1.0.0")
+	asked, answer := make(chan struct{}), h.v.hooks.checkUpdate
+	h.v.hooks.checkUpdate = func(ctx context.Context, dir, version string) (updates.Release, bool, error) {
+		<-asked
+		return answer(ctx, dir, version)
+	}
+	h.frame()
+	h.frame()
+	if !h.v.upd.started {
+		t.Fatal("no check after the first frame")
+	}
+	h.run("Check for updates daily")
+	if h.v.upd.state.On {
+		t.Fatal("the command didn't turn the check off")
+	}
+	close(asked)
+	answered(t, h)
+	if got := stripText(h); got != "" {
+		t.Errorf("turned off during the check, yet the strip says %q", got)
+	}
+}
+
+// A development build never checks, so it neither asks nor offers the command (#99).
+func TestUpdateDevBuild(t *testing.T) {
+	h := newHarness(t, DarkPalette, "../../testdata/small.pcap", image.Pt(1280, 800), 0.5)
+	var f fakeUpdates
+	f.use(h, t.TempDir(), "dev")
+	if got := stripText(h); got != "" {
+		t.Errorf("a development build's strip says %q", got)
+	}
+	if slices.ContainsFunc(h.v.commands, func(c command) bool { return c.title == "Check for updates daily" && c.ok() }) {
+		t.Error("a development build offers the command")
+	}
+}
+
 func TestReleaseLink(t *testing.T) {
 	for url, want := range map[string]bool{
+		"https://github.com/GamehunterKaan/PulseMap/releases/tag/1.2.0":       true, // the v is optional (D162)
 		"https://github.com/GamehunterKaan/PulseMap/releases/tag/v1.2.0":      true,
 		"https://github.com/GamehunterKaan/PulseMap/releases/tag/v":           false,
 		"https://github.com/GamehunterKaan/PulseMap/releases/tag/v1.2.0/../x": false,

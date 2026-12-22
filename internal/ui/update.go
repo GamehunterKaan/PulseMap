@@ -37,8 +37,11 @@ type updateAnswer struct {
 }
 
 // UseUpdates gives the update check its folder, %APPDATA%\PulseMap, and this build's version.
-// Without a call, as in tests, nothing is asked or checked.
+// Without a call, as in tests, or for a development build, nothing is asked or checked.
 func (v *View) UseUpdates(dir, version string) {
+	if !updates.Checks(version) {
+		return
+	}
 	v.upd.dir, v.upd.version, v.upd.frames = dir, version, 0 // main calls it before any frame
 	v.upd.state = updates.Load(dir)
 }
@@ -67,7 +70,7 @@ func (v *View) updateFrame(gtx layout.Context, y int) int {
 		if a.err != nil {
 			log.Println("pulsemap: update check:", a.err) // never shown (D19)
 		}
-		if a.newer { // Check offers nothing up to a dismissed version
+		if a.newer && u.state.On { // Check offers nothing up to a dismissed version
 			u.rel = a.rel
 		}
 	default:
@@ -183,7 +186,8 @@ func (v *View) updateCommands() []command {
 
 // releaseLink reports whether url is a release page internal/update built: only that is opened.
 func releaseLink(url string) bool {
-	const page = "https://github.com/GamehunterKaan/PulseMap/releases/tag/v"
+	const page = "https://github.com/GamehunterKaan/PulseMap/releases/tag/"
 	rest, ok := strings.CutPrefix(url, page)
+	rest = strings.TrimPrefix(rest, "v")
 	return ok && rest != "" && strings.Trim(rest, "0123456789.") == "" && !strings.ContainsAny(rest, " ")
 }

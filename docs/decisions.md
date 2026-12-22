@@ -1978,3 +1978,15 @@ changing it in a tight loop, about 1,000 calls each, lost nothing and had 24 err
 lost the choice after about 50 calls. *The price:* the window can wait up to 0.4 s on a button when
 the file is held that long; two processes changing it in the same moment still keep only the later
 one's change, as there is no lock between them.
+
+**D331. The update check's smaller corrections (track F, 2026-12-22).** From #99. *Decision:*
+(1) An answer that comes after the user turned the check off is kept in `update.json` but not told,
+nor is the last answer seen when the request fails. (2) A development build, which never checks,
+doesn't ask "Check GitHub once a day…?" and its command is off. (3) A release tag's `v` is optional
+everywhere, as D162(3) has it; the window's link check and the SPEC wanted it. (4) Amends D165(4): a
+fault inside `winhttp.dll` isn't recovered and ends PulseMap with the crash dialog.
+`debug.SetPanicOnFault` turns only faults in Go code into panics, here the reading of the strings
+WinHTTP returned. No input that causes one is known, and the proxy script runs in Windows' own
+service, so the lookup isn't moved to a process of its own. (5) `HTTPS_PROXY` may hold a name and
+password, which Go sends to that proxy; no others are ever sent. *The price:* turning the check off
+and on again within one launch shows an answer that came while it was off only at the next launch.

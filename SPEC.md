@@ -864,7 +864,8 @@ by hand (D172).
   (one that can't be read just now is tried again for 0.2 s, then left as it is, never written over,
   D330) and reads only the latest release's tag. Its proxy is `HTTPS_PROXY` when set, else the proxy
   script or fixed proxy set in Windows, never Windows' automatic detection (D204, D165); behind a
-  proxy that asks for a sign-in, or found only by automatic detection, it fails silently.
+  proxy that asks for a sign-in (unless `HTTPS_PROXY` itself holds the name and password), or found
+  only by automatic detection, it fails silently.
 - **Hostile captures:** the main threat is a crafted capture file (D25): fuzzing, bounds-checked
   decoding, skip-and-count on malformed data, no unbounded allocation from file-supplied lengths.
 - **Live capture** (later, D22) uses Npcap if it is installed and is the only feature that does.
@@ -932,12 +933,14 @@ by hand (D172).
   that attempt is in the future; it stamps the attempt first, sends only `User-Agent: PulseMap`,
   refuses redirects off `api.github.com`, waits at most 5 s to find a proxy (D165) and 10 s for
   the answer, reads at most 1 MB and only
-  `tag_name`, which must be `v` and three numbers; it keeps the tag seen in `update.json` and
+  `tag_name`, which must be three numbers, with or without a `v` before them; it keeps the tag seen in `update.json` and
   answers from it until the next attempt, and builds the release's link itself. A failure (no
   release yet is a 404, a rate limit a 403 or 429) is returned for the log and never shown. A
-  release is offered only if newer: 1.0.0 to a 1.0.0-rc.1 build, never an equal or older one. The
+  release is offered only if newer: 1.0.0 to a 1.0.0-rc.1 build, never an equal or older one; and
+  never once the user has turned the check off, though its request was already out. The
   gate fails if any package but `internal/update` imports `net/http`.
-  In the window (D210): at first launch a strip along the window's top, not a dialog, asks "Check
+  In the window (D210), in a release build only (a development build never checks, so it neither
+  asks nor offers the command, D331): at first launch a strip along the window's top, not a dialog, asks "Check
   GitHub once a day for a newer PulseMap? It sends nothing about you or your captures." with
   [Check daily] and [No thanks]; closing the window unanswered asks again at the next launch. The
   command "Check for updates daily", ticked when on, changes the answer. A newer release shows in
@@ -948,8 +951,8 @@ by hand (D172).
   It sits under the toolbar, 36 dp, its words left and its buttons right, a focus ring on a
   button reached by Tab. The check starts off the frame after the window's first frame, once a
   launch (or when the command turns it on); its error goes to the log only. Open release page
-  opens only a `https://github.com/GamehunterKaan/PulseMap/releases/tag/v<numbers>` link,
-  through ShellExecute. The command list shows the command's state as a box.
+  opens only a `https://github.com/GamehunterKaan/PulseMap/releases/tag/<tag>` link, the tag as
+  above, through ShellExecute. The command list shows the command's state as a box.
 - **Uninstall:** the MSI removes the program; settings stay.
 
 ## 12. Platforms and build (D5)
