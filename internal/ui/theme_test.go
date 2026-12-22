@@ -53,7 +53,6 @@ var contrastThemes = map[string]sysColors{
 // and go when it does; a fixed theme keeps its own (D340, #101).
 func TestThemeFollowsContrast(t *testing.T) {
 	h := newHarness(t, DarkPalette, "", image.Pt(400, 300), 0)
-	h.v.UseConfigDir(t.TempDir())
 	aquatic, desert := contrastThemes["aquatic"], contrastThemes["desert"]
 	h.v.system.Store(1)
 	h.v.contrast.Store(&aquatic)
