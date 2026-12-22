@@ -53,14 +53,29 @@ func monitor(in io.Reader, logPath string) {
 	if len(crash) == 0 {
 		return
 	}
-	msg := "PulseMap stopped because of an error it didn't expect."
 	if f, err := os.OpenFile(logPath, os.O_WRONLY|os.O_APPEND, 0); logPath != "" && err == nil {
 		fmt.Fprintf(f, "pulsemap: crashed:\n%s", crash)
 		f.Close()
-		msg += "\n\nWhat happened is written in the log:\n" + logPath +
+	} else {
+		logPath = ""
+	}
+	stopped("PulseMap stopped because of an error it didn't expect.", logPath)
+}
+
+// windowFailed logs and shows why the window failed, for example because Direct3D couldn't start:
+// a clean exit to the crash monitor, which says nothing (#99).
+func windowFailed(err error, logPath string) {
+	log.Println("pulsemap:", err)
+	stopped("PulseMap stopped because its window failed:\n"+err.Error(), logPath)
+}
+
+// stopped shows why the app stopped and where its log is, "" for none.
+func stopped(why, logPath string) {
+	if logPath != "" {
+		why += "\n\nWhat happened is written in the log:\n" + logPath +
 			"\n\nPlease attach that file if you report this at github.com/GamehunterKaan/PulseMap/issues."
 	} else {
-		msg += "\n\nNo log could be written. Please report this at github.com/GamehunterKaan/PulseMap/issues."
+		why += "\n\nNo log could be written. Please report this at github.com/GamehunterKaan/PulseMap/issues."
 	}
-	showCrash(msg)
+	showCrash(why)
 }

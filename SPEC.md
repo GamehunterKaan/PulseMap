@@ -938,7 +938,8 @@ by hand (D172).
   `pulsemap: crashed:`, and the monitor shows a Windows message box: "PulseMap stopped because of
   an error it didn't expect." with the log's path and a request to attach it to an issue on
   github.com/GamehunterKaan/PulseMap. A clean exit, or the app being killed, ends the monitor
-  silently. A monitor that can't start is logged and the app runs on without it. A build with
+  silently. A window that fails (Direct3D 11 can't start, say) shows the same kind of box from the
+  app itself, with the error in it, and exits with code 1. A monitor that can't start is logged and the app runs on without it. A build with
   `-tags crashtest` panics 5 s after it starts, for the hand check; releases never have the tag.
 - **Updates** (D19, D199, D162): asked once at first launch, off unless the user agrees; at most
   one GitHub Releases check a day; it only shows a notice with a link, never downloads. `internal/update`'s

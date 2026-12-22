@@ -103,6 +103,23 @@ func TestCrashIsLoggedAndShown(t *testing.T) {
 	}
 }
 
+// A window that fails, for example because Direct3D can't start, ends the app with a dialog naming
+// the error and the log, not silently (#99).
+func TestWindowFailureIsShown(t *testing.T) {
+	var shown string
+	was := showCrash
+	showCrash = func(text string) { shown = text }
+	defer func() { showCrash = was }()
+	windowFailed(errors.New("no such adapter"), `C:\logs\run.log`)
+	if !strings.Contains(shown, "no such adapter") || !strings.Contains(shown, `C:\logs\run.log`) {
+		t.Errorf("shown: %q", shown)
+	}
+	windowFailed(errors.New("no such adapter"), "")
+	if !strings.Contains(shown, "no such adapter") || !strings.Contains(shown, "No log could be written") {
+		t.Errorf("shown without a log: %q", shown)
+	}
+}
+
 func exists(path string) bool { _, err := os.Stat(path); return err == nil }
 
 // Each run gets its own log; only the newest keepLogs stay, and a log another instance holds

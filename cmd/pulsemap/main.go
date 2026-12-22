@@ -76,7 +76,8 @@ func main() {
 		fmt.Fprintln(os.Stderr, "pulsemap: --at and --filter need a capture")
 		os.Exit(2)
 	}
-	watchCrashes(startLog())
+	logPath := startLog()
+	watchCrashes(logPath)
 	v := ui.NewView(ui.NewTheme(ui.DarkPalette))
 	if dir, err := ui.ConfigDir(); err == nil {
 		v.UseConfigDir(dir)
@@ -104,7 +105,7 @@ func main() {
 	go func() {
 		// A capture that fails to open is explained in the window, not on a console.
 		if err := ui.Run(v, o.capture); err != nil {
-			log.Println("pulsemap:", err)
+			windowFailed(err, logPath)
 			os.Exit(1)
 		}
 		os.Exit(0)
