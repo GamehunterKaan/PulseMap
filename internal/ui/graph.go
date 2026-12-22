@@ -1895,6 +1895,36 @@ func (g *Graph) Layout(gtx layout.Context, th *Theme, v *engine.View, win engine
 	area.Pop()
 	g.events(gtx)
 
+	if !g.update(gtx, th, v, win) {
+		return layout.Dimensions{Size: size}
+	}
+	g.project(th)
+	g.strengths()
+	g.fly(v, playhead, travel)
+
+	g.shadeSubnets(gtx, th)
+	g.drawEdges(gtx, th)
+	g.drawPulses(gtx, th)
+	g.drawNodes(gtx, th)
+
+	tip := g.hovered(gtx, th)
+	g.labels = append(g.labels[:0], g.drawLegend(gtx, th))
+	if n, ok := g.s.matched(); ok && n == 0 && g.s.filter != nil {
+		g.labels = append(g.labels, box(gtx, th, image.Pt(gtx.Dp(8), gtx.Dp(8)), []string{"No packets match " + g.s.filter.String()}, nil))
+	} else if len(g.cut.short) > 0 {
+		g.labels = append(g.labels, box(gtx, th, image.Pt(gtx.Dp(8), gtx.Dp(8)), []string{"No room: " + strings.Join(g.cut.short, ", ") + " stay folded"}, nil))
+	}
+	g.drawLabels(gtx, th)
+	if tip != nil {
+		g.drawTip(gtx, th, tip)
+	}
+	return layout.Dimensions{Size: size}
+}
+
+// update takes the latest count and layout, eases the nodes and the view towards them, and folds
+// the graph for the view. It asks for another frame while anything moves or settles, and reports
+// whether there is a graph to draw.
+func (g *Graph) update(gtx layout.Context, th *Theme, v *engine.View, win engine.Window) bool {
 	if g.worker == nil && g.still == nil {
 		g.worker = startLayoutWorker(g.wake)
 	}
@@ -1905,16 +1935,16 @@ func (g *Graph) Layout(gtx layout.Context, th *Theme, v *engine.View, win engine
 		gtx.Execute(op.InvalidateCmd{At: gtx.Now.Add(filterEvery)})
 	}
 	if g.graphData == nil {
-		return layout.Dimensions{Size: size}
+		return false
 	}
-	g.setAspect(size)
+	g.setAspect(g.size)
 	if g.worker != nil {
 		if s := g.worker.snap.Load(); s != g.snap {
 			g.setSnap(s)
 		}
 	}
 	if g.snap == nil {
-		return layout.Dimensions{Size: size}
+		return false
 	}
 	k := g.easing(gtx.Now)
 	moving := g.ease(k)
@@ -1928,9 +1958,13 @@ func (g *Graph) Layout(gtx layout.Context, th *Theme, v *engine.View, win engine
 	if moving {
 		gtx.Execute(op.InvalidateCmd{})
 	}
+	return true
+}
 
+// project works out where the nodes are in the pane this frame and how large, and what of the last
+// frame's drawing still holds.
+func (g *Graph) project(th *Theme) {
 	c := g.cut
-	dp := gtx.Metric.PxPerDp
 	nn := len(c.nodes)
 	g.scr, g.visGen, g.radius = grow(g.scr, nn), grow(g.visGen, nn), grow(g.radius, nn)
 	g.gen++
@@ -1948,7 +1982,7 @@ func (g *Graph) Layout(gtx layout.Context, th *Theme, v *engine.View, win engine
 		g.vis[i] = g.visible(i)
 	}
 	// Panned: every node moved by the same amount, so the kept layers are drawn under that offset.
-	same := c == g.stillCut && dp == g.stillDp && size == g.stillSize && th.Palette == g.stillPal &&
+	same := c == g.stillCut && g.dp == g.stillDp && g.size == g.stillSize && th.Palette == g.stillPal &&
 		edgePiece == g.stillPiece && slices.Equal(g.vis, g.stillVis)
 	g.unmoved = same && slices.Equal(g.scr[:nn], g.stillScr)
 	g.shift, g.kept = f32.Point{}, g.unmoved
@@ -1963,16 +1997,18 @@ func (g *Graph) Layout(gtx layout.Context, th *Theme, v *engine.View, win engine
 		for i := range int32(nn) {
 			if g.visible(i) {
 				f := c.share[i]
-				g.radius[i] = min((look.sizeMinDp+(look.sizeMaxDp-look.sizeMinDp)*f)*dp, look.fill*g.near[i]/2)
+				g.radius[i] = min((look.sizeMinDp+(look.sizeMaxDp-look.sizeMinDp)*f)*g.dp, look.fill*g.near[i]/2)
 			}
 		}
-		g.stillCut, g.stillDp, g.stillSize, g.stillPal, g.stillPiece = c, dp, size, th.Palette, edgePiece
+		g.stillCut, g.stillDp, g.stillSize, g.stillPal, g.stillPiece = c, g.dp, g.size, th.Palette, edgePiece
 		g.stillScr, g.stillVis = append(g.stillScr[:0], g.scr[:nn]...), append(g.stillVis[:0], g.vis...)
 	}
-	g.strengths()
+}
 
-	// Pulses: packets sent in the last `travel`, where they are along their edge. Their
-	// conversations' edges are drawn brightest.
+// fly works out the pulses: packets sent in the last travel, where they are along their edge, and
+// the edges they are on, whose busiest are drawn brightest. It counts the legend's packets too.
+func (g *Graph) fly(v *engine.View, playhead, travel time.Duration) {
+	c := g.cut
 	g.active, g.edgePk = grow(g.active, len(c.edges)), grow(g.edgePk, len(c.edges))
 	g.busy = g.busy[:0]
 	for i := range g.pulses {
@@ -1980,7 +2016,7 @@ func (g *Graph) Layout(gtx layout.Context, th *Theme, v *engine.View, win engine
 	}
 	g.legend = [4]int64{}
 	g.flying = g.flying[:0]
-	haloR := g.haloRadius(dp)
+	size, haloR := g.size, g.haloRadius(g.dp)
 	pw := engine.Window{Start: playhead - travel, End: playhead + 1} // the pulse window
 	if travel > 0 {
 		for p, b := range v.ProtocolActivity(pw) {
@@ -2026,11 +2062,12 @@ func (g *Graph) Layout(gtx layout.Context, th *Theme, v *engine.View, win engine
 			g.pulses[p.proto] = append(g.pulses[p.proto], p.at)
 		}
 	}
+}
 
-	g.shadeSubnets(gtx, th)
-
-	// Edges, dim in three tiers by traffic over the capture, then bright the few with the most
-	// packets in the pulse window (D82): the pulses show the rest of the activity.
+// drawEdges draws the edges, dim in three tiers by traffic over the capture, then bright the few
+// with the most packets in the pulse window (D82): the pulses show the rest of the activity.
+func (g *Graph) drawEdges(gtx layout.Context, th *Theme) {
+	c, dp, size := g.cut, g.dp, g.size
 	for i := range g.segs {
 		g.segs[i] = g.segs[i][:0]
 	}
@@ -2068,8 +2105,12 @@ func (g *Graph) Layout(gtx layout.Context, th *Theme, v *engine.View, win engine
 	}
 	lines(gtx.Ops, g.segActive, 1.6*dp, th.EdgeActive)
 	g.highlightEdges(gtx, th)
+}
 
-	// Halos fade as they cover more of the pane (D84).
+// drawPulses draws the pulses and their halos, which fade as they cover more of the pane (D84).
+func (g *Graph) drawPulses(gtx layout.Context, th *Theme) {
+	size, dp := g.size, g.dp
+	haloR := g.haloRadius(dp)
 	n := 0
 	for _, pts := range g.pulses {
 		n += len(pts)
@@ -2080,13 +2121,16 @@ func (g *Graph) Layout(gtx layout.Context, th *Theme, v *engine.View, win engine
 		shapes(gtx.Ops, pts, shapeCircle, haloR, withAlpha(th.Proto[proto], haloA)) // halo
 		shapes(gtx.Ops, pts, pulseShape[proto], pulseRadius*dp, th.Proto[proto])
 	}
+}
 
-	// Nodes, sized by their traffic. A ring is a disc under a smaller disc: stroking many
-	// circles in one path leaves streaks (lessons: Gio).
-	// A subnet's rest (D145) is a muted ring with three dots inside, an ellipsis, not a node.
+// drawNodes draws the nodes, sized by their traffic, with their selection and finding rings. A
+// ring is a disc under a smaller disc: stroking many circles in one path leaves streaks (lessons:
+// Gio). A subnet's rest (D145) is a muted ring with three dots inside, an ellipsis, not a node.
+func (g *Graph) drawNodes(gtx layout.Context, th *Theme) {
+	c, dp := g.cut, g.dp
 	g.ctrs, g.rads = g.ctrs[:0], g.rads[:0]
 	g.restCtrs, g.restRads = g.restCtrs[:0], g.restRads[:0]
-	for i := range int32(nn) {
+	for i := range int32(len(c.nodes)) {
 		switch {
 		case !g.visible(i):
 		case c.restOf[i] >= 0:
@@ -2119,19 +2163,6 @@ func (g *Graph) Layout(gtx layout.Context, th *Theme, v *engine.View, win engine
 		}
 		dots(ops, ell, ellR, th.TextMuted)
 	})
-
-	tip := g.hovered(gtx, th)
-	g.labels = append(g.labels[:0], g.drawLegend(gtx, th))
-	if n, ok := g.s.matched(); ok && n == 0 && g.s.filter != nil {
-		g.labels = append(g.labels, box(gtx, th, image.Pt(gtx.Dp(8), gtx.Dp(8)), []string{"No packets match " + g.s.filter.String()}, nil))
-	} else if len(c.short) > 0 {
-		g.labels = append(g.labels, box(gtx, th, image.Pt(gtx.Dp(8), gtx.Dp(8)), []string{"No room: " + strings.Join(c.short, ", ") + " stay folded"}, nil))
-	}
-	g.drawLabels(gtx, th)
-	if tip != nil {
-		g.drawTip(gtx, th, tip)
-	}
-	return layout.Dimensions{Size: size}
 }
 
 // pulse is one pulse on its edge.
