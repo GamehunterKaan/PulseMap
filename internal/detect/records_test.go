@@ -130,3 +130,17 @@ func TestBucketsOf(t *testing.T) {
 		}
 	}
 }
+
+// With conversation spikes switched off, an endpoint's spike made by one conversation is the
+// endpoint's again, not lost (#70).
+func TestSpikeFoldsOnlyIntoAKindSwitchedOn(t *testing.T) {
+	b := newBuilder()
+	f := b.flow(engine.ProtoUDP, "10.1.0.1", 5000, "10.0.0.1", 6000, 0, 1, 1)
+	b.pkts(f, 0, 100*time.Second, 5)
+	b.pkts(f, 50*time.Second, time.Second, 3000)
+	in := b.scanReady()
+	check(t, in, detectAll(t, in), "spike.endpoint", map[string]bool{"10.1.0.1": false, "10.0.0.1": false})
+	fs, _ := detect(in, resolve(Config{Off: []string{"spike.conversation"}}))
+	check(t, in, fs, "spike.conversation", map[string]bool{"10.1.0.1": false})
+	check(t, in, fs, "spike.endpoint", map[string]bool{"10.1.0.1": true, "10.0.0.1": true})
+}

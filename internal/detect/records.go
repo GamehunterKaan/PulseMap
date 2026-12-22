@@ -157,7 +157,7 @@ func (r *run) records() {
 		if f, ok := r.peakOf("spike.conversation", convs, c, engine.Selection{Conversations: []engine.ConversationID{engine.ConversationID(c)}}, width, bucket); ok {
 			peaks = append(peaks, f)
 			for _, e := range []engine.EndpointID{in.convs[c].A, in.convs[c].B} {
-				if eps[e].peakAt == convs[c].peakAt && 10*int64(convs[c].peak) >= 9*int64(eps[e].peak) {
+				if r.s.on("spike.conversation") && eps[e].peakAt == convs[c].peakAt && 10*int64(convs[c].peak) >= 9*int64(eps[e].peak) {
 					folded[e] = true
 				}
 			}

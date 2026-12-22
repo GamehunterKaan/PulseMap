@@ -312,6 +312,7 @@ Unit tests on hand-built tables (`internal/detect`); the per-kind tests on pmgen
 | Extreme times: at most 1,048,576 buckets for a span of any length, the last holding the last packet (`TestBucketsOf`); a capture with packets in 1970 and at the end of 64-bit nanoseconds (2262) ends done with its time-exceeded finding (`TestTimesNearTheLimit`); windows at the limit neither empty nor wrapped (`TestSpanAtTheLimit`) | #67 | **LOCAL**; CI |
 | A SYN carrying data or FIN completes nothing by itself: 10 openers judged from their packets less their SYNs and RSTs, the engine's count stopped at 255 included (`TestSYNWithDataIsNotCompleted`); through the engine, a flood of SYNs with 120 bytes is one as with none, and 30 refused SYNs with data are failed, not reset-heavy (`TestSYNsWithData`) | #68, D180(3) | **LOCAL**; CI |
 | 250 dead hosts swept with three SYNs each beside 25 answered connections: no `context.one-way`, the sweep stays high (`TestDeadHostsAreNotOneWay`); a one-way capture's scan is still graded down (`TestCaptureWideDetectors`) | #69 | **LOCAL**; CI |
+| `spike.conversation` switched off: the endpoints' spikes one conversation makes show as `spike.endpoint`, not nowhere; switched on they fold as before (`TestSpikeFoldsOnlyIntoAKindSwitchedOn`) | #70, D208(3) | **LOCAL**; CI |
 
 ### M3 track C: the Findings window
 
