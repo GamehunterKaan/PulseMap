@@ -147,7 +147,9 @@ func readMeta(b []byte, key [32]byte, fileSize int64) (*index, error) {
 	}
 	r := &metaReader{b: body[40:]}
 	x := &index{finished: true}
-	x.start = time.Unix(0, r.i64())
+	if ns := r.i64(); ns >= 0 { // no packet's time is negative: the zero time of a capture without any (#94)
+		x.start = time.Unix(0, ns)
+	}
 	x.span = Window{time.Duration(r.i64()), time.Duration(r.i64())}
 	x.total = r.i64()
 	s := &x.stats

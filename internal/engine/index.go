@@ -788,8 +788,8 @@ func (x *index) pulses(w Window, width int64, fs flowSet) PulseSlices {
 		for _, conv := range order {
 			e := &list[slot[conv]-1]
 			for k := range e.n { // B to A before A to B, then by protocol
-				if n := e.n[k^4]; n > 0 {
-					out = append(out, Pulse{Slice: cur, Conv: e.conv, AtoB: k&4 == 0, Proto: Proto(k & 3), Packets: n})
+				if n := e.n[k]; n > 0 {
+					out = append(out, Pulse{Slice: cur, Conv: e.conv, AtoB: k&4 != 0, Proto: Proto(k & 3), Packets: n})
 				}
 			}
 		}

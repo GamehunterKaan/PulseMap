@@ -117,6 +117,27 @@ func TestCacheReopensWithoutReading(t *testing.T) {
 	}
 }
 
+// TestCacheReopensWithoutPackets: a capture with no IP packet has no start, reopened from the cache
+// too (#94).
+func TestCacheReopensWithoutPackets(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "a.pcap")
+	if err := os.WriteFile(path, pcapOf(t, timed{0, eth(0x88cc, make([]byte, 40))}), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	k, err := OpenCache(filepath.Join(dir, "index"), 1<<30)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range 2 {
+		c := openCached(t, k, path)
+		if built(c) != (i == 0) || !c.Start().IsZero() || c.Stats().NonIP != 1 {
+			t.Errorf("open %d: built %v, start %v, stats %+v; want no start", i+1, built(c), c.Start(), c.Stats())
+		}
+		c.Close()
+	}
+}
+
 func TestCacheDiscardsCancelled(t *testing.T) {
 	dir := t.TempDir()
 	k, _ := OpenCache(filepath.Join(dir, "index"), 1<<30)

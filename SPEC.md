@@ -190,14 +190,15 @@ as such ("it is the capture's own host, in 85 % of its conversations") and grade
 - **Untrusted input:** every capture may be hostile (D25): readers, decoders and the filter parser
   have Go fuzz tests; malformed packets are counted per kind: truncated link, truncated IP, bad
   IP header, truncated transport, unsupported link, bad timestamp (missing, as in a pcapng Simple
-  Packet Block, or outside 1970–2262) and damaged block (a pcapng block the reader skips; after 64
+  Packet Block, or outside 1970–2262, D282) and damaged block (a pcapng block the reader skips; after 64
   in a row the rest of the file counts as damaged). pcapng interfaces may mix link types.
 - **Readers** (D30): each record's headers and at most the first 64 KiB of its frame are read, so
   a record claiming any length costs bounded memory; a record up to 1 MiB is read whole so a file
   cut inside it counts as damaged. Timestamps are computed in 64 bits (pcap) or 128 bits (pcapng
   `if_tsresol`, `if_tsoffset`); a classic pcap's link type is its lower 16 bits. pcapng sections
   each carry their own byte order and interfaces; a block whose trailing length disagrees, or that
-  names an interface the section lacks, is skipped as damaged. Before returning, `Open` reads
+  names an interface the section lacks, is skipped as damaged, and so is an interface block past a
+  section's 65,536th (D281). Before returning, `Open` reads
   only the first 64 KiB, for the capture's key (D23, kept for export), and the magic and the fixed
   header (D62); a pcapng with no interface block ends as damaged.
 - **Export** (D122): `Export` waits until indexing has ended and the view's pass is done, marks

@@ -359,6 +359,10 @@ Unit tests on hand-built tables (`internal/detect`); the per-kind tests on pmgen
 | A cancel stops indexing at the next read of at most 128 KiB, in a long run of blocks that are no packets and with full-size frames, keeping what was indexed (`TestCancelStopsReading`) | #65, D24 | **LOCAL**; CI |
 | A cancelled windowed scan (flows, conversations, lanes, an export's marking) reads no block, with a filter that matches nothing too (`TestCancelledScansReadNothing`) | #66, D196 | **LOCAL**; CI |
 | A capture closed while an export marks its packets ends the export with an error and no file (`TestExportClosedWhileMarking`) | D122 | **LOCAL**; CI |
+| A pcapng section keeps 65,536 interfaces; the blocks and packets past them are skipped as damaged (`TestInterfacesAreBounded`) | D281, D25 | **LOCAL**; CI |
+| A packet at the last value of an `int64` time counts as a bad timestamp, one nanosecond earlier it is indexed and counted in the span (`TestLastTimestampIsMalformed`) | D282 | **LOCAL**; CI |
+| A capture with no IP packet has a zero `Start`, reopened from the cache too (`TestCacheReopensWithoutPackets`) | SPEC §2.1 | **LOCAL**; CI |
+| `Pulses` gives B to A before A to B in every slice, one chunk's or merged (`TestPulsesOrder`) | D35 | **LOCAL**; CI |
 | ECE and CWR don't change a TCP packet's `Seen` bits (`TestTCPSeen`) | D280, D196 | **LOCAL**; CI |
 
 ### Review fixes, track C: panes and menus (#96)

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"io"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -170,6 +171,27 @@ func TestPulses(t *testing.T) {
 	}
 	if span.End > 6*time.Millisecond+1 {
 		t.Fatalf("span %+v", span)
+	}
+}
+
+// TestPulsesOrder: in a slice, by conversation, then B to A before A to B, then by protocol, whether
+// one chunk or the tail holds the slice or several do (#94).
+func TestPulsesOrder(t *testing.T) {
+	pkts := []timed{{0, v4(1, 2, 17, ports(1, 2, 8))}, {1, v4(1, 2, 1, []byte{8, 0, 0, 0})}, {2, v4(2, 1, 17, ports(2, 1, 8))},
+		{3, v4(3, 1, 17, ports(1, 2, 8))}, {4, v4(1, 3, 17, ports(2, 1, 8))},
+		{time.Second, v4(1, 2, 17, ports(1, 2, 8))}}
+	want := []Pulse{{0, 0, false, ProtoUDP, 1}, {0, 0, true, ProtoUDP, 1}, {0, 0, true, ProtoICMP, 1},
+		{0, 1, false, ProtoUDP, 1}, {0, 1, true, ProtoUDP, 1}, {1, 0, true, ProtoUDP, 1}}
+	one := openBytes(t, pcapOf(t, pkts...))
+	if got := one.Pulses(time.Second, 0, 2).Pulses; !slices.Equal(got, want) {
+		t.Errorf("one chunk: %+v, want %+v", got, want)
+	}
+	one.x.tail = append(one.x.tail, one.x.readBlock(0, 0)...) // each slice again, after the other: merged
+	for i := range want {
+		want[i].Packets = 2
+	}
+	if got := one.Pulses(time.Second, 0, 2).Pulses; !slices.Equal(got, want) {
+		t.Errorf("a chunk and the tail: %+v, want %+v", got, want)
 	}
 }
 

@@ -50,6 +50,10 @@ var (
 // the rest of the file counts as damaged (SPEC §3).
 const maxSkipsInARow = 64
 
+// maxIfaces bounds the interfaces kept of one pcapng section (40 bytes each): as many as the
+// obsolete Packet Block's 16-bit interface number can name.
+const maxIfaces = 1 << 16
+
 // newFrameReader reads only the magic and the fixed file header (D62): pcapng interface blocks
 // are read later, by whoever calls next.
 func newFrameReader(r io.Reader) (frameReader, error) {
@@ -346,7 +350,7 @@ func (n *ngReader) block() (*frame, error) {
 }
 
 func (n *ngReader) addInterface(body []byte, whole bool) error {
-	if len(body) < 8 {
+	if len(body) < 8 || len(n.ifaces) >= maxIfaces {
 		return errSkippedBlock
 	}
 	ifc := ngIface{link: int(n.order.Uint16(body[0:2])), snapLen: n.order.Uint32(body[4:8]), num: 1000, den: 1}
@@ -393,7 +397,7 @@ func resolution(v byte) (num, den uint64) {
 }
 
 // timestamp converts units to nanoseconds since 1970 in 128-bit arithmetic; false if the result
-// doesn't fit an int64.
+// doesn't fit an int64, or is its last value, which no half-open window can hold.
 func (i ngIface) timestamp(units uint64) (int64, bool) {
 	if i.den == 0 {
 		return 0, false
@@ -417,7 +421,7 @@ func (i ngIface) timestamp(units uint64) (int64, bool) {
 		}
 		ns += off
 	}
-	return ns, true
+	return ns, ns < math.MaxInt64
 }
 
 // countingReader counts the bytes read from the file, for progress.

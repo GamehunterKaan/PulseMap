@@ -272,7 +272,6 @@ func badFinding(i int, format string, args ...any) error {
 	return fmt.Errorf("engine: finding %d: %s", i, fmt.Sprintf(format, args...))
 }
 
-// sortedIDs reports whether ids are strictly ascending and below n.
 // macRows is the MAC table's rows: entries and senders. Under mu.
 func (x *index) macRows() (entries, senders int) {
 	if x.macs == nil {
@@ -281,6 +280,7 @@ func (x *index) macRows() (entries, senders int) {
 	return len(x.macs.Entries), len(x.macs.Senders)
 }
 
+// sortedIDs reports whether ids are strictly ascending and below n.
 func sortedIDs[T ~uint32](ids []T, n int) bool {
 	for i, id := range ids {
 		if int(id) >= n || (i > 0 && id <= ids[i-1]) {

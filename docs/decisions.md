@@ -1971,6 +1971,19 @@ out: a pure ACK carrying them is an ACK alone, and a packet with only them has n
 `Packet`'s `TCPFlags` keeps them. (3) Both change what a cached index holds, so its format version
 is 10: each capture is indexed once more when it next opens.
 
+**D281. A pcapng section keeps at most 65,536 interfaces (track A, 2026-12-22).** Each kept
+interface costs 40 bytes, so a 381 MB file of nothing but interface blocks took 2.3 GB (#94).
+*Decision:* 65,536 a section, as many as the obsolete Packet Block's 16-bit number can name. An
+interface block past it is skipped as damaged, as is a packet naming that interface, so after 64 in a row the
+rest of the file counts as damaged, which the statistics show. *The price:* a real capture with more
+interfaces in one section would lose the later ones' packets; none is known.
+
+**D282. A packet at the last nanosecond an `int64` holds has a bad timestamp (track A, 2026-12-22).** Windows are
+half-open, and an `int64` can't hold the end just past its own last value: the span's end wrapped to
+a negative number and every query came back empty (#94). *Decision:* the pcapng reader counts that
+one value as a bad timestamp. Holding the end at the last value instead would have left the packet
+outside every window and made the cached index refuse itself.
+
 **D290. A SYN's own data or FIN doesn't complete its connection (track B, 2026-12-22).** Settles
 D180(3)'s "goes on after the SYN" for #68, inside `internal/detect`, so cached indexes stay as they
 are. *Decision:* an opener went on if it sent a pure ACK, or data or FIN in more packets than its
