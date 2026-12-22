@@ -195,7 +195,7 @@ func checkFolding(t *testing.T, g *Graph) {
 		if i > 0 && n.packets > c.nodes[i-1].packets {
 			t.Fatal("nodes not busiest first")
 		}
-		for _, id := range n.members {
+		for _, id := range c.members(int32(i)) {
 			in[id]++
 			if c.nodeOf(engine.EndpointID(id)) != int32(i) {
 				t.Fatalf("endpoint %d is in node %d, nodeOf says %d", id, i, c.nodeOf(engine.EndpointID(id)))
@@ -250,9 +250,9 @@ func TestGraphFolds(t *testing.T) {
 	checkFolding(t, g)
 	folded := false
 	for i, n := range g.cut.nodes {
-		if len(n.members) > 1 {
+		if g.cut.size[i] > 1 {
 			folded = true
-			if want := fmt.Sprintf("%s · %d", n.prefix, len(n.members)); g.cut.name[i] != want {
+			if want := fmt.Sprintf("%s · %d", n.prefix, g.cut.size[i]); g.cut.name[i] != want {
 				t.Fatalf("folded node named %q, want %q", g.cut.name[i], want)
 			}
 		}
@@ -355,9 +355,9 @@ func TestGraphReadable(t *testing.T) {
 		t.Fatalf("zooming in shows %d nodes, was %d", len(g.cut.nodes), before)
 	}
 	// A node the zoom didn't unfold is where it was; one it did starts where its parent was.
-	for i, n := range g.cut.nodes {
-		o := old.nodeOf(engine.EndpointID(n.members[0]))
-		if len(old.nodes[o].members) == len(n.members) && g.pos[i] != oldPos[o] {
+	for i := range g.cut.nodes {
+		o := old.nodeOf(engine.EndpointID(g.cut.members(int32(i))[0]))
+		if old.size[o] == g.cut.size[i] && g.pos[i] != oldPos[o] {
 			t.Fatalf("%s moved from %v to %v as the zoom unfolded others", g.cut.name[i], oldPos[o], g.pos[i])
 		}
 	}
@@ -686,7 +686,7 @@ func TestGraphZoomUnfoldsWhereYouLook(t *testing.T) {
 	c := g.cut
 	node := int32(-1)
 	for i := range c.nodes {
-		if len(c.nodes[i].members) > 1 && c.tree[i] >= 0 && g.visible(int32(i)) {
+		if c.size[i] > 1 && c.tree[i] >= 0 && g.visible(int32(i)) {
 			node = int32(i) // the quietest folded node at the fitted view
 		}
 	}
@@ -709,9 +709,9 @@ func TestGraphZoomUnfoldsWhereYouLook(t *testing.T) {
 		if len(g.cut.nodes) > drawnMost {
 			t.Fatalf("%d nodes drawn, at most %d", len(g.cut.nodes), drawnMost)
 		}
-		for i, m := range g.cut.nodes {
-			o := old.nodeOf(engine.EndpointID(m.members[0]))
-			if len(old.nodes[o].members) == len(m.members) && g.cut.restOf[i] < 0 && old.restOf[o] < 0 && g.pos[i] != oldPos[o] {
+		for i := range g.cut.nodes {
+			o := old.nodeOf(engine.EndpointID(g.cut.members(int32(i))[0]))
+			if old.size[o] == g.cut.size[i] && g.cut.restOf[i] < 0 && old.restOf[o] < 0 && g.pos[i] != oldPos[o] {
 				t.Fatalf("%s moved as the zoom unfolded others", g.cut.name[i])
 			}
 		}
@@ -777,14 +777,14 @@ func TestGraphOpensBigV6StepByStep(t *testing.T) {
 			}
 			for step := 0; ; step++ {
 				n := g.cut.nodeOf(target)
-				if len(g.cut.nodes[n].members) == 1 {
+				if g.cut.size[n] == 1 {
 					break
 				}
 				if step == 20 {
 					t.Fatalf("20 unfolds and %v is still in %s", g.eps[target].Addr, g.cut.name[n])
 				}
 				var sel []uint32
-				for _, id := range g.cut.nodes[n].members {
+				for _, id := range g.cut.members(n) {
 					sel = append(sel, uint32(id))
 				}
 				h.v.selectOnly(selEndpoints, sel...)
@@ -792,7 +792,7 @@ func TestGraphOpensBigV6StepByStep(t *testing.T) {
 				h.run("Unfold (Graph)")
 				h.frame()
 				checkFolding(t, g)
-				if m := g.cut.nodeOf(target); len(g.cut.nodes[m].members) >= len(sel) {
+				if m := g.cut.nodeOf(target); int(g.cut.size[m]) >= len(sel) {
 					t.Fatalf("Unfold didn't open %s", before)
 				}
 				if len(g.cut.restOf) > 0 && slices.ContainsFunc(g.cut.restOf, func(r int32) bool { return r >= 0 }) {
@@ -825,9 +825,9 @@ func TestGraphZoomAfterPanNests(t *testing.T) {
 		}
 		h.scroll(at, 1)
 		checkFolding(t, g)
-		for i, n := range g.cut.nodes {
-			o := old.nodeOf(engine.EndpointID(n.members[0]))
-			if onScreen(int32(i)) && was[o] && len(n.members) > len(old.nodes[o].members) {
+		for i := range g.cut.nodes {
+			o := old.nodeOf(engine.EndpointID(g.cut.members(int32(i))[0]))
+			if onScreen(int32(i)) && was[o] && g.cut.size[i] > old.size[o] {
 				t.Fatalf("zooming in folded %s, in view, into %s", old.name[o], g.cut.name[i])
 			}
 		}
@@ -871,7 +871,7 @@ func TestGraphZoomOpensEveryFolded(t *testing.T) {
 			g := &h.v.graph
 			var targets []netip.Prefix
 			for i, n := range g.cut.nodes {
-				if len(n.members) > 1 && g.cut.tree[i] >= 0 && g.visible(int32(i)) {
+				if g.cut.size[i] > 1 && g.cut.tree[i] >= 0 && g.visible(int32(i)) {
 					targets = append(targets, n.prefix)
 				}
 			}
@@ -931,8 +931,8 @@ func TestGraphRest(t *testing.T) {
 		t.Fatal("zooming in left no subnet with parts off screen")
 	}
 	c := g.cut
-	sub, n := g.order.tree[c.restOf[rest]], c.nodes[rest]
-	if want := fmt.Sprintf("%s · %d more", sub.prefix, len(n.members)); c.name[rest] != want {
+	sub, members := g.order.tree[c.restOf[rest]], c.members(rest)
+	if want := fmt.Sprintf("%s · %d more", sub.prefix, len(members)); c.name[rest] != want {
 		t.Fatalf("the rest is named %q, want %q", c.name[rest], want)
 	}
 	if onScreen(g.scr[rest]) {
@@ -940,9 +940,9 @@ func TestGraphRest(t *testing.T) {
 	}
 	held := 0
 	for _, k := range sub.kids { // each part: drawn on its own, open, or in the rest, whole
-		in := c.of[g.order.tree[k].members[0]] == rest
+		in := c.nodeOf(engine.EndpointID(g.order.tree[k].members[0])) == rest
 		for _, m := range g.order.tree[k].members {
-			if (c.of[m] == rest) != in {
+			if (c.nodeOf(engine.EndpointID(m)) == rest) != in {
 				t.Fatalf("part %s is split between the rest and other nodes", g.order.tree[k].prefix)
 			}
 		}
@@ -950,8 +950,8 @@ func TestGraphRest(t *testing.T) {
 			held += len(g.order.tree[k].members)
 		}
 	}
-	if held != len(n.members) {
-		t.Fatalf("the rest holds %d endpoints, its parts %d", len(n.members), held)
+	if held != len(members) {
+		t.Fatalf("the rest holds %d endpoints, its parts %d", len(members), held)
 	}
 
 	g.hovering, g.hover = true, g.scr[rest]
@@ -961,14 +961,14 @@ func TestGraphRest(t *testing.T) {
 		t.Fatalf("the rest's tooltip %q", tip)
 	}
 	g.click(g.scr[rest], 0)
-	if h.v.sel.kind != selEndpoints || h.v.sel.count() != len(n.members) {
-		t.Fatalf("a click on the rest selected %d, want its %d endpoints", h.v.sel.count(), len(n.members))
+	if h.v.sel.kind != selEndpoints || h.v.sel.count() != len(members) {
+		t.Fatalf("a click on the rest selected %d, want its %d endpoints", h.v.sel.count(), len(members))
 	}
 
 	// Pan the busiest part in the rest to the middle: it is drawn on its own.
 	busiest := g.order.tree[c.restAt[rest]]
 	h.drag(mid, mid.Add(mid.Sub(toWindow(t, h, g.scr[rest]))), true) // a press off the pane misses it
-	if m := g.cut.of[busiest.members[0]]; g.cut.restOf[m] >= 0 {
+	if m := g.cut.nodeOf(engine.EndpointID(busiest.members[0])); g.cut.restOf[m] >= 0 {
 		t.Fatalf("panned to it, %s is still in %s", busiest.prefix, g.cut.name[m])
 	}
 }
@@ -985,15 +985,33 @@ func boxArea(segs []f32.Point) (a float64) {
 
 // The dim edges are drawn in pieces of at most edgePiece that meet end to end along each edge,
 // and so cost Gio's GPU a fraction of the edges' bounding area (#23). Drawn whole, the ratio is 1.
+// Only pieces too far outside the pane for a pan to bring in before they are built again are left
+// out (#87).
 func TestGraphEdgePieces(t *testing.T) {
 	h := newHarness(t, DarkPalette, "../../testdata/net-small.pcapng", image.Pt(1000, 640), 0.5)
 	g := &h.v.graph
 	mid := toWindow(t, h, layout.FPt(g.size).Mul(0.5))
-	for _, notches := range []float32{0, 3} { // the second scrolls 3 more
+	for _, notches := range []float32{0, 3, 6} { // each scrolls that many more
 		h.scroll(mid, notches)
 		var whole, cut float64
+		left := 0
 		for tier, segs := range g.segs {
-			ps := g.pieces[tier]
+			all := f32.Pt(1e9, 1e9)
+			ps := cutPieces(nil, segs, edgePiece, all.Mul(-1), all)
+			built := g.pieces[tier]
+			for j := 0; j < len(ps); j += 2 {
+				if len(built) > 0 && built[0] == ps[j] && built[1] == ps[j+1] {
+					built = built[2:]
+				} else if lengthIn(ps[j].Add(f32.Pt(edgeMargin/2, edgeMargin/2)), ps[j+1].Add(f32.Pt(edgeMargin/2, edgeMargin/2)),
+					layout.FPt(g.size).Add(f32.Pt(edgeMargin, edgeMargin))) > 0 {
+					t.Fatalf("tier %d: the piece %v–%v, in or near the pane, is not drawn", tier, ps[j], ps[j+1])
+				} else {
+					left++
+				}
+			}
+			if len(built) > 0 {
+				t.Fatalf("tier %d: %d points of pieces that are no edge's", tier, len(built))
+			}
 			k := 0
 			for j := 0; j+1 < len(segs); j += 2 {
 				a, b := segs[j], segs[j+1]
@@ -1020,6 +1038,9 @@ func TestGraphEdgePieces(t *testing.T) {
 		}
 		size := float64(g.size.X * g.size.Y)
 		t.Logf("%v notches: edges whole %.1f panes, in pieces %.1f", notches, whole/size, cut/size)
+		if notches == 6 && left == 0 {
+			t.Fatalf("%v notches: pieces far outside the pane are built", notches)
+		}
 		if cut > whole*2/3 { // 0.58 at the fitted view, 0.35 three notches in
 			t.Fatalf("%v notches: pieces cost %.1f panes, more than two thirds of the %.1f of whole edges", notches, cut/size, whole/size)
 		}
@@ -1178,6 +1199,71 @@ func TestGraphStillFrameSame(t *testing.T) {
 	}
 }
 
+// Zoomed in, a long pan brings in edges built only near the pane (#87): however far the kept layers
+// have moved, the pieces drawn cover all of every edge that is in the pane.
+func TestGraphPanBringsEdgesIn(t *testing.T) {
+	h := newHarness(t, DarkPalette, "../../testdata/small.pcap", image.Pt(1000, 640), 0.4)
+	g := &h.v.graph
+	h.scroll(busiest(t, h), 8)
+	for range 200 {
+		h.frame()
+	}
+	kept, longest := 0, float32(0)
+	for i := range 48 {
+		step := [4]f32.Point{{X: 90}, {Y: 90}, {X: -90}, {Y: -90}}[i/6%4]
+		g.centre = g.centre.Add(step.Mul(1 / g.scale))
+		h.frame()
+		if g.kept {
+			kept++
+		}
+		var drawn, want float32
+		for tier, segs := range g.segs {
+			for j := 0; j < len(segs); j += 2 {
+				want += lengthIn(segs[j], segs[j+1], layout.FPt(g.size))
+				d := segs[j+1].Sub(segs[j])
+				longest = max(longest, abs32(d.X), abs32(d.Y))
+			}
+			for ps := g.pieces[tier]; len(ps) > 0; ps = ps[2:] {
+				drawn += lengthIn(ps[0].Add(g.shift), ps[1].Add(g.shift), layout.FPt(g.size))
+			}
+		}
+		if abs32(drawn-want) > 1+want/1000 {
+			t.Fatalf("pan %d, layers moved by %v: %.0f px of edges drawn in the pane, want %.0f", i, g.shift, drawn, want)
+		}
+	}
+	if kept == 0 || longest < 1000 {
+		t.Errorf("%d pans kept the layers, the longest edge %.0f px: the case tests little", kept, longest)
+	}
+}
+
+// Marking only an edge's steps inside the grid marks the cells that marking all of them does (#87).
+func TestEdgeGridMarksInside(t *testing.T) {
+	r := rand.New(rand.NewPCG(7, 8))
+	for trial := range 2000 {
+		var got, want edgeGrid
+		got.reset(image.Pt(700, 400), 9)
+		want.reset(image.Pt(700, 400), 9)
+		far := float32(math.Pow(10, 2+3*r.Float64()))
+		pt := func() f32.Point { return f32.Pt(350+far*(r.Float32()-0.5), 200+far*(r.Float32()-0.5)) }
+		a, b := pt(), pt()
+		if trial%10 == 0 {
+			b.X = a.X
+		}
+		got.mark([]f32.Point{a, b})
+		d := b.Sub(a)
+		n := int(math.Hypot(float64(d.X), float64(d.Y))/4.5) + 1
+		for k := range n + 1 {
+			p := a.Add(d.Mul(float32(k) / float32(n)))
+			if x, y := int(p.X/9), int(p.Y/9); x >= 0 && y >= 0 && x < want.cols && y < want.rows {
+				want.on[y*want.cols+x] = true
+			}
+		}
+		if !slices.Equal(got.on, want.on) {
+			t.Fatalf("%v–%v marks other cells", a, b)
+		}
+	}
+}
+
 // Labels keep off the findings' rings and the selection's ring as off nodes (D78, #49), placed
 // beside the rings rather than left out: net-small with every endpoint ringed at the strongest
 // grade and its busiest endpoint selected, the Graph swept across pane sizes.
@@ -1293,8 +1379,8 @@ func TestGraphSelectedKeepsLabel(t *testing.T) {
 	// found by the test rather than assumed, as the layout moves with other panes' changes.
 	var ids []uint32
 	for i := range int32(len(g.cut.nodes)) {
-		if g.visible(i) && len(g.cut.nodes[i].members) == 1 {
-			ids = append(ids, uint32(g.cut.nodes[i].members[0]))
+		if g.visible(i) && g.cut.size[i] == 1 {
+			ids = append(ids, uint32(g.cut.first[i]))
 		}
 	}
 	for _, id := range ids {

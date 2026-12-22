@@ -32,8 +32,8 @@ func edgePoint(t *testing.T, g *Graph) (f32.Point, engine.ConversationID) {
 		}
 		mid := g.scr[e.a].Add(g.scr[e.b]).Mul(0.5)
 		if g.nodeAt(mid) < 0 && g.edgeAt(mid) == i {
-			for ci, ce := range g.cut.convEdge {
-				if ce == int32(i) {
+			for ci := range g.convs {
+				if ce, _ := g.cut.edgeOf(engine.ConversationID(ci)); ce == int32(i) {
 					return mid, engine.ConversationID(ci)
 				}
 			}
@@ -239,7 +239,7 @@ func TestGraphDoubleClickUnfolds(t *testing.T) {
 	c := g.cut
 	node := int32(-1)
 	for i := range c.nodes { // the quietest folded node
-		if len(c.nodes[i].members) > 1 && g.visible(int32(i)) && g.nodeAt(g.scr[i]) == int32(i) {
+		if c.size[i] > 1 && g.visible(int32(i)) && g.nodeAt(g.scr[i]) == int32(i) {
 			node = int32(i)
 		}
 	}
@@ -322,7 +322,7 @@ func TestGraphUnfoldTooBig(t *testing.T) {
 			rest = i
 		}
 	}
-	if rest < 0 || c.nodes[rest].prefix != name || !strings.HasSuffix(c.name[rest], fmt.Sprintf("· %d more", len(c.nodes[rest].members))) {
+	if rest < 0 || c.nodes[rest].prefix != name || !strings.HasSuffix(c.name[rest], fmt.Sprintf("· %d more", c.size[rest])) {
 		t.Fatalf("no node for the rest of %v", name)
 	}
 	if len(c.short) != 1 {
@@ -340,7 +340,7 @@ func TestRenderGraphOpened(t *testing.T) {
 			g := &h.v.graph
 			node := int32(-1)
 			for i := range g.cut.nodes {
-				if len(g.cut.nodes[i].members) > 1 && g.visible(int32(i)) && g.nodeAt(g.scr[i]) == int32(i) {
+				if g.cut.size[i] > 1 && g.visible(int32(i)) && g.nodeAt(g.scr[i]) == int32(i) {
 					node = int32(i)
 				}
 			}

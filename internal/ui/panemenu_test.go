@@ -58,7 +58,7 @@ func TestGraphMenu(t *testing.T) {
 	}
 	h.chooseEntry("Unfold (Graph)")
 	h.frame()
-	if m := g.cut.nodeOf(engine.EndpointID(n.members[0])); len(g.cut.nodes[m].members) >= len(n.members) {
+	if m := g.cut.nodeOf(engine.EndpointID(n.members[0])); int(g.cut.size[m]) >= len(n.members) {
 		t.Fatalf("Unfold from the menu left %s folded", c.name[node])
 	}
 
@@ -72,8 +72,8 @@ func TestGraphMenu(t *testing.T) {
 			continue
 		}
 		var convs []uint32
-		for ci, ce := range c.convEdge {
-			if ce == int32(i) {
+		for ci := range g.convs {
+			if ce, _ := c.edgeOf(engine.ConversationID(ci)); ce == int32(i) {
 				convs = append(convs, uint32(ci))
 			}
 		}
