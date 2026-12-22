@@ -2080,3 +2080,13 @@ the value Copy writes: -0:05.000, no sign under a millisecond. The format (D216)
 length from its earliest packet, so an hour before the first packet reads in hours too. The bar's
 position is unchanged: it counts from the capture's earliest packet, so it is never negative.
 Provisional: the product owner may overrule it.
+
+**D332. PulseMap lets go of the terminal once it has started (the product owner, 2026-12-22).**
+Amends SPEC §8, D197(3) and D253; #92. The windowed exe stayed attached to the console of the
+terminal that started it, so a Ctrl+C there (to stop another command, say) or closing the terminal
+ended PulseMap at once, with 0xC000013A, no dialog, and a running export lost. *Decision:* it prints
+its start-up messages there (the version line, a bad `--at` or `--filter`), then detaches from the
+console before its window opens; later messages go only to the log. `--version` and argument errors
+print to the terminal as before. A redirected stderr is kept, and a console build (`go install`) is
+still the terminal's own program. *The price:* no later message, such as a failed update check,
+shows in the terminal; where no log could be started either, later messages are lost.

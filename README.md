@@ -89,9 +89,9 @@ pulsemap [--at time] [--filter expr] [capture.pcap | capture.pcapng]
   without a capture exit with code 2.
 - `pulsemap --version` prints the version and exits.
 
-PulseMap is a windowed program: started from a terminal it prints its messages there, after the
-prompt has returned, and only a waiting start (`Start-Process -Wait`, `start /wait`) sees its exit
-code.
+PulseMap is a windowed program: started from a terminal it prints its start-up messages there, after
+the prompt has returned, and then lets go of the terminal, which you can close; later messages are
+in its log. Only a waiting start (`Start-Process -Wait`, `start /wait`) sees its exit code.
 
 ## The panes
 

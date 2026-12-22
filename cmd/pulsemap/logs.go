@@ -68,6 +68,9 @@ func (c *cappedWriter) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
+// runLog is this run's log file, capped: nowhere until startLog has opened one.
+var runLog = io.Discard
+
 // startLog sends the standard logger, which the whole app uses, to this run's log file as well as
 // stderr, and logs what is running. It returns the file's path, or "" if no log could be started:
 // then the app runs on and logs to stderr only.
@@ -83,7 +86,8 @@ func startLog() string {
 	} else {
 		path = f.Name()
 		log.SetFlags(log.LstdFlags) // Gio's init drops the time when the windowed build has no stderr
-		log.SetOutput(io.MultiWriter(&cappedWriter{w: f, left: logFileCap}, os.Stderr))
+		runLog = &cappedWriter{w: f, left: logFileCap}
+		log.SetOutput(io.MultiWriter(runLog, os.Stderr))
 	}
 	log.Printf("pulsemap %s, %s/%s, %s, pid %d", version, runtime.GOOS, runtime.GOARCH, runtime.Version(), os.Getpid())
 	return path

@@ -837,9 +837,12 @@ dir       = "src" | "dst"
   `--filter <expr>`: apply a filter; a bad one opens with its error shown in the filter bar and on
   stderr, nothing filtered (D120).
   The released exe is a windowed program (D197): started from a terminal it attaches to that
-  terminal's console and writes stderr there, after the prompt has returned, and its exit code is
+  terminal's console and writes its start-up messages (stderr) there, after the prompt has returned.
+  Then, before its window opens, it lets go of the console, so neither Ctrl+C in that terminal nor
+  closing it ends PulseMap; later messages go only to the log (#92, D332). Its exit code is
   seen only by a waiting start (`Start-Process -Wait`, `start /wait`); started from Explorer or a
-  shortcut it opens no console. The log keeps everything either way.
+  shortcut it opens no console. A redirected stderr stays in use to the end. The log keeps
+  everything either way.
   Flags go before or after the capture; two captures, an unknown flag, or `--at`/`--filter`
   without a capture exit with code 2.
 - `pulsemap --version`: print `pulsemap <version>` on stdout and exit 0, without opening the window
@@ -855,7 +858,7 @@ dir       = "src" | "dst"
 | Settings | `%APPDATA%\PulseMap\settings.json` | Kept on uninstall. Versioned JSON: `theme` ("follow", "dark", "light"; D73), `lanesScale` ("linear", "lane", "log"; D126(4); unknown or missing reads "linear"), `findings` (detection's overrides, S2: `off`, `thresholds`, `watch`; only what differs from the defaults; an entry that can't be read is left out and logged, never the file; a change is saved and detection reruns 1 s after the last edit, S3; a capture opens with the saved ones). Two open PulseMaps share it: each save rereads the file, one copy at a time, and changes only the settings, thresholds, kinds and rules changed in that copy, off the frame (D311). "Reset layout" never touches it |
 | Index cache | `%LOCALAPPDATA%\PulseMap\index\` | 10 GB cap, clearable (D23). Every capture opens through it; a folder that can't be used means uncached opens, said in the bar (#11) |
 | Uncached records | `%TEMP%\pulsemap-<random>.records` | Only when a capture opens uncached (§4, D152): the index's records, nothing else, no capture path in the name; deleted when the capture closes or the process ends |
-| Logs | `%LOCALAPPDATA%\PulseMap\logs\` | Rotated by run (D18, D160): one file per run, `pulsemap-<local time>-<pid>.log`, whose first line names the version, OS, architecture, Go release and pid; the 10 newest kept (one another instance holds open is skipped); at most 10 MB a run, then one line saying so and later lines on stderr only; a crash is appended past the cap. Everything logged also goes to stderr. No usable folder: stderr only, and the app runs on |
+| Logs | `%LOCALAPPDATA%\PulseMap\logs\` | Rotated by run (D18, D160): one file per run, `pulsemap-<local time>-<pid>.log`, whose first line names the version, OS, architecture, Go release and pid; the 10 newest kept (one another instance holds open is skipped); at most 10 MB a run, then one line saying so and later lines on stderr only; a crash is appended past the cap. Everything logged also goes to stderr, where there is one (§8). No usable folder: stderr only, and the app runs on |
 
 A layout or settings file that can't be read, or has another version, is renamed to `*.bad`, one
 line is logged, and the defaults are used. A layout file is sanitised: unknown pane kinds and

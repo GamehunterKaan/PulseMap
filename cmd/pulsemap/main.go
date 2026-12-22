@@ -60,7 +60,7 @@ func main() {
 		monitor(os.Stdin, logPath)
 		return
 	}
-	attachConsole()
+	detachConsole := attachConsole()
 	o, err := parseArgs(os.Args[1:])
 	if err != nil {
 		if err != flag.ErrHelp {
@@ -100,6 +100,7 @@ func main() {
 			log.Println("pulsemap: --filter:", err)
 		}
 	}
+	detachConsole() // the start-up messages are printed; later ones go to the log only (#92)
 	go func() {
 		// A capture that fails to open is explained in the window, not on a console.
 		if err := ui.Run(v, o.capture); err != nil {
