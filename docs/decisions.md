@@ -2090,3 +2090,17 @@ console before its window opens; later messages go only to the log. `--version` 
 print to the terminal as before. A redirected stderr is kept, and a console build (`go install`) is
 still the terminal's own program. *The price:* no later message, such as a failed update check,
 shows in the terminal; where no log could be started either, later messages are lost.
+
+**D333. A failed upgrade keeps the old version, and a run by hand is always dry (track F, 2026-12-22).**
+From #99. WiX's default `MajorUpgrade` schedule removes the old version before the new one's
+transaction starts: a test MSI that fails at its last step left no PulseMap at all (dry run
+51066358144). *Decision:* (1) `Schedule="afterInstallInitialize"`: the removal is inside the
+transaction and rolls back with it. (2) `package.ps1 -TestOut` also builds that failing MSI and
+`test-msi.ps1` upgrades to it, then checks the installed version, its keys and the extensions'
+handlers. D163(5)'s behaviour with PulseMap open is unchanged on x64 and arm64 (dry run
+51066350145). (3) `test-msi.ps1` takes a refused downgrade only as exit 1603 with "A newer PulseMap
+is already installed." in the log; before, any msiexec failure passed. (4) The release job runs only
+on a pushed tag, so `gh workflow run release.yml --ref <tag>` publishes nothing. (5) CI's own
+workflow no longer runs on tags, whose gate the release workflow runs. (6) Actions are pinned to
+commits, with the version beside them. *The price:* an update of an action is an edit here; the MSI
+test takes about a minute longer.
