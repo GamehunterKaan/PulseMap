@@ -44,6 +44,7 @@ const (
 	lanesTopDp   = 26  // the caption line
 	lanesLabelDp = 60  // the narrowest the names may be
 	lanesPlotDp  = 40  // the narrowest the bars may be
+	lanesWheel   = 3   // lanes per wheel notch
 	lanesSettle  = 250 * time.Millisecond
 )
 
@@ -77,6 +78,7 @@ type Lanes struct {
 	top     int // the first lane shown
 	cur     int // the lane cursor
 	shownN  int // lanes that fit, last frame
+	wheel   wheelSteps
 	labelW  int // the widest name: the names' column is at most this
 	labelOf *lanesData
 	names   int  // the names' column, last frame
@@ -468,7 +470,7 @@ func (p *Lanes) events(gtx layout.Context, d *lanesData) {
 				p.click(d, e.Position.Round(), e.Modifiers)
 			}
 		case pointer.Scroll:
-			p.top += int(math.Copysign(3, float64(e.Scroll.Y))) // three lanes a notch
+			p.top += p.wheel.add(e.Scroll.Y, lanesWheel)
 			p.hovering, p.hover = true, e.Position
 		case pointer.Move, pointer.Drag, pointer.Release:
 			p.hovering, p.hover = true, e.Position

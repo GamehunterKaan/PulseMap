@@ -12,6 +12,10 @@ session the same afternoon.
 ## Gotchas
 
 ### Gio (UI)
+- **A widget drawn after a pane's `event.Op` area is closed keeps the wheel from the pane.** Events go to
+  the topmost area under the pointer and the areas it is nested in, not to a sibling behind it. The
+  settings pane didn't scroll with the pointer over a detector's row (a `widget.Clickable`) until its
+  rows were drawn inside its own area (#76).
 - **Draw one batched path per style, not one shape at a time.** Filling 1,500 strokes and 1,500
   dots one by one ran at 36 fps (worst frame 29 ms); the same scene as one stroke path and one
   outline path ran at 95 fps (worst frame 13 ms) on this machine (spike S2).

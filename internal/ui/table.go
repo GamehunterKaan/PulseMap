@@ -47,6 +47,8 @@ type table struct {
 	hdrag    bool
 	hdragOff float32
 
+	wheel, hwheel wheelSteps
+
 	text cellText
 
 	// What a click asks for; the pane acts on it.
@@ -69,6 +71,22 @@ const (
 	tableWheel = 3           // rows per wheel notch
 	tableSide  = unit.Dp(48) // sideways per wheel notch
 )
+
+// wheelSteps turns wheel deltas into whole steps, keeping what is left over: a touchpad sends
+// many events of a small part of a notch each (#76).
+type wheelSteps struct{ rest float32 }
+
+// add is the steps to take for a scroll of d, 120 a notch as Gio gives it, at perNotch steps a
+// notch. Turning round drops what was left over the other way.
+func (w *wheelSteps) add(d float32, perNotch int) int {
+	if d*w.rest < 0 {
+		w.rest = 0
+	}
+	w.rest += d * float32(perNotch)
+	n := int(w.rest / 120)
+	w.rest -= float32(n * 120)
+	return n
+}
 
 // tableView is what the pane gives the table for one frame.
 type tableView struct {
@@ -259,21 +277,10 @@ func (t *table) events(gtx layout.Context, size image.Point, hh, rh int) {
 		switch e.Kind {
 		case pointer.Scroll:
 			if e.Scroll.X != 0 { // Shift+wheel, or a sideways wheel: Gio gives both as X
-				d := int(e.Scroll.X * float32(gtx.Dp(tableSide)) / 120)
-				if d == 0 {
-					d = int(math.Copysign(1, float64(e.Scroll.X)))
-				}
-				t.left = max(min(t.left+d, t.colsW-t.viewW), 0)
+				t.left = max(min(t.left+t.hwheel.add(e.Scroll.X, gtx.Dp(tableSide)), t.colsW-t.viewW), 0)
 				continue
 			}
-			if e.Scroll.Y == 0 {
-				continue
-			}
-			notches := e.Scroll.Y / 120
-			if notches == 0 {
-				notches = float32(math.Copysign(1, float64(e.Scroll.Y)))
-			}
-			t.top += int(notches * tableWheel)
+			t.top += t.wheel.add(e.Scroll.Y, tableWheel)
 			t.clamp()
 		case pointer.Press:
 			if !e.Buttons.Contain(pointer.ButtonPrimary) {

@@ -765,7 +765,8 @@ dir       = "src" | "dst"
     from the anchor to the cursor. Enter selects the cursor's row, Ctrl+Enter adds or removes it.
     Ctrl+C copies the selected flows' rows in the order shown, or the cursor's row with no flow
     selected, as tab-separated text with a header and exact numbers.
-  - The wheel scrolls 3 rows a notch; the scroll bar's thumb drags, a click on its track pages.
+  - The wheel scrolls 3 rows a notch, and parts of a notch, as a touchpad sends, add up, here and
+    in every pane that scrolls by rows (#76); the scroll bar's thumb drags, a click on its track pages.
     The first row shown is kept as an index, so the last row lands exactly at any length. The
     footer counts the flows in the window.
   - The table scrolls sideways when its columns are wider than the pane (D206): Shift+wheel and a

@@ -352,6 +352,7 @@ Unit tests on hand-built tables (`internal/detect`); the per-kind tests on pmgen
 | A rerun's list replacing the one shown: shorter, or empty with Enter, Ctrl+C, Shift+F10 and a right-click after it, nothing panics and nothing is acted on; only reordered, or its marks for "Matching filter" still to come, the cursor stays on its finding (`TestFindingsRerunCursor`; failed before: index out of range) | #73 | **LOCAL**; CI |
 | Lanes while the capture grows: the running count goes on and the lanes drawn stay; zooming, moving the window or going back to the whole capture cancels it and says it is counting (`TestLanesGrownCapture`); a cancelled count is dropped, the lanes, scroll and cursor kept (`TestLanesCancelledCountDropped`) | #74, SPEC 6 | **LOCAL**; CI |
 | Flows: a click and Shift+click while a sort runs keep the cursor and the anchor on those flows when the order lands, the cursor in view (`TestFlowsCursorMovedDuringSort`; failed before) | #75 | **LOCAL**; CI |
+| Twelve twelfths of a wheel notch scroll what one notch does, step by step, and a notch back undoes it: Flows down and sideways, Findings, Details, Lanes, and Settings with the pointer over its controls (`TestWheelPartsAddUp`; failed before in all but sideways) | #76 | **LOCAL**; CI |
 
 ### M4 track B: release (D149)
 

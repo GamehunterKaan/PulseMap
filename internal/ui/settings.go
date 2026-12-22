@@ -50,9 +50,10 @@ type Settings struct {
 	first       int             // the first row shown: the pane scrolls by whole rows
 	origin      image.Point     // where the row being drawn starts, in the pane: for the text record
 	bar         image.Rectangle // the scroll bar's track, as last drawn
-	kinds       []*kindSetting  // in Detectors' order
-	rules       []*ruleSetting  // the watch rules, in their order
-	loaded      bool            // the fields hold the settings in effect
+	wheel       wheelSteps
+	kinds       []*kindSetting // in Detectors' order
+	rules       []*ruleSetting // the watch rules, in their order
+	loaded      bool           // the fields hold the settings in effect
 	resetAll    widget.Clickable
 	makeDefault widget.Clickable // opens Windows' Default apps page (D219(3))
 	addRule     widget.Clickable
@@ -482,8 +483,7 @@ func (s *Settings) layout(gtx layout.Context, th *Theme) {
 
 	fillRect(gtx.Ops, image.Rectangle{Max: size}, th.Background)
 	area := clip.Rect(image.Rectangle{Max: size}).Push(gtx.Ops)
-	event.Op(gtx.Ops, s)
-	area.Pop()
+	event.Op(gtx.Ops, s) // the rows are drawn inside it: their controls would keep the wheel from it (#76)
 	view := clip.Rect(image.Rect(0, 0, size.X-bw, size.Y)).Push(gtx.Ops)
 	s.drawn = map[event.Tag]image.Rectangle{}
 	y, shown := 0, 0
@@ -508,6 +508,7 @@ func (s *Settings) layout(gtx layout.Context, th *Theme) {
 		}
 	}
 	view.Pop()
+	area.Pop()
 	if s.focusTo != nil { // drawn now: it can take the focus
 		gtx.Execute(key.FocusCmd{Tag: s.focusTo})
 		s.focusTo = nil
@@ -542,12 +543,7 @@ func (s *Settings) scrollEvents(gtx layout.Context, size image.Point, n, last in
 		}
 		switch e.Kind {
 		case pointer.Scroll:
-			switch {
-			case e.Scroll.Y > 0:
-				s.first++
-			case e.Scroll.Y < 0:
-				s.first--
-			}
+			s.first += s.wheel.add(e.Scroll.Y, 1)
 		case pointer.Press:
 			if p := image.Pt(int(e.Position.X), int(e.Position.Y)); p.In(s.bar) && last > 0 {
 				page := max(n-last, 1)

@@ -91,6 +91,7 @@ type Details struct {
 	cursor int // the keyboard's item, a line index; −1 for none
 	shown  int // lines that fit, as last drawn
 	rowH   int // a line's height in pixels, as last drawn
+	wheel  wheelSteps
 	clip   string
 }
 
@@ -213,11 +214,7 @@ func (p *Details) events(gtx layout.Context, rh int) {
 		}
 		switch e.Kind {
 		case pointer.Scroll:
-			notches := e.Scroll.Y / 120
-			if notches == 0 {
-				notches = float32(math.Copysign(1, float64(e.Scroll.Y)))
-			}
-			p.top += int(notches * tableWheel)
+			p.top += p.wheel.add(e.Scroll.Y, tableWheel)
 			p.clamp()
 			gtx.Execute(op.InvalidateCmd{})
 		case pointer.Press:
