@@ -282,6 +282,23 @@ func TestTimeText(t *testing.T) {
 	if s := formatOffset(59*time.Minute+59*time.Second, short); s != "59:59.000" {
 		t.Errorf("formatOffset on a short capture = %q", s)
 	}
+	// Before the capture's first packet, in one stamped out of order (D301).
+	for _, c := range []struct {
+		d    time.Duration
+		span engine.Window
+		want string
+	}{
+		{-5 * time.Second, engine.Window{Start: -5 * time.Second, End: time.Minute}, "-0:05.000"},
+		{-61*time.Second - 7*time.Millisecond, engine.Window{Start: -2 * time.Minute}, "-1:01.007"},
+		{-400 * time.Microsecond, engine.Window{Start: -time.Second}, "0:00.000"},
+		{-5 * time.Second, engine.Window{Start: -5 * time.Second, End: time.Hour}, "-0:00:05.000"},
+		{-90 * time.Minute, engine.Window{Start: -90 * time.Minute, End: time.Second}, "-1:30:00.000"}, // long by its start
+		{5 * time.Second, engine.Window{Start: -90 * time.Minute, End: time.Minute}, "0:00:05.000"},
+	} {
+		if s := formatOffset(c.d, c.span); s != c.want {
+			t.Errorf("formatOffset(%v) in %v = %q, want %q", c.d, c.span, s, c.want)
+		}
+	}
 	clockZone = time.FixedZone("", 3*3600)
 	if s := clockText(start); s != "2026-03-04 13:00:59.500 +03:00" {
 		t.Errorf("clockText %q", s)

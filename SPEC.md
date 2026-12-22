@@ -580,7 +580,8 @@ dir       = "src" | "dst"
   140 × 100 dp. A note that can't fit whole words in the pane is left out.
 - **Times** (D121(1)): the bar and the Timeline's axis show offsets since the first packet
   (m:ss.mmm; in a capture an hour or longer, every offset is h:mm:ss.mmm, so the bar, the
-  axis, Details and hover text share one format, D216); Details and hover text show the offset and the clock time in
+  axis, Details and hover text share one format, D216; an offset before the first packet read, in
+  an out-of-order capture, has a minus sign, -0:05.000, D301); Details and hover text show the offset and the clock time in
   local time with its UTC offset ("0:12.345 · 14:02:23.801 +03:00"; a date where a moment stands
   alone). No setting.
 - **Selection and filter** are shared by every pane. Each pane kind registers its drawing and

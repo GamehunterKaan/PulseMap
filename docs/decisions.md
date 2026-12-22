@@ -2051,3 +2051,11 @@ have 48 lines of 26 dp and lost its end below a window's edge. *Decision:* a men
 entries as the window has room for; the wheel (three entries a notch) and ↑ ↓ scroll it, and a bar at
 its right says where it is, as in Lanes. No columns or submenus: one long menu exists, and it is a
 checklist read downwards.
+
+**D301. An offset before the first packet has a minus sign (main session, provisional, 2026-12-22).**
+#96: a packet stamped before the capture's first one (SPEC 2.1) read 0:00.000 in Flows, Findings,
+Details and hover text, while Flows' Copy wrote the real negative value. *Decision:* the window shows
+the value Copy writes: -0:05.000, no sign under a millisecond. The format (D216) follows the capture's
+length from its earliest packet, so an hour before the first packet reads in hours too. The bar's
+position is unchanged: it counts from the capture's earliest packet, so it is never negative.
+Provisional: the product owner may overrule it.

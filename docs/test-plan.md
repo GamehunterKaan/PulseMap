@@ -377,6 +377,7 @@ Unit tests on hand-built tables (`internal/detect`); the per-kind tests on pmgen
 | A click on a menu entry that is off, or on the menu's edge, leaves it open; outside closes it (`TestMenuPressInside`) | #78 | **LOCAL**; CI |
 | The Kinds checklist keeps its place after each Enter, so ↓ goes on from there (`TestFindingsKindsKeepPlace`) | #96 | **LOCAL**; CI |
 | Flows by "First seen": a flow seen before the capture's first packet comes first (`TestFlowsSortNegativeFirstSeen`; failed before) | #96, SPEC 2.1 | **LOCAL**; CI |
+| An offset before the first packet reads -0:05.000, without the sign under a millisecond, and as h:mm:ss.mmm in a capture an hour long counted from its earliest packet (`TestTimeText`; read 0:00.000 before) | #96, D301 | **LOCAL**; CI |
 | Rows copied from Flows reach the clipboard with the pane behind another tab, never over something copied after them, and of two copies the later one counts (`TestFlowsCopyWhileHidden`; failed before) | #96 | **LOCAL**; CI |
 | Lanes: every bucket's time in a 50-year window (`TestLanesBucketStartLongWindow`; overflowed before from bucket 6) | #96 | **LOCAL**; CI |
 | "Findings strength…", "Findings kinds…" and "Search findings" run with the pane too small do nothing once it is larger (`TestFindingsCommandTooSmall`; failed before) | #96 | **LOCAL**; CI |

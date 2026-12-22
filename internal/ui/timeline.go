@@ -351,11 +351,16 @@ func drawBars(gtx layout.Context, buckets []engine.Bucket, size image.Point, c, 
 func abs32(x float32) float32 { return float32(math.Abs(float64(x))) }
 
 // formatOffset prints a capture offset in the format the capture's span picks, so all its offsets
-// read alike (D216): m:ss.mmm when it ends within an hour, h:mm:ss.mmm when it runs an hour or longer.
+// read alike (D216): m:ss.mmm when it is shorter than an hour, h:mm:ss.mmm when it runs an hour or
+// longer. One before the capture's first packet has a "-" (D301).
 func formatOffset(d time.Duration, span engine.Window) string {
-	d = max(d, 0)
-	if span.End >= time.Hour {
-		return fmt.Sprintf("%d:%02d:%02d.%03d", int(d.Hours()), int(d.Minutes())%60, int(d.Seconds())%60, d.Milliseconds()%1000)
+	sign := ""
+	if d <= -time.Millisecond { // less reads 0:00.000
+		sign = "-"
 	}
-	return fmt.Sprintf("%d:%02d.%03d", int(d.Minutes()), int(d.Seconds())%60, d.Milliseconds()%1000)
+	d = d.Abs()
+	if span.End >= span.Start+time.Hour {
+		return fmt.Sprintf("%s%d:%02d:%02d.%03d", sign, int(d.Hours()), int(d.Minutes())%60, int(d.Seconds())%60, d.Milliseconds()%1000)
+	}
+	return fmt.Sprintf("%s%d:%02d.%03d", sign, int(d.Minutes()), int(d.Seconds())%60, d.Milliseconds()%1000)
 }
