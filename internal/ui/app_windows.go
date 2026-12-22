@@ -20,6 +20,12 @@ func (v *View) platformEvent(e event.Event) {
 	}
 }
 
+// minimised reports whether the window is minimised.
+func minimised(hwnd uintptr) bool {
+	r, _, _ := procIsIconic.Call(hwnd)
+	return r != 0
+}
+
 // The Menu key (D141): Gio 0.10 drops VK_APPS, but Windows then sends the window
 // WM_CONTEXTMENU with lParam −1, the keyboard's form. A subclass of Gio's window procedure takes
 // that message and hands everything else to Gio unchanged.
@@ -27,6 +33,7 @@ var (
 	user32             = windows.NewLazySystemDLL("user32.dll")
 	procSetWindowLongW = user32.NewProc("SetWindowLongPtrW")
 	procCallWindowProc = user32.NewProc("CallWindowProcW")
+	procIsIconic       = user32.NewProc("IsIconic")
 
 	menuKeyMu   sync.Mutex
 	menuKeyWnd  uintptr // the window subclassed

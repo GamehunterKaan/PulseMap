@@ -418,3 +418,4 @@ Unit tests on hand-built tables (`internal/detect`); the per-kind tests on pmgen
 | A `--at` still waiting for indexing isn't applied to a capture opened in the first one's place (`TestStartAtIsForTheFirstCapture`) | #83, D123 | **LOCAL**; CI |
 | The bar's endpoint and conversation counts are the open capture's, at the same number of packets as the one before too (`TestBarCountsTheOpenCapture`) | #84 | **LOCAL**; CI |
 | A click on the filter cheat sheet leaves it open with the caret in the field (`TestCheatSheetKeepsItsClicks`) | #85, D213(3) | **LOCAL**; CI |
+| Minimising a maximised window keeps its saved size and that it was maximised, on a real Win32 window never shown (`TestMinimisingKeepsTheSavedWindow`); by script on the built exe, 2026-12-22: maximised, minimised, closed, `layout.json` read back | #86, D68 | **LOCAL**; CI |

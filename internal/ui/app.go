@@ -39,12 +39,7 @@ func Run(v *View, capture string) error {
 			v.prefs.flush(v.dock)
 			return e.Err
 		case app.ConfigEvent:
-			// Keep the size to restore; a maximised window keeps the size it had before.
-			v.prefs.window.Maximized = e.Config.Mode == app.Maximized
-			if e.Config.Mode == app.Windowed && pxPerDp > 0 {
-				v.prefs.window.Width = float32(e.Config.Size.X) / pxPerDp
-				v.prefs.window.Height = float32(e.Config.Size.Y) / pxPerDp
-			}
+			v.windowChanged(e.Config, pxPerDp)
 		case app.FrameEvent:
 			pxPerDp = e.Metric.PxPerDp
 			gtx := app.NewContext(&ops, e)
@@ -57,5 +52,19 @@ func Run(v *View, capture string) error {
 		default:
 			v.platformEvent(e)
 		}
+	}
+}
+
+// windowChanged keeps the window's size to restore and whether it is maximised: a maximised window
+// keeps the size it had before. Gio calls a minimised window Windowed and gives it its last size, so
+// what it says then is ignored (#86).
+func (v *View) windowChanged(c app.Config, pxPerDp float32) {
+	if minimised(v.owner) {
+		return
+	}
+	v.prefs.window.Maximized = c.Mode == app.Maximized
+	if c.Mode == app.Windowed && pxPerDp > 0 {
+		v.prefs.window.Width = float32(c.Size.X) / pxPerDp
+		v.prefs.window.Height = float32(c.Size.Y) / pxPerDp
 	}
 }
