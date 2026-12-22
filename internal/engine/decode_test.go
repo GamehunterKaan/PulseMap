@@ -157,10 +157,31 @@ func TestDecodeHeaderFields(t *testing.T) {
 			}
 		})
 	}
+	// A length of 0 in the IP header (segmentation offload, a jumbogram) means the length on the
+	// wire, not what a snap length left of it (#64).
+	zero := func(b []byte, at int) []byte { b[at], b[at+1] = 0, 0; return b }
+	for _, tt := range []struct {
+		name string
+		link int
+		data []byte
+	}{
+		{"ipv4", linkRaw, zero(ipv4(6, tcpSeg(7, 8, 0x18, 9, 30)), 2)},
+		{"ipv4 over ethernet", linkEthernet, eth(0x0800, zero(ipv4(6, tcpSeg(7, 8, 0x18, 9, 30)), 2))},
+		{"ipv6", linkRaw, zero(ipv6(6, tcpSeg(7, 8, 0x18, 9, 30)), 4)},
+	} {
+		var d decoded
+		decodeTo(&d, tt.link, tt.data, len(tt.data)+2970)
+		if d.bad != MalformedNone || d.ipLen != 20+3000 || d.tcpHdr != 20 || d.seq != 7 {
+			t.Errorf("%s with length 0: %+v, want 3,020 transport bytes", tt.name, d)
+		}
+	}
+	if d := decode(linkRaw, append([]byte{0x45, 0, 0, 19}, make([]byte, 40)...)); d.bad != MalformedBadIPHeader {
+		t.Errorf("ipv4 with a total length of 19: %+v, want a bad IP header", d)
+	}
 	// decodeTo overwrites everything: a TCP frame's fields don't leak into the next frame.
 	var d decoded
-	decodeTo(&d, linkRaw, tcp)
-	decodeTo(&d, linkRaw, ipv4(17, ports(1, 2, 8)))
+	decodeTo(&d, linkRaw, tcp, len(tcp))
+	decodeTo(&d, linkRaw, ipv4(17, ports(1, 2, 8)), 28)
 	if d.tcpFlags != 0 || d.seq != 0 || d.ttl != 0 || d.tcpHdr != 0 || d.ipID != 0 {
 		t.Errorf("reused decoded kept TCP fields: %+v", d)
 	}

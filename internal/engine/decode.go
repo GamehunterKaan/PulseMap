@@ -101,12 +101,14 @@ const (
 // decode reads addresses, protocol and ports from one frame of the given link type.
 // It never panics and never allocates; every length comes from data and is checked.
 func decode(link int, data []byte) (d decoded) {
-	decodeTo(&d, link, data)
+	decodeTo(&d, link, data, len(data))
 	return d
 }
 
-// decodeTo is decode into o, which it overwrites whole: the indexer reuses one decoded.
-func decodeTo(o *decoded, link int, data []byte) {
+// decodeTo is decode into o, which it overwrites whole: the indexer reuses one decoded. wire is
+// the frame's length on the wire, of which data may be only the start.
+func decodeTo(o *decoded, link int, data []byte, wire int) {
+	cut := max(wire-len(data), 0)
 	var ethType, vlan uint16
 	switch link {
 	case linkEthernet:
@@ -178,9 +180,9 @@ func decodeTo(o *decoded, link int, data []byte) {
 	}
 	switch ethType {
 	case 0x0800:
-		decodeIPv4(o, data)
+		decodeIPv4(o, data, cut)
 	case 0x86dd:
-		decodeIPv6(o, data)
+		decodeIPv6(o, data, cut)
 	case 0x0806:
 		*o = decoded{nonIP: true}
 		arp(o, data)
@@ -252,13 +254,19 @@ func neighbour(d *decoded, b []byte) {
 	}
 }
 
-func decodeIPv4(o *decoded, b []byte) {
+// decodeIPv4 reads an IPv4 packet that had cut more bytes on the wire than b holds. A total length
+// of 0, as a sender's own capture holds with segmentation offload, means the length on the wire (#64).
+func decodeIPv4(o *decoded, b []byte, cut int) {
 	if len(b) < 20 {
 		*o = decoded{bad: MalformedTruncatedIP}
 		return
 	}
 	ihl := int(b[0]&0x0f) * 4
-	if b[0]>>4 != 4 || ihl < 20 || int(binary.BigEndian.Uint16(b[2:4])) < ihl {
+	total := int(binary.BigEndian.Uint16(b[2:4]))
+	if total == 0 {
+		total = max(len(b)+cut, ihl)
+	}
+	if b[0]>>4 != 4 || ihl < 20 || total < ihl {
 		*o = decoded{bad: MalformedBadIPHeader}
 		return
 	}
@@ -275,11 +283,11 @@ func decodeIPv4(o *decoded, b []byte) {
 	o.ttl = b[8]
 	o.ipID = binary.BigEndian.Uint16(b[4:6])
 	o.frag = fragOffset != 0 || fw&0x2000 != 0
-	o.ipLen = int(binary.BigEndian.Uint16(b[2:4])) - ihl
+	o.ipLen = total - ihl
 	transport(o, b[9], b[ihl:], fragOffset != 0)
 }
 
-func decodeIPv6(o *decoded, b []byte) {
+func decodeIPv6(o *decoded, b []byte, cut int) {
 	if len(b) < 40 {
 		*o = decoded{bad: MalformedTruncatedIP}
 		return
@@ -320,7 +328,7 @@ func decodeIPv6(o *decoded, b []byte) {
 			next, rest = rest[0], rest[8:]
 			consumed += 8
 			if later {
-				o.ipLen = v6Len(plen, consumed, rest)
+				o.ipLen = v6Len(plen, consumed, len(rest)+cut)
 				transport(o, next, rest, true)
 				return
 			}
@@ -337,7 +345,7 @@ func decodeIPv6(o *decoded, b []byte) {
 			next, rest = rest[0], rest[n:]
 			consumed += n
 		default:
-			o.ipLen = v6Len(plen, consumed, rest)
+			o.ipLen = v6Len(plen, consumed, len(rest)+cut)
 			transport(o, next, rest, false)
 			return
 		}
@@ -346,10 +354,11 @@ func decodeIPv6(o *decoded, b []byte) {
 }
 
 // v6Len is the transport's length from an IPv6 payload length of plen with consumed bytes of
-// extension headers; a payload length of 0 (a jumbogram) gives what was captured.
-func v6Len(plen, consumed int, rest []byte) int {
+// extension headers; a payload length of 0 (a jumbogram, segmentation offload) gives onWire, what
+// followed those headers on the wire.
+func v6Len(plen, consumed, onWire int) int {
 	if plen == 0 {
-		return len(rest)
+		return onWire
 	}
 	return max(plen-consumed, 0)
 }

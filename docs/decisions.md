@@ -1961,6 +1961,16 @@ uninstall only, and only when nothing but `pulsemap.exe` is left in PulseMap's f
 PendingFileRenameOperations names it; 3010 fails every other step. *The price:* on such a machine
 PulseMap's folder outlives the uninstall until the restart.
 
+**D280. An IP length of 0 is the length on the wire; ECE and CWR don't make a kind of packet (track A,
+2026-12-22).** *Decision:* (1) An IPv4 total length of 0, which a capture made on the sending
+machine holds for segments its network card will cut (TSO, LSO), means what the frame had on the
+wire after its link layer, as tshark reads it, whole or snapped; it was counted as a bad IP header
+(#64). An IPv6 payload length of 0 means the same (it gave the bytes captured, too few in a snapped
+capture). A total length of 1 to 19 is still a bad header. (2) The per-flow facts leave ECE and CWR
+out: a pure ACK carrying them is an ACK alone, and a packet with only them has no flags (#94). A
+`Packet`'s `TCPFlags` keeps them. (3) Both change what a cached index holds, so its format version
+is 10: each capture is indexed once more when it next opens.
+
 **D290. A SYN's own data or FIN doesn't complete its connection (track B, 2026-12-22).** Settles
 D180(3)'s "goes on after the SYN" for #68, inside `internal/detect`, so cached indexes stay as they
 are. *Decision:* an opener went on if it sent a pure ACK, or data or FIN in more packets than its

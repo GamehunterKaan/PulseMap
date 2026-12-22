@@ -15,7 +15,7 @@ import (
 
 const (
 	metaMagic   = "PMIX"
-	metaVersion = 9 // 4: per-flow first and last packet (D124); 5: per-flow facts and the Stats fields of D196; 6: the header byte in the records (D196); 7: the MAC table; 8: a SYN sent again is resent (M3-S2); 9: MACSender.PeakNewTargets
+	metaVersion = 10 // 4: per-flow first and last packet (D124); 5: per-flow facts and the Stats fields of D196; 6: the header byte in the records (D196); 7: the MAC table; 8: a SYN sent again is resent (M3-S2); 9: MACSender.PeakNewTargets; 10: IP length 0 read as the length on the wire (#64), ECE and CWR left out of the Seen bits
 	// blockMetaSize is one block's entry: its first and last offsets, per-protocol totals and CRC.
 	blockMetaSize = 16 + 16*int(ProtoICMP+1) + 4
 	flowMetaSize  = 17 + 32 + 16 + 28 // a flow's fields, its totals per direction, its first and last packet, its facts

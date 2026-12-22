@@ -39,7 +39,7 @@ const (
 	SeenRST      = 1 << 3  // RST
 	SeenACKOnly  = 1 << 4  // ACK alone, no data
 	SeenData     = 1 << 5  // payload (from the IP length)
-	SeenNull     = 1 << 6  // no flags
+	SeenNull     = 1 << 6  // no flags (but perhaps ECE or CWR, which none of these look at)
 	SeenXmas     = 1 << 7  // FIN, PSH and URG
 	SeenSYNFIN   = 1 << 8  // SYN and FIN
 	SeenOddNoACK = 1 << 9  // no ACK and none of the four above or SeenFINNoACK, SYN and RST excepted
@@ -89,6 +89,8 @@ const (
 	tcpPSH
 	tcpACK
 	tcpURG
+	tcpECE
+	tcpCWR
 )
 
 // repeatWindow: a TCP packet equal to its direction's previous one within this is a repeat
@@ -184,8 +186,10 @@ func icmpSeen(v6 bool, typ, code uint8) uint16 {
 	return SeenICMPOther
 }
 
-// tcpSeen is the Seen bits of one TCP packet with these flags and payload.
+// tcpSeen is the Seen bits of one TCP packet with these flags and payload. ECE and CWR, which any
+// packet of a connection using ECN may carry, are left out (#94).
 func tcpSeen(f uint8, payload int) uint16 {
+	f &^= tcpECE | tcpCWR
 	var s uint16
 	switch f & (tcpSYN | tcpACK) {
 	case tcpSYN:

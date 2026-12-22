@@ -345,6 +345,13 @@ Unit tests on hand-built tables (`internal/detect`); the per-kind tests on pmgen
 | Graph rings: each node ringed with the strongest grade of the findings whose subject holds it (endpoints, a conversation's or flow's ends), none for context findings; rings and the Timeline's strip marks follow the Strength and Kinds choices, so a hidden kind's only subject loses its ring (`TestFindingRings`) | D192(2), D203 | **LOCAL**; CI |
 | Headless render check, dark and light: the pane in the default layout with a finding selected, its subject ringed in the Graph, every finding marked on the Timeline's strip and at its start, the selected one's span tinted; and the list's end with the context finding (`TestRenderFindings`); wording from a fixed stand-in so detect's wording doesn't move the pictures | D198, D192(2), D16 | **LOCAL**; CI |
 
+### Review fixes, track A: engine (#94)
+
+| Test | Proves | Venue |
+|---|---|---|
+| An IPv4 or IPv6 header with length 0 (segmentation offload) gives the length on the wire, whole and snapped, a total length of 19 is still bad (`TestDecodeHeaderFields`); such a capture is indexed with its data seen (`TestSegmentationOffloadIndexed`) | #64, D280 | **LOCAL**; CI |
+| ECE and CWR don't change a TCP packet's `Seen` bits (`TestTCPSeen`) | D280, D196 | **LOCAL**; CI |
+
 ### Review fixes, track C: panes and menus (#96)
 
 | Test | Proves | Venue |

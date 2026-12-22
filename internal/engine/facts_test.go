@@ -37,6 +37,11 @@ func TestTCPSeen(t *testing.T) {
 		{P, 0, SeenOddNoACK},
 		{U, 0, SeenOddNoACK},
 		{S | R, 0, SeenSYN | SeenRST},
+		// ECE and CWR say nothing about the kind of packet (#94).
+		{A | tcpECE, 0, SeenACKOnly},
+		{A | tcpCWR, 0, SeenACKOnly},
+		{tcpECE | tcpCWR, 0, SeenNull},
+		{S | tcpECE | tcpCWR, 0, SeenSYN},
 	} {
 		if got := tcpSeen(tc.flags, tc.payload); got != tc.want {
 			t.Errorf("flags %#x payload %d: %#x, want %#x", tc.flags, tc.payload, got, tc.want)
@@ -442,4 +447,25 @@ func cloneIndex(x *index) *index {
 		endpoints: x.endpoints, convs: x.convs, flows: x.flows, flowTotals: x.flowTotals, flowTimes: x.flowTimes, chunks: x.chunks}
 	y.facts = append([]FlowFacts(nil), x.facts...)
 	return y
+}
+
+// TestSegmentationOffloadIndexed: a sender's own capture holds segments whose IPv4 total length is
+// 0. They are indexed like any other, with their data seen, whole or snapped (#64).
+func TestSegmentationOffloadIndexed(t *testing.T) {
+	big := tcpFrame(1, 2, 1000, 80, 1, 0, tcpACK|tcpPSH, 3000)
+	binary.BigEndian.PutUint16(big[16:18], 0)
+	ack := tcpFrame(2, 1, 80, 1000, 1, 3001, tcpACK, 0)
+	snapped := newPcap(binary.LittleEndian, 0xa1b2c3d4, linkEthernet)
+	snapped.record(1, 0, 54, uint32(len(big)), big[:54]) // the headers alone
+	snapped.record(1, 1, uint32(len(ack)), uint32(len(ack)), ack)
+	for name, b := range map[string][]byte{"whole": pcapOf(t, timed{0, big}, timed{1, ack}), "snapped": snapped.Bytes()} {
+		c := openBytes(t, b)
+		if s := c.Stats(); s.IP != 2 || s.MalformedTotal() != 0 {
+			t.Errorf("%s: stats %+v, want 2 IP packets", name, s)
+			continue
+		}
+		if f := c.FlowFacts(); len(f) != 1 || f[0].Dir[0].Seen != SeenData || f[0].Dir[1].Seen != SeenACKOnly {
+			t.Errorf("%s: facts %+v, want one flow with data one way and an ACK back", name, f)
+		}
+	}
 }

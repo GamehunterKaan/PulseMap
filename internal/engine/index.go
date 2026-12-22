@@ -217,7 +217,7 @@ func (x *index) run(ctx context.Context, fr frameReader) {
 			if !macs.t.LinkLayer && ethernetLike(f.link) {
 				macs.t.LinkLayer = true
 			}
-			decodeTo(&d, f.link, f.data)
+			decodeTo(&d, f.link, f.data, int(f.size))
 			switch {
 			case d.bad != MalformedNone:
 				stats.Malformed[d.bad]++

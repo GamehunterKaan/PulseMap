@@ -182,7 +182,8 @@ as such ("it is the capture's own host, in 85 % of its conversations") and grade
   each frame's headers (D30); `gopacket/pcapgo` is used only by `cmd/pmgen` and tests. No live
   capture in v1 (D8). The binary must not import `gopacket/pcap`, so Npcap is never needed (D13, D22).
 - **Decoded layers:** Ethernet, IPv4, IPv6, TCP, UDP, ICMP/ICMPv6. Decoding follows each
-  capture's link type, never an assumed Ethernet.
+  capture's link type, never an assumed Ethernet. A length of 0 in an IP header, as a sender's own
+  capture holds with segmentation offload, means the frame's length on the wire (D280).
 - **Endpoints:** IP addresses only. Non-IP frames (ARP, LLDP, …) are counted in statistics but not
   drawn in v1 (D12).
 - **Untrusted input:** every capture may be hostile (D25): readers, decoders and the filter parser
