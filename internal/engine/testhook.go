@@ -28,3 +28,19 @@ func HoldIndexingForTest() (release func()) {
 		}
 	}
 }
+
+// indexStall, while set, is what captures opened from now on wait on, cancelled or not.
+var indexStall atomic.Pointer[chan struct{}]
+
+// StallIndexingForTest is HoldIndexingForTest for an indexer that doesn't notice a cancel, as when a
+// read hangs on a network share: until release is called, Cancel and Close of a capture opened from
+// now on wait too (#82).
+func StallIndexingForTest() (release func()) {
+	stall := make(chan struct{})
+	indexStall.Store(&stall)
+	return func() {
+		if indexStall.CompareAndSwap(&stall, nil) {
+			close(stall)
+		}
+	}
+}

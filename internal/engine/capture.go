@@ -259,9 +259,12 @@ func start(r io.Reader, closer io.Closer, size int64, file backing, commit func(
 		return nil, err
 	}
 	c := &Capture{View: &View{x: x}, cancel: cancel, done: make(chan struct{}), closer: closer}
-	hold := indexHold.Load() // set by tests only (testhook.go)
+	hold, stall := indexHold.Load(), indexStall.Load() // set by tests only (testhook.go)
 	go func() {
 		defer close(c.done)
+		if stall != nil {
+			<-*stall
+		}
 		if hold != nil {
 			select {
 			case <-*hold:

@@ -201,6 +201,26 @@ func TestCancelStopsReading(t *testing.T) {
 	}
 }
 
+// TestStallIndexing: a stalled indexer keeps Cancel waiting until it is released.
+func TestStallIndexing(t *testing.T) {
+	release := StallIndexingForTest()
+	defer release()
+	c, err := open(bytes.NewReader(nPcap(10, 0)), nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	go func() { c.Cancel(); close(done) }()
+	select {
+	case <-done:
+		t.Fatal("Cancel returned while indexing was stalled")
+	case <-time.After(50 * time.Millisecond):
+	}
+	release()
+	within(t, 10*time.Second, "Cancel after the release", func() { <-done })
+	c.Close()
+}
+
 // endless yields valid pcap records forever (a zero-length frame each).
 type endless struct{}
 
