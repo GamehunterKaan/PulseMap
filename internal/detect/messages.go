@@ -2,6 +2,7 @@ package detect
 
 import (
 	"cmp"
+	"math"
 	"slices"
 	"time"
 
@@ -52,9 +53,10 @@ func (c *winCounter) add(id engine.EndpointID, at time.Duration) {
 	}
 }
 
-// window is the three slices ending at slice k.
+// window is the three slices ending at slice k, those the time range holds.
 func (c *winCounter) window(k int64) engine.Window {
-	return engine.Window{Start: c.start + time.Duration(k-2)*c.half, End: c.start + time.Duration(k+1)*c.half}
+	last := c.start + time.Duration(k)*c.half
+	return engine.Window{Start: c.start + time.Duration(max(k-2, 0))*c.half, End: last + min(c.half, math.MaxInt64-last)}
 }
 
 // messages holds the record scan's per-packet ICMP and fragment counts.
@@ -198,7 +200,7 @@ func (m *messages) findings(r *run) {
 			switch {
 			case c.c != nil:
 				w := c.c.window(c.at)
-				w.Start = max(w.Start, in.span.Start)
+				w.End = min(w.End, in.span.End)
 				side := int64(1)
 				if c.from {
 					side = 0

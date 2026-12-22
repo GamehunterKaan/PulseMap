@@ -11,6 +11,14 @@ import (
 // maxBuckets bounds the time buckets of the record scan: past it a bucket is wider than 1 s.
 const maxBuckets = 1 << 20
 
+// bucketsOf is the width and number of the record scan's buckets over w: 1 s wide, or wider so
+// that there are at most maxBuckets.
+func bucketsOf(w engine.Window) (width time.Duration, n int) {
+	last := w.End - w.Start - 1 // the last packet's time: a sum past it can pass int64 (#67)
+	width = max(time.Second, last/maxBuckets+1)
+	return width, int(last/width) + 1
+}
+
 // perID keeps, for each endpoint or conversation, its packets in the bucket it was last seen in,
 // its busiest bucket and how many buckets it was seen in: one array over the dense IDs, never a
 // map keyed by what the capture chooses (D25). One ID's state shares a cache line: at the caps
@@ -76,8 +84,7 @@ func (r *run) records() {
 	if in.scan == nil || in.span.End <= in.span.Start {
 		return
 	}
-	width := max(time.Second, (in.span.End-in.span.Start+maxBuckets-1)/maxBuckets)
-	n := int((in.span.End-in.span.Start)/width) + 1
+	width, n := bucketsOf(in.span)
 	total := make([]int64, n)
 	var proto [engine.ProtoICMP + 1][]int64
 	for i := range proto {
@@ -136,7 +143,7 @@ func (r *run) records() {
 
 	bucket := func(b int32) engine.Window {
 		start := in.span.Start + time.Duration(b)*width
-		return engine.Window{Start: start, End: start + width}
+		return engine.Window{Start: start, End: start + min(width, in.span.End-start)}
 	}
 	r.spikes("spike.capture", total, engine.ProtoOther, width, bucket)
 	for pr := engine.ProtoTCP; pr <= engine.ProtoICMP; pr++ {

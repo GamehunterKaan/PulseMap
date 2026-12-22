@@ -3,6 +3,7 @@ package detect
 import (
 	"cmp"
 	"fmt"
+	"math"
 	"slices"
 	"time"
 
@@ -136,9 +137,11 @@ func mergeSpans(ws []engine.Window) (out []engine.Window, more int) {
 	return out, more
 }
 
-// span is the window from first to last, at least 1 ns long so it is never empty.
+// span is the window from first to last, at least 1 ns long so it is never empty, and never past
+// the last time there is.
 func span(first, last time.Duration) engine.Window {
-	return engine.Window{Start: first, End: max(last, first) + 1}
+	const limit = math.MaxInt64 - 1
+	return engine.Window{Start: min(first, limit), End: min(max(last, first), limit) + 1}
 }
 
 // subjectKey orders findings of one kind deterministically.

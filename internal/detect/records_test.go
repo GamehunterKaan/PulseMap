@@ -2,6 +2,7 @@ package detect
 
 import (
 	"fmt"
+	"math"
 	"testing"
 	"time"
 
@@ -110,6 +111,22 @@ func TestGaps(t *testing.T) {
 			if v, _ := numOf(gaps[0], nDuration); time.Duration(v) < c.silence {
 				t.Errorf("gap of %v reported for a silence of %v", time.Duration(v), c.silence)
 			}
+		}
+	}
+}
+
+// The buckets stay few and cover the span, however long it is: a sum past int64 once asked for 9
+// billion of them (#67).
+func TestBucketsOf(t *testing.T) {
+	const limit = time.Duration(math.MaxInt64)
+	for _, w := range []engine.Window{
+		{Start: 0, End: 1}, {Start: 0, End: time.Second}, {Start: 0, End: time.Second + 1}, {Start: -time.Minute, End: time.Hour},
+		{Start: 0, End: maxBuckets * time.Second}, {Start: 0, End: maxBuckets*time.Second + 1}, {Start: 0, End: 100 * 365 * 24 * time.Hour},
+		{Start: 0, End: limit - 2*time.Millisecond}, {Start: 0, End: limit - 999}, {Start: 0, End: limit}, {Start: -limit / 2, End: limit / 2},
+	} {
+		width, n := bucketsOf(w)
+		if n < 1 || n > maxBuckets || width < time.Second || int((w.End-1-w.Start)/width) != n-1 {
+			t.Errorf("%d to %d: %d buckets of %v; want at most %d, the last holding the last packet", w.Start, w.End, n, width, maxBuckets)
 		}
 	}
 }
