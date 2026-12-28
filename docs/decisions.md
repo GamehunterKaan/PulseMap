@@ -2140,3 +2140,13 @@ WM_THEMECHANGED) say when to read them again. A colour too close to the window's
 the text's, since anyone can edit a contrast theme. A new palette colour, Border, is the divider's
 in our two themes, so they look as before. *The price:* selected rows keep the theme's text colour
 over a tint of its highlight instead of the highlight's own text and fill.
+
+**D341. Releases carry build proofs from Sigstore (the product owner, 2026-12-28).** *Decision:* from
+v1.0.2 the release job attests every file it publishes with GitHub's artifact attestations
+(`actions/attest`), just before it opens the draft; `gh attestation verify` then shows that a
+download was built by this repository's workflow and not changed since. *Not instead of code
+signing (Q-3):* Windows checks Authenticode signatures, so SmartScreen and the admin prompt still
+name an unknown publisher. *How (the main session):* a prerelease's MSIs and their checksums are
+dropped in a step before, so what is attested is what is published; a run by hand attests nothing.
+*The price:* each release leaves a permanent entry in Sigstore's public log naming the repository
+and workflow; the step itself is first run by a tag; if it fails, no draft is made.

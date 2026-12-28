@@ -58,7 +58,13 @@ PulseMap runs on Windows 10 22H2 and Windows 11, x64 and arm64. Releases are on 
   The `noopengl` tag leaves out a graphics fallback that would load DLLs from the exe's folder.
 
 `SHA256SUMS.txt` beside each release lists the files' checksums. PulseMap isn't code-signed yet,
-so Windows SmartScreen and the installer's admin prompt name an unknown publisher.
+so Windows SmartScreen and the installer's admin prompt name an unknown publisher. From v1.0.2,
+GitHub also attests that each file was built by this repository's release workflow. To check one,
+with the [GitHub CLI](https://cli.github.com/), signed in to any GitHub account:
+
+```
+gh attestation verify PulseMap-<version>-windows-amd64.msi -R GamehunterKaan/PulseMap
+```
 
 Uninstalling (Settings > Apps) removes the program and leaves your settings, layout, index cache
 and logs.

@@ -909,7 +909,9 @@ by hand (D172).
   into a draft release, made only once the gate and both MSI tests pass, which the product owner
   publishes; a tag with a `-` (`v1.0.0-rc.1`) makes a prerelease. Run by hand, the workflow
   is a dry run, on a tag too, that keeps the zips as the run's artifact and publishes nothing. `go install`.
-  Unsigned until code signing is decided (Q-3).
+  Unsigned until code signing is decided (Q-3). From v1.0.2 every published file has a GitHub
+  artifact attestation (Sigstore), made in the release job just before the draft, which
+  `gh attestation verify <file> -R GamehunterKaan/PulseMap` checks (D341). Windows doesn't read it.
 - **MSI** (D163, D200, D202): per machine, built with WiX 5.0.2 for x64 and arm64 and published
   with each release (not prereleases): `pulsemap.exe` in Program Files\PulseMap, on the system
   PATH, a Start-menu shortcut, publisher "GamehunterKaan". Each MSI upgrades the one before it and
