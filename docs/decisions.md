@@ -2150,3 +2150,8 @@ name an unknown publisher. *How (the main session):* a prerelease's MSIs and the
 dropped in a step before, so what is attested is what is published; a run by hand attests nothing.
 *The price:* each release leaves a permanent entry in Sigstore's public log naming the repository
 and workflow; the step itself is first run by a tag; if it fails, no draft is made.
+
+**D342. The winget manifest uses schema 1.28.0 (the main session, 2027-01-01).** Amends D164's 1.6.0.
+A winget-pkgs moderator asked for it on microsoft/winget-pkgs#511472: 1.12 is the oldest accepted.
+*Decision:* the current schema, with the same fields; `winget validate` passes. *The price:* the
+minimum moves, so check the version in `scripts/winget.ps1` before each submission.

@@ -14,7 +14,7 @@ Set-Location (Split-Path -Parent $PSScriptRoot)
 if ($Version -notmatch '^\d+\.\d+\.\d+$') { throw "winget: '$Version' isn't a release version: prereleases publish no MSI (D163)" }
 $id = 'GamehunterKaan.PulseMap'   # the publisher, D202
 $repo = 'https://github.com/GamehunterKaan/PulseMap'
-$schema = '1.6.0'
+$schema = '1.28.0'   # winget-pkgs refuses old ones: below 1.12 on 2027-01-01 (D342)
 $sums = @{}
 foreach ($line in Get-Content (Join-Path $Dist 'SHA256SUMS.txt')) {
     $hash, $name = $line -split '\s+', 2
